@@ -3742,6 +3742,26 @@ impl FlotillaApp {
                 }
                 ThreadViewEvent::Scheduled(id) => this.open_scheduled(Some(id.clone()), window, cx),
                 // A message boat never got: gone either way; Send again sends its text afresh.
+                ThreadViewEvent::Retry { thread, id } => {
+                    let Some(sent) = this
+                        .open
+                        .as_ref()
+                        .and_then(|o| o.detail.as_ref())
+                        .filter(|d| &d.id == thread)
+                        .and_then(|d| d.sent.iter().find(|s| s.id == *id))
+                        .cloned()
+                    else {
+                        return;
+                    };
+                    let mut files = sent.attachments;
+                    // Sent again from here, they'd count as this Mac's: only its own keep a path.
+                    for f in &mut files {
+                        if !this.mine(f) {
+                            f.path = PathBuf::new();
+                        }
+                    }
+                    this.send_message(thread.clone(), sent.text, files, window, cx);
+                }
                 ThreadViewEvent::Unsent {
                     thread,
                     id,

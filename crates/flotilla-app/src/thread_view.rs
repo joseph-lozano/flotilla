@@ -53,6 +53,8 @@ pub enum ThreadViewEvent {
     OnBranch { thread: String, prompt: String },
     /// Start, restart or stop one of the thread's services.
     Services(ServiceCmd),
+    /// Send the prompt `id` (boat got it, and failed it) again as it was.
+    Retry { thread: String, id: String },
     /// A message a quit cut short that boat never got (`id`): send it again, or let it go.
     Unsent {
         thread: String,
@@ -2045,6 +2047,16 @@ impl ThreadView {
         .into_iter()
         .map(|k| top[k].0)
         .collect();
+        // The latest prompt, when no turn runs: the one an agent's sign-in failure can be tried
+        // again for.
+        let retry_task: Option<String> = (!self.working())
+            .then(|| {
+                top.iter()
+                    .rev()
+                    .find(|(_, m)| m.kind == "prompt")
+                    .and_then(|(_, m)| m.task_id.clone())
+            })
+            .flatten();
         let expanded = &self.expanded;
         let open =
             |p: usize| plan.items[p].card.is_some() && expanded.contains(&plan.items[p].ident);
@@ -2235,6 +2247,10 @@ impl ThreadView {
                     .filter(|_| msg.kind == flotilla_proto::ask::KIND)
                     .and_then(|id| answers.get(id))
                     .cloned();
+                // A sign-in notice's `actions`: Try again, for the latest prompt.
+                let retry = msg.status.as_deref() == Some(flotilla_model::normalize::SIGNIN_NOTICE)
+                    && msg.task_id.is_some()
+                    && msg.task_id == retry_task;
                 rows.push(Row::Message {
                     scheduled,
                     ask,
@@ -2243,7 +2259,7 @@ impl ThreadView {
                     expanded: expanded.contains(&p.ident),
                     msg,
                     ident: p.ident.clone(),
-                    actions: finals.contains(&i),
+                    actions: finals.contains(&i) || retry,
                     nested: p.owner.is_some(),
                     sub: p.card.clone(),
                     files,
@@ -4800,32 +4816,61 @@ fn render_row(
                     })
                     .into_any_element()
             }
-            _ => h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(if m.is_error {
-                    theme.danger
+            _ => {
+                let notice = h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(if m.is_error {
+                        theme.danger
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child(Icon::new(IconName::Info).xsmall().flex_none())
+                    .child(div().min_w_0().child(m.text.clone().unwrap_or_default()));
+                if m.status.as_deref() != Some(flotilla_model::normalize::SIGNIN_NOTICE) {
+                    notice.into_any_element()
                 } else {
-                    theme.muted_foreground
-                })
-                .child(Icon::new(IconName::Info).xsmall())
-                .child(m.text.clone().unwrap_or_default())
-                .when(
-                    m.status.as_deref() == Some(flotilla_model::normalize::SIGNIN_NOTICE),
-                    |el| {
-                        el.child(
-                            Button::new(SharedString::from(format!("signin-{ident}")))
-                                .outline()
-                                .xsmall()
-                                .icon(IconName::ExternalLink)
-                                .label("Sign in on boat.dev")
-                                .on_click(|_, _, cx| {
-                                    cx.open_url(flotilla_model::normalize::BOAT_AGENTS_URL)
-                                }),
+                    // Under it: sign in again, then (the latest prompt's, nothing running: its
+                    // `actions`) try that prompt again.
+                    let retry = m.task_id.clone().filter(|_| *actions).map(|id| {
+                        let view = view.clone();
+                        Button::new(SharedString::from(format!("retry-{ident}")))
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::Redo)
+                            .label("Try again")
+                            .on_click(move |_, _, cx| {
+                                let id = id.clone();
+                                let _ = view.update(cx, |v, cx| {
+                                    cx.emit(ThreadViewEvent::Retry {
+                                        thread: v.id.clone(),
+                                        id,
+                                    })
+                                });
+                            })
+                    });
+                    v_flex()
+                        .gap_1()
+                        .child(notice)
+                        .child(
+                            h_flex()
+                                .pl(px(20.))
+                                .gap_1()
+                                .child(
+                                    Button::new(SharedString::from(format!("signin-{ident}")))
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::ExternalLink)
+                                        .label("Sign in on boat.dev")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url(flotilla_model::normalize::BOAT_AGENTS_URL)
+                                        }),
+                                )
+                                .children(retry),
                         )
-                    },
-                )
-                .into_any_element(),
+                        .into_any_element()
+                }
+            }
         },
     };
     // Right-click a reply, prompt or steer: copy the selection or the whole message.
