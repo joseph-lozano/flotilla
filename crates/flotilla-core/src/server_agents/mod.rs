@@ -20,7 +20,10 @@
 
 mod claude;
 mod mcp;
+pub mod sessions;
 mod tools;
+
+pub(crate) use claude::claude_bin;
 
 use crate::boat::{
     Attachment, BoatClient, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun,
@@ -324,11 +327,39 @@ impl ServerAgents {
         }
     }
 
-    /// The Claude Code session a conversation runs in, once its first turn has started.
+    /// The Claude Code session a conversation runs in, once its first turn has started. One
+    /// not in memory is read from its `meta.json` alone, not loaded.
     pub fn session_of(&self, conversation_id: &str) -> Option<String> {
-        let conv = self.conv(conversation_id).ok()?;
-        let c = conv.lock().unwrap_or_else(|e| e.into_inner());
-        c.meta.session.clone()
+        if !owns(conversation_id)
+            || conversation_id.contains(['/', '\\'])
+            || conversation_id.contains("..")
+        {
+            return None;
+        }
+        let loaded = self
+            .convs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(conversation_id)
+            .cloned();
+        if let Some(conv) = loaded {
+            let c = conv.lock().unwrap_or_else(|e| e.into_inner());
+            return c.meta.session.clone();
+        }
+        let meta: Meta = std::fs::read_to_string(self.dir.join(conversation_id).join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())?;
+        meta.session
+    }
+
+    /// The transcript of the Claude Code session a conversation runs in, once it has one.
+    pub fn session(&self, conversation_id: &str) -> Option<sessions::Session> {
+        let id = self.session_of(conversation_id)?;
+        sessions::find(
+            &self.claude_config_dir(),
+            &self.work_dir(conversation_id),
+            &id,
+        )
     }
 
     fn endpoint(&self) -> BoatResult<&mcp::Endpoint> {

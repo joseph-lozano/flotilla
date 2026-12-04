@@ -53,8 +53,8 @@ const FULL_SYNC_EVERY: Duration = Duration::from_secs(180);
 const USAGE_EVERY: Duration = Duration::from_secs(30);
 /// How old the usage the UI has may be (by its read time) before an unchanged read is sent.
 const USAGE_STALE: Duration = Duration::from_secs(60);
-/// How often a running turn's subagents are read in its VM, and how long after the turn ends
-/// they're read once more (the harness may still be writing its records).
+/// How often a running turn's subagents are read, and how long after the turn ends they're
+/// read once more (the agent may still be writing its records).
 const LINEAGE_EVERY: Duration = Duration::from_secs(4);
 /// Sooner when a running turn's events just changed: a subagent's new call shows at the top
 /// level until it's read as the subagent's.
@@ -70,11 +70,9 @@ type ReadAt = Arc<Mutex<HashMap<String, Instant>>>;
 /// An account's limits are asked of its service at most this often (`meter_ask`), as T3 checks
 /// them: a Refresh asks at once.
 const LIMITS_EVERY: Duration = Duration::from_secs(300);
-/// Opening the agents' usage checks the VMs that are up at most this often (T3's wait between
-/// automatic checks); a Refresh checks at once.
+/// Opening the agents' usage checks the threads that are up at most this often (T3's wait
+/// between automatic checks); a Refresh checks at once.
 const CHECK_EVERY: Duration = Duration::from_secs(300);
-/// The most reads in a row of a VM whose records didn't fit in one.
-const SPEND_READS: usize = 8;
 /// A model's window the harness didn't give is asked again after this long.
 const PROBE_AGAIN: Duration = Duration::from_secs(600);
 /// A thread's skills and files for the composer's menu are read again when it's opened after
@@ -935,7 +933,7 @@ struct Poller {
     started: String,
     /// Threads already looked at for what a quit left behind (see `reconcile_after_quit`).
     reconciled: std::collections::HashSet<String>,
-    /// Read a thread's subagents in its VM (see `lineage_worker`), and when each was last asked
+    /// Read a thread's subagents (see `lineage_worker`), and when each was last asked
     /// for, or is due once more after its turn ended.
     lineage: mpsc::Sender<Meter>,
     lineage_asked: HashMap<String, Instant>,
@@ -944,7 +942,7 @@ struct Poller {
     /// whose turn just ended, with when (what's kept for one waits for a read after it).
     lineage_read: ReadAt,
     question_due: HashMap<String, Instant>,
-    /// Read a thread's skills and files in its VM (see `mentions_worker`), and when each was
+    /// Read a thread's skills and files (see `mentions_worker`), and when each was
     /// last asked for.
     mentions: mpsc::Sender<String>,
     mentions_asked: HashMap<String, Instant>,
@@ -3735,18 +3733,18 @@ enum Meter {
     Read(String),
     /// The same, and what its agents spent since the last read: once a turn has ended.
     Spend(String),
-    /// What the agents spent in every VM that's up, their accounts' limits, and the model
+    /// What the agents spent in every thread that's up, their accounts' limits, and the model
     /// prices: Refresh (`force`), or the agents' usage opened (five minutes after the last).
     Check { force: bool },
 }
 
-/// Reads threads' subagents in their VMs, as asked, and tells the UI when they changed. Only
-/// threads whose harness keeps records Flotilla reads (Codex, Claude Code, OpenCode), with a
-/// conversation and a VM that's up; a failed read keeps the last one. The same exec reads how
-/// full the thread's context is and, when due, its model's window and its account's limits
-/// (`flotilla_core::meter`), and what its agents spent (`flotilla_core::spend`): after each
-/// turn, and when the agents' usage is checked, as T3 Code checks it (when it's opened, at
-/// most every five minutes, and on Refresh).
+/// Reads threads' subagents, as asked, and tells the UI when they changed. Only threads whose
+/// conversation is on the server (`flotilla_core::server_agents`), where Claude Code keeps its
+/// records: they're read there, from the server's own files, whether or not the thread's VM is
+/// up. The same read finds how full the thread's context is and, when due, its model's window
+/// and its account's limits (`flotilla_core::meter`), and what its agents spent
+/// (`flotilla_core::spend`): after each turn, and when the agents' usage is checked, as T3 Code
+/// checks it (when it's opened, at most every five minutes, and on Refresh).
 fn lineage_worker(
     db: PathBuf,
     boat: BoatClient,
@@ -3755,19 +3753,19 @@ fn lineage_worker(
     read_at: ReadAt,
 ) {
     use flotilla_core::store::ThreadState;
-    // When each account's limits, and each model's window, were last asked for; when the VMs
-    // were last checked for what their agents spent.
+    // When each account's limits, and each model's window, were last asked for; when the
+    // threads were last checked for what their agents spent.
     let mut limits_asked: HashMap<&'static str, Instant> = HashMap::new();
     let mut probed: HashMap<(String, String), Instant> = HashMap::new();
     let mut checked: Option<Instant> = None;
-    // Questions kept that couldn't be put in their threads yet (`keep_questions`).
-    let mut unshown: HashMap<String, Vec<String>> = HashMap::new();
     let prices = flotilla_core::prices::for_db(&db);
-    let up = |t: &flotilla_core::store::Thread| {
-        t.sandbox_id.is_some()
-            && t.conversation_id.is_some()
+    let agents = flotilla_core::server_agents::shared(&db, &boat);
+    let asking = flotilla_core::meter::Asking::on_server();
+    let on_server = |t: &flotilla_core::store::Thread| {
+        t.conversation_id
+            .as_deref()
+            .is_some_and(flotilla_core::server_agents::owns)
             && flotilla_core::lineage::reads(&t.provider)
-            && matches!(t.state, ThreadState::Idle | ThreadState::Running)
     };
     while let Ok(first) = asks.recv() {
         let mut jobs = vec![first];
@@ -3789,102 +3787,58 @@ fn lineage_worker(
             if force {
                 limits_asked.clear();
             }
-            for t in store
-                .threads()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|t| up(t))
-            {
+            for t in store.threads().unwrap_or_default().into_iter().filter(|t| {
+                on_server(t) && matches!(t.state, ThreadState::Idle | ThreadState::Running)
+            }) {
                 add(&mut ids, t.id, true);
             }
         }
         let log = std::env::var_os("FLOTILLA_LOG").is_some();
         let mut changes = Changes::default();
-        let mut asked = Vec::new();
-        let (mut spent, mut read_ok, mut failed) = (0, false, None);
+        let mut spent = 0;
         for (id, spend) in ids {
             let Ok(Some(t)) = store.thread(&id) else {
                 continue;
             };
-            let (Some(sandbox), Some(conversation)) = (&t.sandbox_id, &t.conversation_id) else {
-                continue;
-            };
-            if !up(&t) {
+            let Some(conversation) = t.conversation_id.as_deref().filter(|_| on_server(&t)) else {
                 if log {
                     eprintln!("[lineage] {id}: skipped ({} {:?})", t.provider, t.state);
                 }
                 continue;
-            }
+            };
             let ask = meter_ask(&store, &t, &mut limits_asked, &mut probed);
-            let cursor = spend.then(|| flotilla_core::spend::cursor(&store, &id, sandbox));
+            let cursor = spend.then(|| flotilla_core::spend::cursor(&store, &id, conversation));
             let began = Instant::now();
-            let read = flotilla_core::meter::read_with_lineage(
-                &boat,
-                sandbox,
-                conversation,
+            let session = agents.session(conversation);
+            let flotilla_core::meter::Records {
+                lineage: l,
+                reading,
+                spent: out,
+            } = flotilla_core::meter::read_records(
+                session.as_ref(),
                 &ask,
-                cursor
-                    .as_ref()
-                    .map(flotilla_core::spend::command)
-                    .as_deref(),
+                cursor.as_ref(),
+                &asking,
             );
             if log {
                 eprintln!(
                     "[lineage] {id}: {:?}",
-                    read.as_ref().map(|r| r
-                        .lineage
-                        .subagents
+                    l.subagents
                         .iter()
                         .map(|c| (c.name.clone(), c.running))
-                        .collect::<Vec<_>>())
+                        .collect::<Vec<_>>()
                 );
-                eprintln!(
-                    "[meter] {id}: {ask:?} {:?}",
-                    read.as_ref().map(|r| &r.reading)
-                );
-                eprintln!(
-                    "[asks] {id}: {:?}",
-                    read.as_ref()
-                        .map(|r| r.asks.iter().map(|a| a.id.clone()).collect::<Vec<_>>())
-                );
+                eprintln!("[meter] {id}: {ask:?} {reading:?}");
             }
-            let flotilla_core::meter::Records {
-                lineage: l,
-                asks,
-                reading,
-                spent: out,
-            } = match read {
-                Ok(r) => r,
-                Err(e) => {
-                    failed.get_or_insert(e.plain());
-                    continue;
-                }
-            };
-            read_ok = true;
             if flotilla_core::lineage::store(&store, &id, &l).unwrap_or(false) {
                 changes.add_thread(&id);
             }
-            // Questions it asked: in the thread at once, and news if one still waits.
-            let stored = keep_questions(&store, &id, &asks, &mut unshown);
-            if let Some(new) = stored.as_ref().filter(|n| !n.is_empty()) {
-                changes.merge(Changes::thread(&id).with_sidebar());
-                let waiting = store.messages(&id).unwrap_or_default().iter().any(|m| {
-                    m.kind == flotilla_core::asks::KIND
-                        && m.status.as_deref() == Some(flotilla_core::asks::WAITING)
-                        && m.tool_id.as_ref().is_some_and(|t| new.contains(t))
-                });
-                if waiting {
-                    asked.push(id.clone());
-                }
-            }
-            // Its questions are in: what was kept for it may go (`Poller::send_held`).
-            if stored.is_some()
-                && let Ok(mut r) = read_at.lock()
-            {
+            // Read after its turn: what was kept for it may go (`Poller::send_held`).
+            if let Ok(mut r) = read_at.lock() {
                 r.insert(id.clone(), began);
             }
             if let (Some(c), Some(out)) = (cursor, out) {
-                spent += keep_spend(&boat, &store, &t, sandbox, c, &out, &prices, log);
+                spent += keep_spend(&store, &t, c, &out, &prices, log);
             }
             let Some(r) = reading else { continue };
             if let Some(w) = r.probed {
@@ -3904,18 +3858,9 @@ fn lineage_worker(
         if !changes.is_empty() && events.send_blocking(Event::Changed(changes)).is_err() {
             return;
         }
-        for id in asked {
-            if events.send_blocking(Event::Asked(id)).is_err() {
-                return;
-            }
-        }
         let checked_now = check.map(|force| {
             prices.ensure(force);
-            // Nothing could be read, though there were VMs to read.
-            match failed {
-                Some(e) if !read_ok => Err(e),
-                _ => Ok(()),
-            }
+            Ok(())
         });
         if (checked_now.is_some() || spent > 0)
             && events
@@ -3934,6 +3879,10 @@ fn lineage_worker(
 /// database refused), so what Flotilla kept for the thread waits (`Poller::send_held`). New ones
 /// not put in yet are kept in `unshown` until a later read puts them in; a read that found only
 /// questions kept before makes sure they're in too.
+// No read finds questions now: only Codex's, from its records in the VM, came through here
+// (Codex comes back in 0.2.x). Kept for `signed_hand_offs`'s test of it, which is being
+// rewritten apart from this; it can go with that test.
+#[allow(dead_code)]
 fn keep_questions(
     store: &Store,
     id: &str,
@@ -3992,18 +3941,14 @@ fn plan(jobs: Vec<Meter>, checked: Option<Instant>) -> (Vec<(String, bool)>, Opt
     (ids, check)
 }
 
-/// Count what a read of thread `t`'s VM printed about what its agents spent, reading on (in
-/// execs of their own, a few at most) while there's more than one read takes. Each request's
-/// context tier is decided by the prices as it's counted: with none yet (none could be
-/// fetched), nothing is, and the cursor stays for the next read. How many requests were new.
-#[allow(clippy::too_many_arguments)]
+/// Count what a read of thread `t`'s records found its agents spent. Each request's context
+/// tier is decided by the prices as it's counted: with none yet (none could be fetched),
+/// nothing is, and the cursor stays for the next read. How many requests were new.
 fn keep_spend(
-    boat: &BoatClient,
     store: &Store,
     t: &flotilla_core::store::Thread,
-    sandbox: &str,
-    mut cursor: flotilla_core::spend::Cursor,
-    out: &str,
+    cursor: flotilla_core::spend::Cursor,
+    reading: &flotilla_core::spend::Reading,
     prices: &flotilla_core::prices::Prices,
     log: bool,
 ) -> usize {
@@ -4014,43 +3959,27 @@ fn keep_spend(
         }
         return 0;
     };
-    let rates = &*rates;
     let now = flotilla_core::util::now_ms();
-    let mut out = out.to_string();
-    let mut new = 0;
-    for _ in 0..SPEND_READS {
-        let reading = spend::parse(&out);
-        let (records, next) = spend::records(&reading, cursor, t.fast, now);
-        match spend::keep(store, &t.id, &records, &next, rates, now) {
-            Ok(n) => new += n,
-            Err(e) => {
-                eprintln!("[spend] {}: couldn't keep what was read: {e}", t.id);
-                return new;
-            }
-        }
-        if log {
-            eprintln!(
-                "[spend] {}: {} requests read, {} files, more: {}",
-                t.id,
-                records.len(),
-                reading.files.len(),
-                reading.more
-            );
-        }
-        if !reading.more {
-            break;
-        }
-        cursor = next;
-        match boat.exec(sandbox, &spend::command(&cursor), None, 45) {
-            Ok(r) if r.ok() => out = r.stdout,
-            _ => break,
+    let (records, next) = spend::records(reading, cursor);
+    if log {
+        eprintln!(
+            "[spend] {}: {} requests read, {} files",
+            t.id,
+            records.len(),
+            reading.files.len()
+        );
+    }
+    match spend::keep(store, &t.id, &records, &next, &rates, now) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("[spend] {}: couldn't keep what was read: {e}", t.id);
+            0
         }
     }
-    new
 }
 
 /// What a read of a thread's records asks for besides its counts: its model's window, once
-/// (asking takes seconds and rewrites the harness's settings, so only between turns); and its
+/// (asking Claude Code takes seconds, so only between turns); and its
 /// account's limits, at most every [`LIMITS_EVERY`] (as T3 checks them: a Refresh clears
 /// when they were last asked, so they're asked at once).
 fn meter_ask(
@@ -4064,7 +3993,6 @@ fn meter_ask(
     let key = (t.provider.clone(), t.model.clone());
     let probe = window.is_none()
         && !running
-        && flotilla_core::meter::asks_window(&t.provider)
         && probed
             .get(&key)
             .is_none_or(|at| at.elapsed() >= PROBE_AGAIN);
@@ -4087,10 +4015,13 @@ fn meter_ask(
     }
 }
 
-/// Reads threads' skills, commands and files in their VMs, as asked (a thread id each), for
-/// the composer's menu. Only a VM that's up is read: a stopped one keeps what was read last.
+/// Reads threads' skills, commands and files, as asked (a thread id each), for the composer's
+/// menu: the repo's in the thread's VM, and the agent's own on the server. Only a VM that's up
+/// is read: a stopped one keeps what was read last.
 fn mentions_worker(db: PathBuf, boat: BoatClient, asks: mpsc::Receiver<String>, events: Events) {
     use flotilla_core::store::ThreadState;
+    let agents = flotilla_core::server_agents::shared(&db, &boat);
+    let config = agents.claude_config_dir();
     while let Ok(first) = asks.recv() {
         let mut ids = vec![first];
         while let Ok(id) = asks.try_recv() {
@@ -4115,8 +4046,21 @@ fn mentions_worker(db: PathBuf, boat: BoatClient, asks: mpsc::Receiver<String>, 
                 .repo_project_id
                 .as_deref()
                 .and_then(|p| store.project(p).ok().flatten());
-            let read =
-                flotilla_core::mentions::read(&boat, sandbox, project.as_ref().map(|p| p.dir()));
+            // Claude Code's built-in skills, as the thread's session lists them, or else the
+            // latest session of any thread.
+            let transcript = t
+                .conversation_id
+                .as_deref()
+                .and_then(|c| agents.session(c))
+                .map(|s| s.file)
+                .or_else(|| flotilla_core::server_agents::sessions::newest(&config));
+            let read = flotilla_core::mentions::read(
+                &boat,
+                sandbox,
+                project.as_ref().map(|p| p.dir()),
+                &config,
+                transcript.as_deref(),
+            );
             if std::env::var_os("FLOTILLA_LOG").is_some() {
                 eprintln!(
                     "[mentions] {id}: {:?}",
@@ -8364,19 +8308,13 @@ mod counting_spend {
         // however slowly: none is for a minute after a failure).
         let failed = now + 365 * 86_400_000;
         assert!(!prices.ensure_with(false, failed, || None));
-        let boat = BoatClient::with_base(
-            "boat_test".into(),
-            "http://127.0.0.1:9/api/v1",
-            "http://127.0.0.1:9/api/v1/provider-models",
-        )
-        .unwrap();
         let t = Thread {
             id: "t1".into(),
             environment_id: None,
             environment_name: None,
             title: "Long prompt".into(),
             sandbox_id: Some("sb1".into()),
-            conversation_id: Some("c1".into()),
+            conversation_id: Some("server-c1".into()),
             provider: "claude-code".into(),
             model: "claude-haiku-5-5".into(),
             effort: None,
@@ -8396,9 +8334,16 @@ mod counting_spend {
             .unwrap()
             .to_rfc3339();
         let reply = serde_json::json!({"type": "assistant", "timestamp": at, "requestId": "req_l", "message": {"id": "msg_l", "model": "claude-haiku-5-5", "usage": {"input_tokens": 200_000, "output_tokens": 1_000}}});
-        let file = serde_json::json!({"file": "/home/user/.claude/projects/p/a.jsonl", "id": "1", "size": 100, "harness": "claude", "from": 0, "to": 100, "lines": [reply]});
-        let out = format!("{{\"now\":{}}}\n{file}\n", now / 1000);
-        let cursor = || flotilla_core::spend::cursor(&store, "t1", "sb1");
+        let out = flotilla_core::spend::Reading {
+            files: vec![flotilla_core::spend::FileRead {
+                path: "/srv/claude/projects/p/a.jsonl".into(),
+                id: "1".into(),
+                from: 0,
+                to: 100,
+                lines: vec![reply],
+            }],
+        };
+        let cursor = || flotilla_core::spend::cursor(&store, "t1", "server-c1");
         let seen = || {
             store
                 .conn()
@@ -8407,10 +8352,7 @@ mod counting_spend {
                 })
                 .unwrap()
         };
-        assert_eq!(
-            keep_spend(&boat, &store, &t, "sb1", cursor(), &out, &prices, false),
-            0
-        );
+        assert_eq!(keep_spend(&store, &t, cursor(), &out, &prices, false), 0);
         assert!(
             flotilla_core::spend::view(&store, &prices.table().0, None, now)
                 .unwrap()
@@ -8422,7 +8364,7 @@ mod counting_spend {
             (
                 0,
                 flotilla_core::spend::Cursor {
-                    sandbox: "sb1".into(),
+                    conversation: "server-c1".into(),
                     ..Default::default()
                 }
             )
@@ -8433,10 +8375,7 @@ mod counting_spend {
         ))
         .unwrap();
         assert!(prices.ensure_with(false, failed + 60_000, || Some(doc.clone())));
-        assert_eq!(
-            keep_spend(&boat, &store, &t, "sb1", cursor(), &out, &prices, false),
-            1
-        );
+        assert_eq!(keep_spend(&store, &t, cursor(), &out, &prices, false), 1);
         let v = flotilla_core::spend::view(&store, &prices.table().0, None, now).unwrap();
         assert_eq!(v.hours.len(), 1);
         assert!(
