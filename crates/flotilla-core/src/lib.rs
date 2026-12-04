@@ -28,6 +28,7 @@ pub mod push;
 pub mod remote_mcp;
 pub mod search;
 pub mod secrets;
+pub mod server_agents;
 pub mod services;
 pub mod setup;
 pub mod side;

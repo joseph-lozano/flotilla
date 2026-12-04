@@ -761,12 +761,49 @@ impl Core {
     }
 
     pub fn full_sync(&mut self) -> Result<FullSyncReport> {
-        sync::full_sync(&self.boat, &self.store, &mut self.live)
+        match self.server_agents() {
+            Some(server) => {
+                let route = crate::server_agents::Route {
+                    boat: &self.boat,
+                    server,
+                };
+                sync::full_sync_with(&self.boat, &route, &self.store, &mut self.live)
+            }
+            None => sync::full_sync(&self.boat, &self.store, &mut self.live),
+        }
     }
 
     pub fn poll(&mut self, thread_id: &str) -> Result<PollOutcome> {
+        let server = self.server_agents();
         let live = self.live.entry(thread_id.to_string()).or_default();
-        sync::poll_thread(&self.boat, &self.store, thread_id, live)
+        match server {
+            Some(server) => {
+                let route = crate::server_agents::Route {
+                    boat: &self.boat,
+                    server,
+                };
+                sync::poll_thread(&route, &self.store, thread_id, live)
+            }
+            None => sync::poll_thread(&self.boat, &self.store, thread_id, live),
+        }
+    }
+
+    /// The agents that run on this server (see [`crate::server_agents`]); none for a
+    /// database kept only in memory.
+    pub fn server_agents(&self) -> Option<std::sync::Arc<crate::server_agents::ServerAgents>> {
+        self.store
+            .path()
+            .map(|db| crate::server_agents::shared(db, &self.boat))
+    }
+
+    /// Whether this thread's agent runs on the server: its conversation does, or (for its
+    /// first prompt) agents on the server are on and its harness can run there.
+    fn agent_on_server(&self, t: &Thread) -> bool {
+        let wanted = match t.conversation_id.as_deref() {
+            Some(c) => crate::server_agents::owns(c),
+            None => crate::server_agents::enabled() && crate::server_agents::supports(&t.provider),
+        };
+        wanted && self.store.path().is_some()
     }
 
     fn thread(&self, id: &str) -> Result<Thread> {
@@ -1928,12 +1965,24 @@ impl Core {
         // The agent's files (the `flotilla` command, the instructions) go in first when the VM
         // lacks what it should have now, so it waits for the VM even on a first prompt.
         let provision = crate::provision::needed(&self.store, thread_id);
-        let mut t = if check_up || provision {
+        // An agent on the server works in the VM through its tools: the VM must be up.
+        let on_server = self.agent_on_server(&t);
+        let mut t = if check_up || provision || on_server {
             self.ensure_up(thread_id, by)?
         } else {
             t
         };
         let sandbox_id = Self::sandbox_id(&t)?;
+        let server = on_server.then(|| self.server_agents()).flatten();
+        let place = crate::server_agents::Place {
+            thread_id: thread_id.to_string(),
+            sandbox_id: sandbox_id.clone(),
+            repo: t
+                .repo_project_id
+                .as_deref()
+                .and_then(|p| self.store.project(p).ok().flatten())
+                .map(|p| p.dir().to_string()),
+        };
         // Without them the agent would run missing your instructions and skills: the prompt
         // waits for them (one more try, for a VM still settling after it came up).
         if provision
@@ -1956,19 +2005,20 @@ impl Core {
         let guarded = crate::mentions::guard_slash(&t.provider, text, &known);
         let text = guarded.as_deref().unwrap_or(text);
         let send = |conv: Option<&str>| {
-            self.boat.prompt(
-                &sandbox_id,
-                &PromptRequest {
-                    provider: &t.provider,
-                    model: &t.model,
-                    reasoning_effort: t.effort.as_deref(),
-                    fast: t.fast,
-                    // With no conversation yet (e.g. the first prompt failed), start one.
-                    conversation_id: conv,
-                    prompt: text,
-                    attachments: &attachments,
-                },
-            )
+            let req = PromptRequest {
+                provider: &t.provider,
+                model: &t.model,
+                reasoning_effort: t.effort.as_deref(),
+                fast: t.fast,
+                // With no conversation yet (e.g. the first prompt failed), start one.
+                conversation_id: conv,
+                prompt: text,
+                attachments: &attachments,
+            };
+            match &server {
+                Some(server) => server.prompt(place.clone(), &req),
+                None => self.boat.prompt(&sandbox_id, &req),
+            }
         };
         put_away(&self.store)?;
         // A turn started while the VM woke (a thread made for this prompt has none): it waits.
@@ -2038,7 +2088,14 @@ impl Core {
             if unasked {
                 may_go(&self.store, thread_id)?;
             }
-            match self.boat.steer(&sandbox_id, &conv, text) {
+            let steered = match self
+                .server_agents()
+                .filter(|_| crate::server_agents::owns(&conv))
+            {
+                Some(server) => server.steer(&conv, text),
+                None => self.boat.steer(&sandbox_id, &conv, text),
+            };
+            match steered {
                 Ok(r) => {
                     self.store
                         .record_sent_prompt(thread_id, local, &r.prompt_id, "steer", text)?;
@@ -2072,7 +2129,13 @@ impl Core {
             .conversation_id
             .clone()
             .ok_or_else(|| Error::Invalid("The agent hasn't started yet".into()))?;
-        self.boat.interrupt(&Self::sandbox_id(&t)?, &conv)?;
+        match self
+            .server_agents()
+            .filter(|_| crate::server_agents::owns(&conv))
+        {
+            Some(server) => server.interrupt(&conv)?,
+            None => self.boat.interrupt(&Self::sandbox_id(&t)?, &conv)?,
+        }
         Ok(())
     }
 

@@ -1,0 +1,732 @@
+//! Agents on the server: the thread's agent (Claude Code, for now) runs on the Flotilla
+//! server itself instead of in the thread's VM, and every tool it uses runs on a runner (the
+//! thread's VM) through the server's MCP server ([`mcp`]).
+//!
+//! Experimental, and off unless `FLOTILLA_AGENTS_ON=server`: a thread's first prompt then
+//! starts its conversation here, and every later one follows it (a conversation's id says
+//! where it lives: [`owns`]). Threads whose conversation is on boat stay on boat.
+//!
+//! To the rest of Flotilla this looks like boat's agent API: prompts, steers and interrupts
+//! go in, and the same events come out ([`ServerAgents::events_page`]), so syncing, messages,
+//! asks and hand-offs work as they do for an agent in a VM. Each conversation's events are
+//! kept in its own folder (`server-agents/<conversation>/`), newest version of each event
+//! last, so a restart reads them back.
+//!
+//! The agent can't run anything on the server: Claude Code's own tools are off except the
+//! ones that run nothing here (subagents, skills, web search), its settings are its own
+//! (`CLAUDE_CONFIG_DIR`, so no one's hooks or plugins), and its working folder is empty.
+//! Its only way to touch files or run commands is the `flotilla` MCP server, which runs each
+//! call in the thread's VM.
+
+mod claude;
+mod mcp;
+mod tools;
+
+use crate::boat::{
+    Attachment, BoatClient, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun,
+    SteerResponse,
+};
+use crate::error::{ApiError, BoatError};
+use crate::event::{RawEvent, decode_cursor, encode_cursor, is_terminal_status};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub use mcp::Session;
+
+/// Every conversation and prompt made here has an id starting with this.
+pub const ID_PREFIX: &str = "server-";
+
+/// The environment variable that turns agents on the server on for new threads.
+pub const ENV: &str = "FLOTILLA_AGENTS_ON";
+
+/// Whether this conversation (or prompt) is one of ours.
+pub fn owns(id: &str) -> bool {
+    id.starts_with(ID_PREFIX)
+}
+
+/// Whether new threads' agents run on the server (`FLOTILLA_AGENTS_ON=server`).
+pub fn enabled() -> bool {
+    std::env::var(ENV).is_ok_and(|v| v.trim().eq_ignore_ascii_case("server"))
+}
+
+/// The harnesses that can run on the server so far.
+pub fn supports(provider: &str) -> bool {
+    provider == "claude-code"
+}
+
+/// The one [`ServerAgents`] for the database at `db` (each database is one Flotilla).
+pub fn shared(db: &Path, boat: &BoatClient) -> Arc<ServerAgents> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<ServerAgents>>>> = OnceLock::new();
+    let mut all = ALL
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    all.entry(db.to_path_buf())
+        .or_insert_with(|| Arc::new(ServerAgents::new(db, boat.clone())))
+        .clone()
+}
+
+/// Where a conversation's agent works: the thread, its VM, and the repo folder in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub thread_id: String,
+    pub sandbox_id: String,
+    /// The project's folder under ~ in the VM, if the thread has a project.
+    pub repo: Option<String>,
+}
+
+/// What's kept of a conversation besides its events.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Meta {
+    place: Place,
+    provider: String,
+    /// Claude Code's own session id, to resume it on the next turn.
+    session: Option<String>,
+}
+
+/// A turn whose agent is running now.
+struct Running {
+    prompt_id: String,
+    stdin: Option<ChildStdin>,
+    child: Arc<Mutex<Child>>,
+    /// User messages written (the prompt, then each steer), and replies to them seen.
+    sent: usize,
+    answered: usize,
+    interrupted: bool,
+}
+
+struct Conv {
+    id: String,
+    dir: PathBuf,
+    meta: Meta,
+    /// Every event, its newest version, in the order they were first seen.
+    events: Vec<Value>,
+    index: HashMap<String, usize>,
+    running: Option<Running>,
+    /// The last timestamp handed out, so each new event sorts after the last.
+    last_ts: i64,
+}
+
+impl Conv {
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn stamp(&mut self) -> i64 {
+        let now = crate::util::now_ms().max(self.last_ts + 1);
+        self.last_ts = now;
+        now
+    }
+
+    /// Keep this version of an event (new, or replacing the one with its id).
+    fn put(&mut self, event: Value) {
+        let Some(id) = event.get("id").and_then(Value::as_str).map(str::to_string) else {
+            return;
+        };
+        if let Some(ts) = event.get("timestamp").and_then(Value::as_i64) {
+            self.last_ts = self.last_ts.max(ts);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path("events.jsonl"))
+        {
+            let _ = writeln!(f, "{event}");
+        }
+        match self.index.get(&id) {
+            Some(&i) => self.events[i] = event,
+            None => {
+                self.index.insert(id, self.events.len());
+                self.events.push(event);
+            }
+        }
+    }
+
+    fn event(&self, id: &str) -> Option<&Value> {
+        self.index.get(id).map(|&i| &self.events[i])
+    }
+
+    fn save_meta(&self) {
+        if let Ok(s) = serde_json::to_string_pretty(&self.meta) {
+            let _ = std::fs::write(self.path("meta.json"), s);
+        }
+    }
+
+    fn set_status(&mut self, prompt_id: &str, status: &str) {
+        if let Some(mut e) = self.event(prompt_id).cloned() {
+            if e.pointer("/data/status").and_then(Value::as_str) == Some(status) {
+                return;
+            }
+            e["data"]["status"] = json!(status);
+            self.put(e);
+        }
+    }
+
+    fn prompt_ids(&self) -> impl Iterator<Item = &str> {
+        self.events
+            .iter()
+            .filter(|e| e.get("type").and_then(Value::as_str) == Some("prompt"))
+            .filter_map(|e| e.get("id").and_then(Value::as_str))
+    }
+}
+
+/// The agents running on this server, one conversation each.
+pub struct ServerAgents {
+    dir: PathBuf,
+    db: PathBuf,
+    boat: BoatClient,
+    convs: Mutex<HashMap<String, Arc<Mutex<Conv>>>>,
+    mcp: OnceLock<std::result::Result<mcp::Endpoint, String>>,
+}
+
+type BoatResult<T> = std::result::Result<T, BoatError>;
+
+/// An error in boat's shape, so callers treat it as they would boat's.
+fn err(status: u16, code: &str, message: impl Into<String>) -> BoatError {
+    BoatError::Api(Box::new(ApiError {
+        status,
+        code: code.into(),
+        message: message.into(),
+        details: Value::Null,
+        request_id: None,
+        retry_after_seconds: None,
+    }))
+}
+
+impl ServerAgents {
+    fn new(db: &Path, boat: BoatClient) -> ServerAgents {
+        let dir = db
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("server-agents");
+        ServerAgents {
+            dir,
+            db: db.to_path_buf(),
+            boat,
+            convs: Mutex::new(HashMap::new()),
+            mcp: OnceLock::new(),
+        }
+    }
+
+    fn endpoint(&self) -> BoatResult<&mcp::Endpoint> {
+        self.mcp
+            .get_or_init(|| {
+                let tools = tools::Tools::new(self.boat.clone(), self.db.clone());
+                mcp::Endpoint::start(tools).map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(|e| {
+                err(
+                    500,
+                    "mcp_unavailable",
+                    format!("Couldn't start the MCP server: {e}"),
+                )
+            })
+    }
+
+    /// A conversation, read back from its folder the first time it's asked for.
+    fn conv(&self, id: &str) -> BoatResult<Arc<Mutex<Conv>>> {
+        if !owns(id) || id.contains(['/', '\\']) || id.contains("..") {
+            return Err(err(404, "conversation_not_found", "No such conversation"));
+        }
+        let mut convs = self.convs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = convs.get(id) {
+            return Ok(c.clone());
+        }
+        let dir = self.dir.join(id);
+        let meta: Meta = std::fs::read_to_string(dir.join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .ok_or_else(|| err(404, "conversation_not_found", "No such conversation"))?;
+        let mut conv = Conv {
+            id: id.to_string(),
+            dir,
+            meta,
+            events: Vec::new(),
+            index: HashMap::new(),
+            running: None,
+            last_ts: 0,
+        };
+        if let Ok(f) = std::fs::File::open(conv.path("events.jsonl")) {
+            for line in BufReader::new(f).lines().map_while(std::result::Result::ok) {
+                let Ok(e) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                let Some(eid) = e.get("id").and_then(Value::as_str).map(str::to_string) else {
+                    continue;
+                };
+                if let Some(ts) = e.get("timestamp").and_then(Value::as_i64) {
+                    conv.last_ts = conv.last_ts.max(ts);
+                }
+                match conv.index.get(&eid) {
+                    Some(&i) => conv.events[i] = e,
+                    None => {
+                        conv.index.insert(eid, conv.events.len());
+                        conv.events.push(e);
+                    }
+                }
+            }
+        }
+        // Nothing runs a turn after a restart: one left running was cut off.
+        let unfinished: Vec<String> = conv
+            .events
+            .iter()
+            .filter(|e| e.get("type").and_then(Value::as_str) == Some("prompt"))
+            .filter(|e| {
+                !e.pointer("/data/status")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_terminal_status)
+            })
+            .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        for p in unfinished {
+            conv.set_status(&p, "interrupted");
+        }
+        let conv = Arc::new(Mutex::new(conv));
+        convs.insert(id.to_string(), conv.clone());
+        Ok(conv)
+    }
+
+    fn new_conv(&self, place: Place, provider: &str) -> BoatResult<Arc<Mutex<Conv>>> {
+        let id = format!("{ID_PREFIX}{}", uuid::Uuid::new_v4());
+        let dir = self.dir.join(&id);
+        std::fs::create_dir_all(dir.join("work"))
+            .map_err(|e| err(500, "io", format!("Couldn't make {}: {e}", dir.display())))?;
+        let conv = Conv {
+            id: id.clone(),
+            dir,
+            meta: Meta {
+                place,
+                provider: provider.to_string(),
+                session: None,
+            },
+            events: Vec::new(),
+            index: HashMap::new(),
+            running: None,
+            last_ts: 0,
+        };
+        conv.save_meta();
+        let conv = Arc::new(Mutex::new(conv));
+        self.convs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, conv.clone());
+        Ok(conv)
+    }
+
+    /// Start a turn: in `req.conversation_id`, or a new conversation for `place`.
+    pub fn prompt(
+        self: &Arc<Self>,
+        place: Place,
+        req: &PromptRequest,
+    ) -> BoatResult<PromptResponse> {
+        if !supports(req.provider) {
+            return Err(err(
+                400,
+                "provider_not_supported",
+                format!("{} can't run on the server yet", req.provider),
+            ));
+        }
+        let conv = match req.conversation_id {
+            Some(id) => self.conv(id)?,
+            None => self.new_conv(place, req.provider)?,
+        };
+        let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        if c.running.is_some() {
+            return Err(err(
+                409,
+                "turn_running",
+                "A turn is running: steer it, or wait for it to end",
+            ));
+        }
+        let prompt_id = format!("{}.{}", c.id, uuid::Uuid::new_v4().simple());
+        let ts = c.stamp();
+        let files: Vec<Value> = req
+            .attachments
+            .iter()
+            .map(|a| json!({"filename": a.filename, "mimeType": a.mime_type}))
+            .collect();
+        let conv_id = c.id.clone();
+        c.put(json!({
+            "id": prompt_id, "type": "prompt", "timestamp": ts, "taskId": prompt_id,
+            "conversationId": conv_id,
+            "data": {"prompt": req.prompt, "status": "running", "attachments": files, "is_reverted": false},
+        }));
+        let launched = self.launch(&mut c, &prompt_id, req);
+        if let Err(e) = launched {
+            c.set_status(&prompt_id, "failed");
+            let ts = c.stamp();
+            c.put(json!({
+                "id": format!("{prompt_id}.error"), "type": "response", "timestamp": ts,
+                "taskId": prompt_id, "conversationId": conv_id,
+                "data": {"content": format!("The agent couldn't start on the server: {e}"), "is_reverted": false},
+            }));
+            return Err(err(500, "agent_not_started", e));
+        }
+        Ok(PromptResponse {
+            prompt_id,
+            conversation_id: conv_id,
+            prompt_run: Some(PromptRun {
+                status: "running".into(),
+                done: false,
+                conversation_id: None,
+                error: None,
+            }),
+            status: Some("running".into()),
+        })
+    }
+
+    /// Start the agent for a turn and follow it on a thread of its own.
+    fn launch(
+        self: &Arc<Self>,
+        c: &mut Conv,
+        prompt_id: &str,
+        req: &PromptRequest,
+    ) -> std::result::Result<(), String> {
+        let endpoint = self.endpoint().map_err(|e| e.to_string())?;
+        let place = c.meta.place.clone();
+        let token = endpoint.open(Session {
+            thread_id: place.thread_id.clone(),
+            sandbox_id: place.sandbox_id.clone(),
+            repo: place.repo.clone(),
+        });
+        let instructions = tools::repo_instructions(&self.boat, &place);
+        let launch = claude::Launch {
+            model: req.model,
+            effort: req.reasoning_effort,
+            session: c.meta.session.as_deref(),
+            mcp_url: endpoint.url(),
+            mcp_token: &token,
+            system_prompt: claude::system_prompt(&place, &instructions),
+            work: &c.path("work"),
+            config_dir: &self.dir.join("claude"),
+            token: crate::secrets::claude_token().ok().flatten(),
+        };
+        let _ = std::fs::create_dir_all(launch.work);
+        let _ = std::fs::create_dir_all(launch.config_dir);
+        let mut child = claude::command(&launch)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                endpoint.close(&token);
+                format!("couldn't run `claude` (is Claude Code installed on the server?): {e}")
+            })?;
+        let mut stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        if let Some(w) = stdin.as_mut() {
+            writeln!(w, "{}", claude::user_line(req.prompt, req.attachments))
+                .map_err(|e| format!("couldn't send the prompt to the agent: {e}"))?;
+        }
+        let child = Arc::new(Mutex::new(child));
+        c.running = Some(Running {
+            prompt_id: prompt_id.to_string(),
+            stdin,
+            child: child.clone(),
+            sent: 1,
+            answered: 0,
+            interrupted: false,
+        });
+        let errors = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = stderr {
+            let errors = errors.clone();
+            let _ = std::thread::Builder::new()
+                .name("flotilla-agent-stderr".into())
+                .spawn(move || {
+                    for line in BufReader::new(stderr)
+                        .lines()
+                        .map_while(std::result::Result::ok)
+                    {
+                        let mut e = errors.lock().unwrap_or_else(|e| e.into_inner());
+                        if e.len() < 8000 {
+                            e.push_str(&line);
+                            e.push('\n');
+                        }
+                    }
+                });
+        }
+        let this = self.clone();
+        let conv_id = c.id.clone();
+        let prompt_id = prompt_id.to_string();
+        std::thread::Builder::new()
+            .name("flotilla-agent".into())
+            .spawn(move || {
+                this.follow(&conv_id, &prompt_id, stdout, child, errors);
+                if let Ok(e) = this.endpoint() {
+                    e.close(&token);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Read the agent's output until it ends, turning it into events.
+    fn follow(
+        &self,
+        conv_id: &str,
+        prompt_id: &str,
+        stdout: Option<std::process::ChildStdout>,
+        child: Arc<Mutex<Child>>,
+        errors: Arc<Mutex<String>>,
+    ) {
+        let Ok(conv) = self.conv(conv_id) else {
+            return;
+        };
+        let mut turn = claude::Turn::new(conv_id, prompt_id);
+        let mut failed = false;
+        if let Some(out) = stdout {
+            for line in BufReader::new(out)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
+                let now = c.stamp();
+                let out = turn.apply(&v, now);
+                if let Some(s) = out.session
+                    && c.meta.session.as_deref() != Some(s.as_str())
+                {
+                    c.meta.session = Some(s);
+                    c.save_meta();
+                }
+                for e in out.events {
+                    c.put(e);
+                }
+                if let Some(ok) = out.answered {
+                    failed |= !ok;
+                    let close = match c.running.as_mut() {
+                        Some(r) => {
+                            r.answered += 1;
+                            r.answered >= r.sent
+                        }
+                        None => true,
+                    };
+                    // Every message it was sent is answered: let it end.
+                    if close && let Some(r) = c.running.as_mut() {
+                        r.stdin = None;
+                    }
+                }
+            }
+        }
+        let status = child.lock().unwrap_or_else(|e| e.into_inner()).wait().ok();
+        let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        let interrupted = c.running.as_ref().is_some_and(|r| r.interrupted);
+        let answered = c.running.as_ref().is_some_and(|r| r.answered > 0);
+        c.running = None;
+        let final_status = if interrupted {
+            "interrupted"
+        } else if failed || !answered || !status.is_some_and(|s| s.success()) {
+            "failed"
+        } else {
+            "finished"
+        };
+        if final_status == "failed" && !answered {
+            let why = errors.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let ts = c.stamp();
+            let why = crate::util::ellipsize(why.trim(), 2000);
+            c.put(json!({
+                "id": format!("{prompt_id}.error"), "type": "response", "timestamp": ts,
+                "taskId": prompt_id, "conversationId": conv_id,
+                "data": {"content": if why.is_empty() {
+                    "The agent stopped before it answered.".to_string()
+                } else {
+                    format!("The agent stopped before it answered:\n\n{why}")
+                }, "is_reverted": false},
+            }));
+        }
+        c.set_status(prompt_id, final_status);
+    }
+
+    /// Send a running turn another message. Without one running, boat's `no_running_turn`,
+    /// so the caller sends a prompt instead.
+    pub fn steer(&self, conversation_id: &str, message: &str) -> BoatResult<SteerResponse> {
+        let conv = self.conv(conversation_id)?;
+        let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        let no_turn = || err(409, "no_running_turn", "No turn is running");
+        let Some(r) = c.running.as_mut() else {
+            return Err(no_turn());
+        };
+        let Some(stdin) = r.stdin.as_mut() else {
+            return Err(no_turn());
+        };
+        writeln!(stdin, "{}", claude::user_line(message, &[]))
+            .map_err(|e| err(500, "steer_failed", e.to_string()))?;
+        r.sent += 1;
+        let prompt_id = r.prompt_id.clone();
+        let steer_id = format!("{}.{}", c.id, uuid::Uuid::new_v4().simple());
+        let ts = c.stamp();
+        let conv_id = c.id.clone();
+        c.put(json!({
+            "id": format!("steer-{steer_id}"), "type": "steer", "timestamp": ts,
+            "taskId": steer_id, "conversationId": conv_id,
+            "data": {"message": message, "mode": "queued", "native": false, "turn": prompt_id},
+        }));
+        Ok(SteerResponse {
+            prompt_id: steer_id,
+            native: Some(false),
+            mode: Some("queued".into()),
+        })
+    }
+
+    /// Stop the conversation's running turn, if one is.
+    pub fn interrupt(&self, conversation_id: &str) -> BoatResult<()> {
+        let conv = self.conv(conversation_id)?;
+        let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = c.running.as_mut() {
+            r.interrupted = true;
+            r.stdin = None;
+            let _ = r.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+        Ok(())
+    }
+
+    /// A prompt's status, as boat's `prompt_status` gives it.
+    pub fn prompt_status(&self, prompt_id: &str) -> BoatResult<PromptRun> {
+        let conv_id = prompt_id.split('.').next().unwrap_or(prompt_id);
+        let conv = self.conv(conv_id)?;
+        let c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        let status = c
+            .event(prompt_id)
+            .and_then(|e| e.pointer("/data/status"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| err(404, "prompt_not_found", "No such prompt"))?
+            .to_string();
+        Ok(PromptRun {
+            done: is_terminal_status(&status),
+            status,
+            conversation_id: Some(c.id.clone()),
+            error: None,
+        })
+    }
+
+    /// A page of a conversation's events after `cursor`, oldest first, as boat pages them.
+    pub fn events_page(
+        &self,
+        conversation_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+        if_none_match: Option<&str>,
+    ) -> BoatResult<EventsPage> {
+        let conv = self.conv(conversation_id)?;
+        let c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        let after = cursor.and_then(decode_cursor);
+        let mut all: Vec<(i64, &str, &Value)> = c
+            .events
+            .iter()
+            .filter_map(|e| Some((e.get("timestamp")?.as_i64()?, e.get("id")?.as_str()?, e)))
+            .filter(|(ts, id, _)| {
+                after
+                    .as_ref()
+                    .is_none_or(|(ats, aid)| (*ts, *id) > (*ats, aid.as_str()))
+            })
+            .collect();
+        all.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        let limit = limit.max(1) as usize;
+        let has_more = all.len() > limit;
+        all.truncate(limit);
+        let etag = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for (_, _, e) in &all {
+                e.to_string().hash(&mut h);
+            }
+            format!("\"{:x}\"", h.finish())
+        };
+        if if_none_match == Some(etag.as_str()) {
+            return Ok(EventsPage::NotModified);
+        }
+        let next_cursor = all.last().map(|(ts, id, _)| encode_cursor(*ts, id));
+        Ok(EventsPage::Page {
+            events: all
+                .into_iter()
+                .map(|(_, _, e)| RawEvent::from_value(e.clone()))
+                .collect(),
+            next_cursor,
+            has_more,
+            etag: Some(etag),
+        })
+    }
+
+    /// The conversation, as boat lists a sandbox's conversations.
+    pub fn conversation(&self, conversation_id: &str) -> BoatResult<Conversation> {
+        let conv = self.conv(conversation_id)?;
+        let c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(Conversation {
+            id: c.id.clone(),
+            created_at: None,
+            last_prompt_at: None,
+            prompts: c.prompt_ids().count() as i64,
+            running: c.running.is_some(),
+            last_harness: Some(c.meta.provider.clone()),
+            last_model: None,
+            last_prompt_preview: None,
+            current: true,
+        })
+    }
+}
+
+/// boat's agent calls for a sync, sent to boat or to the server's agents by the id they're
+/// about (see [`owns`]).
+pub struct Route<'a> {
+    pub boat: &'a BoatClient,
+    pub server: Arc<ServerAgents>,
+}
+
+impl crate::sync::PollApi for Route<'_> {
+    fn events_page(
+        &self,
+        sandbox_id: &str,
+        conversation_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+        if_none_match: Option<&str>,
+    ) -> BoatResult<EventsPage> {
+        if owns(conversation_id) {
+            self.server
+                .events_page(conversation_id, cursor, limit, if_none_match)
+        } else {
+            self.boat
+                .events_page(sandbox_id, conversation_id, cursor, limit, if_none_match)
+        }
+    }
+
+    fn prompt_status(&self, sandbox_id: &str, prompt_id: &str) -> BoatResult<PromptRun> {
+        if owns(prompt_id) {
+            self.server.prompt_status(prompt_id)
+        } else {
+            self.boat.prompt_status(sandbox_id, prompt_id)
+        }
+    }
+
+    fn recent_events_page(
+        &self,
+        sandbox_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> BoatResult<EventsPage> {
+        self.boat.recent_events_page(sandbox_id, cursor, limit)
+    }
+
+    fn after_turn(&self, store: &crate::store::Store, thread_id: &str) -> crate::Result<()> {
+        crate::lifecycle::after_turn(self.boat, store, thread_id)
+    }
+}
+
+/// Attachments the agent can see as images; the rest are named in the prompt.
+fn images(attachments: &[Attachment]) -> impl Iterator<Item = &Attachment> {
+    attachments
+        .iter()
+        .filter(|a| a.mime_type.starts_with("image/"))
+}
+
+#[cfg(test)]
+mod tests;

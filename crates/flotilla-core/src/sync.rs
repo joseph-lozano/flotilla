@@ -474,6 +474,17 @@ pub fn full_sync(
     store: &Store,
     lives: &mut HashMap<String, LiveState>,
 ) -> Result<FullSyncReport> {
+    full_sync_with(boat, boat, store, lives)
+}
+
+/// [`full_sync`], reading each thread's events through `poll`: boat's, or the server's own
+/// agents' for a conversation that runs on the server (`server_agents::Route`).
+pub fn full_sync_with(
+    boat: &BoatClient,
+    poll: &dyn PollApi,
+    store: &Store,
+    lives: &mut HashMap<String, LiveState>,
+) -> Result<FullSyncReport> {
     let mut report = FullSyncReport::default();
 
     // 1. Environments (id, name, is_default only).
@@ -587,7 +598,7 @@ pub fn full_sync(
             continue;
         }
         let live = lives.entry(t.id.clone()).or_default();
-        match poll_thread(boat, store, &t.id, live) {
+        match poll_thread(poll, store, &t.id, live) {
             Ok(o) => {
                 report.polled += 1;
                 report.synced.insert(t.id.clone());
