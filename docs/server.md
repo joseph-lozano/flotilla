@@ -2,9 +2,9 @@
 
 > The docs on the website cover this too: [Run a server](https://useflotilla.com/docs/main/server.html) and [The agent API](https://useflotilla.com/docs/main/agent-api.html).
 
-Agents run in their boat.dev VMs, so a turn keeps going with your laptop shut. Flotilla itself runs inside the app while it's open. Put it on a machine that's always on, and the rest keeps going too: hand-offs happen, parents wake, setup runs, schedules send, and your phone stays connected. Your Macs and Linux desktops (and later your phone) connect to it, and all of them see the same threads, unread and settings.
+Agents run on Flotilla's server, with every tool they use in the thread's boat.dev VM. Until you run a server, that's the app, so the agents and the rest of Flotilla stop when it does. Put it on a machine that's always on, and they keep going: turns run, hand-offs happen, parents wake, setup runs, schedules send, and your phone stays connected. Your Macs and Linux desktops (and later your phone) connect to it, and all of them see the same threads, unread and settings.
 
-A server needs very little: outbound HTTPS to boat.dev and GitHub, a few MB of memory, and one SQLite database. Any Linux box will do. It listens on `127.0.0.1` only; reach it through [Tailscale](#reach-it-over-tailscale) (the easy way) or [Caddy](#reach-it-from-the-internet-with-caddy). Assistants in other clouds can use it through [remote MCP](#let-assistants-in-other-clouds-use-it-remote-mcp), if you turn it on.
+A server needs very little: outbound HTTPS to boat.dev, GitHub and Anthropic, the `claude` CLI, enough memory for a Claude Code process per running turn, and one SQLite database. Any Linux box will do. It listens on `127.0.0.1` only; reach it through [Tailscale](#reach-it-over-tailscale) (the easy way) or [Caddy](#reach-it-from-the-internet-with-caddy). Assistants in other clouds can use it through [remote MCP](#let-assistants-in-other-clouds-use-it-remote-mcp), if you turn it on.
 
 ## Install
 
@@ -30,7 +30,7 @@ On Debian or Ubuntu, building needs `build-essential cmake pkg-config`. For one 
 The server also uses:
 
 - the [GitHub CLI](https://cli.github.com), for projects and pull requests;
-- the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code), optional, for thread titles and summaries;
+- the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code), which runs the agents, and titles and summarizes threads (see [Claude Code on the server](#claude-code-on-the-server));
 - [Tailscale](https://tailscale.com/download), optional, to reach it from your clients.
 
 ## Set up
@@ -47,7 +47,7 @@ Then, on the server:
 flotilla setup --tailscale-serve
 ```
 
-It asks for the boat key, signs gh in (`gh auth login`), sets up titles and summaries with `claude setup-token`, and checks everything. The key and the Claude token are kept in `~/.local/share/Flotilla/secrets/`, readable only by you.
+It asks for the boat key, signs gh in (`gh auth login`), signs Claude Code in with `claude setup-token` for the agents and for titles and summaries, and checks everything. The key and the Claude token are kept in `~/.local/share/Flotilla/secrets/`, readable only by you.
 
 To set up without questions, put the key in a file only you can read, and pass it:
 
@@ -67,6 +67,18 @@ Only Flotilla's makers can send notifications to the Flotilla iPhone app, so a s
 - **Your own key.** A server with the app's own APNs key (`flotilla setup --apns-key AuthKey_<KEY ID>.p8 --apns-team-id <TEAM ID>`) sends to Apple directly and never uses the relay. That only works for an app built under the key's Apple team.
 
 The doctor's **Push** line says which: `Through the relay at push.useflotilla.com`, `Own key <KEY ID> · team <TEAM ID>`, or `Off`.
+
+## Claude Code on the server
+
+Every thread's agent is Claude Code, and it runs on the server. Every tool it uses (shell commands, reading and editing files, search) runs in the thread's VM, through Flotilla's own MCP tools; the VM still holds the repo, builds, tests, dev servers and git. Codex and OpenCode come back in 0.2.x, on the server too.
+
+The server needs the `claude` CLI (`curl -fsSL https://claude.ai/install.sh | bash`) and a Claude sign-in it can use without a browser: the token `claude setup-token` makes. `flotilla setup` offers to run it, and keeps the token. The server looks for it in `CLAUDE_CODE_OAUTH_TOKEN`, then in a file passed with `--claude-token-file`, then in systemd's credentials (`claude-token`), then where `flotilla setup` keeps it: `~/.local/share/Flotilla/secrets/`, or the login Keychain on a Mac.
+
+The agent can't run anything on the server. Claude Code's own tools are off there, except subagents, skills and web search (web fetch is off), and it uses a settings folder of its own. Its only way to run a command or touch a file is Flotilla's tools, which run in the thread's VM. The token stays on the server and never goes into a VM.
+
+Each turn, the agent gets your instructions and skills from Settings, the repo's `AGENTS.md` and `CLAUDE.md`, and the repo's `.claude/skills`, `.claude/commands` and `.claude/agents`, copied from the VM (never the repo's settings or hooks). Usage, the context meter, subagents' cards and spend are read on the server, from Claude Code's own files.
+
+Updating from 0.1? See [Update to 0.2.0](https://useflotilla.com/docs/main/server.html#update) in the docs.
 
 ## Run it as a service
 
@@ -310,7 +322,7 @@ docker exec flotilla flotilla pair
 
 Everything the server keeps is in the `flotilla` volume: the database, uploaded files, the boat key, the Claude token, and gh's sign-in. None of it is in the image. `--insecure` is because the server listens on the container's own network; publishing it on `127.0.0.1` keeps it on this machine. Put Caddy (as above) or Tailscale in front: with Tailscale on the host, run `tailscale serve --bg --https=443 http://127.0.0.1:7777` and pass `--url https://<machine>.<tailnet>.ts.net`.
 
-The image has gh but not the claude CLI. For titles and summaries, build it with `--build-arg CLAUDE=1`, or turn them off in **Settings**.
+The image has gh, and the claude CLI the agents need only when you build it with `--build-arg CLAUDE=1`.
 
 `docker exec flotilla flotilla doctor` checks the setup.
 

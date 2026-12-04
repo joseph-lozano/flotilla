@@ -40,9 +40,9 @@ The model new threads start on, with its **Effort** and **Fast** where the model
 
 ## Instructions and skills for every agent
 
-**Instructions for every agent** is text every agent gets, such as *Use pnpm, not npm. Run the tests before you finish.* It saves as you type, and applies from each thread's next prompt.
+**Instructions for every agent** is text every agent gets, such as *Use pnpm, not npm. Run the tests before you finish.* It saves as you type, and applies from each thread's next prompt. The agent gets it before the repo's own `AGENTS.md` and `CLAUDE.md`.
 
-**Skills for every agent** are skills, folders with a `SKILL.md`, that Flotilla puts in every thread's VM. **Add skill** lists the skills it finds in `~/.claude/skills`, `~/.agents/skills` and `~/.codex/skills`, or **Choose a folder…** picks one skill or a folder of them. Each skill shows where it came from; the refresh button updates it from its folder, and **×** removes it.
+**Skills for every agent** are skills, folders with a `SKILL.md`, that Flotilla gives every agent, on the server. **Add skill** lists the skills it finds in `~/.claude/skills`, `~/.agents/skills` and `~/.codex/skills`, or **Choose a folder…** picks one skill or a folder of them. Each skill shows where it came from; the refresh button updates it from its folder, and **×** removes it.
 
 ## Stop idle VMs after
 
@@ -57,7 +57,7 @@ Flotilla can archive threads for you. You can undo either kind of archive.
 
 ## Titles and previews
 
-The model that titles threads and sums up each reply in a line, or **Off**. It runs through the Claude Code CLI where the server runs. Picking a model tests it; **Test again** runs the test again, and the line under it says whether it's working.
+The model that titles threads and sums up each reply in a line, or **Off**. It runs through the Claude Code CLI where the server runs, as the agents do. Picking a model tests it; **Test again** runs the test again, and the line under it says whether it's working.
 
 ## boat environments
 

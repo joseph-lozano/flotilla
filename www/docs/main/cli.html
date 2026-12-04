@@ -132,7 +132,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
       <thead><tr><th>Command</th><th>What it does</th></tr></thead>
       <tbody>
         <tr><td><code>flotilla serve</code></td><td class="wrap-ok">Run the server. <code>--tailscale-serve</code> reaches it over your tailnet; <code>--url</code> gives its address behind a proxy.</td></tr>
-        <tr><td><code>flotilla setup</code></td><td class="wrap-ok">Set up this machine: the boat.dev key, GitHub, titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link.</td></tr>
+        <tr><td><code>flotilla setup</code></td><td class="wrap-ok">Set up this machine: the boat.dev key, GitHub, Claude Code's sign-in for the agents and for titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link.</td></tr>
         <tr><td><code>flotilla doctor</code></td><td class="wrap-ok">What isn't set up, and what to run to fix it.</td></tr>
         <tr><td><code>flotilla service install</code></td><td class="wrap-ok">Run the server as a systemd user service on Linux. Also <code>status</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>uninstall</code>.</td></tr>
         <tr><td><code>flotilla pair</code></td><td class="wrap-ok">Make a one-time pairing code, with a link and a QR code. <code>--assistant</code> for an assistant, <code>--ttl</code> for longer than 5 minutes, <code>--list</code>, <code>--revoke</code>.</td></tr>
@@ -160,7 +160,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
         <tr><td><code>flotilla services &lt;thread&gt;</code></td><td class="wrap-ok">Show the thread's services. <code>ensure</code>, <code>restart &lt;name&gt;</code>, <code>stop &lt;name&gt;</code> manage them.</td></tr>
       </tbody>
     </table></div>
-    <p><code>--provider</code> is <code>claude-code</code>, <code>codex</code> or <code>opencode</code>. <code>flotilla models</code> lists the models boat.dev offers for each.</p>
+    <p><code>--provider</code> is <code>claude-code</code>; Codex and OpenCode come back in 0.2.x. <code>flotilla models</code> lists the models boat.dev offers for it.</p>
 
     <h2 id="schedules">Scheduled prompts</h2>
     <p><code>flotilla schedule add</code>, <code>list</code>, <code>pause</code>, <code>resume</code>, <code>run</code> and <code>rm</code>. See <a href="schedules.html#cli">Scheduled prompts</a>.</p>
