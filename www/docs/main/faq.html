@@ -124,6 +124,7 @@
 
     <h2 id="data">Where does my data live?</h2>
     <p>With the server you use. On <strong>This Mac</strong>, that's your Mac: threads in <code>~/Library/Application Support/Flotilla</code>, and your boat.dev key and Claude token in the Keychain. On Linux, threads are in <code>~/.local/share/Flotilla</code> and the keys are in files there only you can read. On a server, all of it lives on the server, with the files you attach and the skills you add. Each client keeps only its own sign-in token.</p>
+    <p>That folder holds the database, <code>flotilla.db</code>, and beside it <code>server-agents</code>: each thread's agent's conversation, which it carries on in, and Claude Code's records of it (usage, spend, subagents). Back them up, and move them, together. See <a href="server.html#data">Where the server keeps its data</a>.</p>
     <p>Your code lives in each thread's VM on boat.dev, and on GitHub once an agent pushes it. The agents run on the server, and your Claude sign-in never goes into a VM.</p>
 
     <h2 id="agents">Which agents can I use?</h2>

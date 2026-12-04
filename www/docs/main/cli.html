@@ -186,7 +186,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
         <tr><td><code>flotilla envs</code></td><td class="wrap-ok">Your boat.dev environments.</td></tr>
         <tr><td><code>flotilla limits</code></td><td class="wrap-ok">Your plan's limits.</td></tr>
         <tr><td><code>flotilla sync</code></td><td class="wrap-ok">Bring everything up to date from boat.dev.</td></tr>
-        <tr><td><code>flotilla rebuild</code></td><td class="wrap-ok">Rebuild the database from boat.dev, keeping the old one as a backup.</td></tr>
+        <tr><td><code>flotilla rebuild</code></td><td class="wrap-ok">Rebuild the database: threads from their VMs on boat.dev, each with its agent's history from <code>server-agents</code>. The old one is kept as a backup, with what doesn't come back (projects, settings, threads whose VM is gone).</td></tr>
       </tbody>
     </table></div>
 

@@ -157,3 +157,92 @@ fn reading_beside_another_process_changes_nothing() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The threads' agents' conversations come too, from `server-agents/` beside the database,
+/// with Claude Code's sessions under the name the server's own path gives them. A database
+/// whose threads have conversations there, copied without that folder, isn't imported.
+#[test]
+fn an_import_brings_the_agents_conversations() {
+    let dir = std::env::temp_dir().join(format!("flotilla-cli-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mac, server) = (dir.join("mac"), dir.join("server"));
+    let mac_db = mac.join("flotilla.db");
+    {
+        let store = Store::open(&mac_db).unwrap();
+        store
+            .kv_set(flotilla_core::owner::SERVER_ID_KEY, "srv_mac")
+            .unwrap();
+        store
+            .insert_thread(&flotilla_core::store::Thread {
+                id: "t1".into(),
+                environment_id: None,
+                environment_name: None,
+                title: "Fix the retry".into(),
+                sandbox_id: Some("bx_1".into()),
+                conversation_id: Some("server-c1".into()),
+                provider: "claude-code".into(),
+                model: "haiku".into(),
+                effort: None,
+                fast: false,
+                state: flotilla_core::store::ThreadState::Idle,
+                keep_running: false,
+                archive_after: None,
+                last_stopped_at: None,
+                data_expired_at: None,
+                created_at: flotilla_core::util::now_iso(),
+                updated_at: flotilla_core::util::now_iso(),
+                branch: None,
+                repo_project_id: None,
+                base_sha: None,
+            })
+            .unwrap();
+    }
+    let import = || {
+        flotilla(&[
+            "import",
+            mac_db.to_str().unwrap(),
+            "--data-dir",
+            server.to_str().unwrap(),
+        ])
+    };
+    let out = import();
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && e.contains("server-agents") && e.contains("copy that folder"),
+        "{e}"
+    );
+    assert!(!server.join("flotilla.db").exists());
+    assert_eq!(flotilla_core::owner::moved(&mac_db), None);
+
+    // The folder, copied beside it: the conversation, and its session as Claude Code named it
+    // on the Mac.
+    let from = mac.join("server-agents");
+    std::fs::create_dir_all(from.join("server-c1/work")).unwrap();
+    std::fs::write(
+        from.join("server-c1/meta.json"),
+        r#"{"vm": {"thread_id": "t1", "sandbox_id": "bx_1", "repo": null}, "provider": "claude-code", "session": "s1"}"#,
+    )
+    .unwrap();
+    std::fs::write(from.join("server-c1/events.jsonl"), "{}\n").unwrap();
+    let on_mac = from.join("claude/projects/-Users-me-Library-Application-Support-Flotilla-server-agents-server-c1-work");
+    std::fs::create_dir_all(&on_mac).unwrap();
+    std::fs::write(on_mac.join("s1.jsonl"), "{}\n").unwrap();
+    let out = import();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 agent conversation(s)"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let to = server.join("server-agents");
+    assert!(to.join("server-c1/events.jsonl").is_file());
+    let work = std::path::absolute(&to).unwrap().join("server-c1/work");
+    let name = flotilla_core::server_agents::sessions::project_name(&work);
+    assert!(
+        to.join("claude/projects")
+            .join(name)
+            .join("s1.jsonl")
+            .is_file()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

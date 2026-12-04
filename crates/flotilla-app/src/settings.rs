@@ -1179,7 +1179,12 @@ impl SettingsView {
             let this = this.clone();
             alert
                 .title("Rebuild from boat?")
-                .description("Downloads every thread again. The old database is kept as a backup.")
+                .description(
+                    "Lists your threads again from their VMs on boat, each with its agent's \
+                     history from this server. Projects, settings, threads whose VM is gone and \
+                     history from before 0.2.0 don't come back: they stay in the old database, \
+                     kept as a backup.",
+                )
                 .confirm()
                 .ok_text("Rebuild")
                 .ok_variant(ButtonVariant::Danger)

@@ -86,7 +86,7 @@ These read from boat.dev, or rebuild from it.
 | `flotilla envs` | Your boat.dev environments. |
 | `flotilla limits` | Your plan's limits. |
 | `flotilla sync` | Bring everything up to date from boat.dev. |
-| `flotilla rebuild` | Rebuild the database from boat.dev, keeping the old one as a backup. |
+| `flotilla rebuild` | Rebuild the database: threads from their VMs on boat.dev, each with its agent's history from `server-agents`. The old one is kept as a backup, with what doesn't come back (projects, settings, threads whose VM is gone). |
 
 ## Options for every command
 

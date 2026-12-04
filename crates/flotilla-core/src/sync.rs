@@ -41,6 +41,11 @@ pub trait PollApi {
     ) -> Result<EventsPage, BoatError>;
     /// Runs when a turn this process saw running has settled and the VM is up.
     fn after_turn(&self, store: &Store, thread_id: &str) -> Result<()>;
+    /// The conversation each thread's agent has, by thread, for a thread that has lost its
+    /// own (a rebuild's): the server's agents keep theirs in folders of their own.
+    fn conversations_by_thread(&self) -> HashMap<String, String> {
+        HashMap::new()
+    }
 }
 
 /// Per-thread state that lives in memory only.
@@ -429,8 +434,8 @@ pub struct FullSyncReport {
     pub others: Option<String>,
 }
 
-/// On launch, every few minutes, and for a rebuild: projects, threads from labelled
-/// sandboxes, conversation ids, then every thread's events.
+/// On launch, every few minutes, and for a rebuild: threads from labelled sandboxes, each
+/// one's conversation, then every thread's events.
 /// Reads each thread's events through `poll`: the server's agents (`server_agents::Route`).
 pub fn full_sync(
     boat: &BoatClient,
@@ -518,15 +523,26 @@ pub fn full_sync(
         }
     }
 
-    // 4. A thread whose agent hasn't started yet has no history: that's all of it.
+    // 4. A thread without a conversation: the one the server's agents have for it (a
+    // rebuild's threads come back from their VMs without theirs), read in full below. Else its
+    // agent hasn't started yet, and it has no history: that's all of it.
+    let mut kept: Option<HashMap<String, String>> = None;
     for t in store.threads()? {
-        if t.conversation_id.is_none()
-            && t.state != ThreadState::Expired
-            && t.sandbox_id
-                .as_deref()
-                .is_some_and(|sb| listed.contains(sb))
+        if t.conversation_id.is_some() || t.state == ThreadState::Expired {
+            continue;
+        }
+        let Some(sb) = t.sandbox_id.as_deref() else {
+            continue;
+        };
+        match kept
+            .get_or_insert_with(|| poll.conversations_by_thread())
+            .get(&t.id)
         {
-            report.synced.insert(t.id.clone());
+            Some(c) => store.set_conversation_id(&t.id, c)?,
+            None if listed.contains(sb) => {
+                report.synced.insert(t.id.clone());
+            }
+            None => {}
         }
     }
 

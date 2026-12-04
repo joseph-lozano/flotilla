@@ -204,7 +204,7 @@ docker run -d --name flotilla --restart unless-stopped -v flotilla:/data -p 127.
 docker exec flotilla flotilla pair
 ```
 
-Everything the server keeps is in the `flotilla` volume, none of it in the image. Publishing the port on `127.0.0.1` keeps it on the machine; put Caddy or Tailscale in front. The image has `gh`, and the `claude` CLI the agents need only when you build it with `--build-arg CLAUDE=1`. `docker exec flotilla flotilla doctor` checks the setup.
+Everything the server keeps is in the `flotilla` volume, none of it in the image: the database, the agents' conversations (`server-agents`), uploaded files and the keys. Back up the volume, not the container. Publishing the port on `127.0.0.1` keeps it on the machine; put Caddy or Tailscale in front. The image has `gh` and the `claude` CLI the agents run. `docker exec flotilla flotilla doctor` checks the setup.
 
 ## Use your Mac as the server
 
@@ -218,7 +218,7 @@ When the Mac sleeps or Flotilla quits, the other clients can't reach it, and its
 
 ## Move your Mac's threads to the server
 
-Your Mac's threads, what you typed, what's unread, projects and settings can move to the server:
+Your Mac's threads, their agents' conversations, what you typed, what's unread, projects and settings can move to the server:
 
 1. Connect the Mac to the server (**Flotilla → Connect to a Server…**), so it opens on the server from now on. Then quit Flotilla.
 
@@ -226,8 +226,10 @@ Your Mac's threads, what you typed, what's unread, projects and settings can mov
 
    ```
    cd ~/Library/Application\ Support/Flotilla
-   ssh server mkdir -p mac && scp -r flotilla.db blobs server:mac/
+   ssh server mkdir -p mac && scp -r flotilla.db blobs server-agents server:mac/
    ```
+
+   `server-agents` holds each thread's agent's conversation. With it, every agent carries on where it was, and its usage, spend and subagents show as before. `flotilla import` won't import the threads without it.
 
 3. On the server:
 
@@ -253,10 +255,18 @@ boat.dev lets a key delete only the VMs it made, so the server's key can't delet
 
 ## Where the server keeps its data
 
-In `~/.local/share/Flotilla`, or `$XDG_DATA_HOME/Flotilla`. Pass `--data-dir` with every command to keep it elsewhere. Back up `flotilla.db` now and then: a thread's history exists nowhere else. This is safe while the server runs:
+In `~/.local/share/Flotilla`, or `$XDG_DATA_HOME/Flotilla`. Pass `--data-dir` with every command to keep it elsewhere. Two things there are yours alone, and go together:
+
+- `flotilla.db`, the database: threads, their history, projects and settings.
+- `server-agents`, beside it: each thread's agent's conversation, which it carries on in, and Claude Code's records of it, which usage, spend and subagents are read from.
+
+Back up both now and then: neither exists anywhere else. This is safe while the server runs:
 
 ```
 sqlite3 flotilla.db ".backup flotilla-backup.db"
+tar -czf server-agents-backup.tgz server-agents
 ```
+
+A database put back without its `server-agents` keeps every thread's history, but each agent starts a new conversation on its next message. **Rebuild from boat** (`flotilla rebuild`) brings back the threads whose VMs are still on boat.dev, each with its agent's history from `server-agents`; projects, settings and threads whose VM is gone stay only in the old database it keeps.
 
 The app on your Mac and a server can share one boat.dev account. Each keeps to the VMs it made, so a hand-off or a setup never happens twice.

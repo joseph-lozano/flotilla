@@ -265,7 +265,7 @@ docker volume create flotilla
 docker run -it --rm -v flotilla:/data flotilla setup --no-tailscale-serve
 docker run -d --name flotilla --restart unless-stopped -v flotilla:/data -p 127.0.0.1:7777:7777 flotilla serve --host 0.0.0.0 --insecure --url https://flotilla.example.com
 docker exec flotilla flotilla pair</code></pre></div>
-    <p>Everything the server keeps is in the <code>flotilla</code> volume, none of it in the image. Publishing the port on <code>127.0.0.1</code> keeps it on the machine; put Caddy or Tailscale in front. The image has <code>gh</code>, and the <code>claude</code> CLI the agents need only when you build it with <code>--build-arg CLAUDE=1</code>. <code>docker exec flotilla flotilla doctor</code> checks the setup.</p>
+    <p>Everything the server keeps is in the <code>flotilla</code> volume, none of it in the image: the database, the agents' conversations (<code>server-agents</code>), uploaded files and the keys. Back up the volume, not the container. Publishing the port on <code>127.0.0.1</code> keeps it on the machine; put Caddy or Tailscale in front. The image has <code>gh</code> and the <code>claude</code> CLI the agents run. <code>docker exec flotilla flotilla doctor</code> checks the setup.</p>
 
     <h2 id="this-mac">Use your Mac as the server</h2>
     <p>Without a separate machine, other clients can connect to the Mac that has your threads, while Flotilla is open there. This is a preview.</p>
@@ -277,12 +277,13 @@ docker exec flotilla flotilla pair</code></pre></div>
     <p>When the Mac sleeps or Flotilla quits, the other clients can't reach it, and its agents stop.</p>
 
     <h2 id="import">Move your Mac's threads to the server</h2>
-    <p>Your Mac's threads, what you typed, what's unread, projects and settings can move to the server:</p>
+    <p>Your Mac's threads, their agents' conversations, what you typed, what's unread, projects and settings can move to the server:</p>
     <ol>
       <li>Connect the Mac to the server (<strong>Flotilla → Connect to a Server…</strong>), so it opens on the server from now on. Then quit Flotilla.</li>
       <li>Copy its data to the server:
         <div class="cmd"><pre><code>cd ~/Library/Application\ Support/Flotilla
-ssh server mkdir -p mac &amp;&amp; scp -r flotilla.db blobs server:mac/</code></pre></div>
+ssh server mkdir -p mac &amp;&amp; scp -r flotilla.db blobs server-agents server:mac/</code></pre></div>
+        <p><code>server-agents</code> holds each thread's agent's conversation. With it, every agent carries on where it was, and its usage, spend and subagents show as before. <code>flotilla import</code> won't import the threads without it.</p>
       </li>
       <li>On the server:
         <div class="cmd"><pre><code>flotilla service stop
@@ -303,8 +304,15 @@ flotilla service start</code></pre></div>
     </ul>
 
     <h2 id="data">Where the server keeps its data</h2>
-    <p>In <code>~/.local/share/Flotilla</code>, or <code>$XDG_DATA_HOME/Flotilla</code>. Pass <code>--data-dir</code> with every command to keep it elsewhere. Back up <code>flotilla.db</code> now and then: a thread's history exists nowhere else. This is safe while the server runs:</p>
-    <div class="cmd"><pre><code>sqlite3 flotilla.db ".backup flotilla-backup.db"</code></pre></div>
+    <p>In <code>~/.local/share/Flotilla</code>, or <code>$XDG_DATA_HOME/Flotilla</code>. Pass <code>--data-dir</code> with every command to keep it elsewhere. Two things there are yours alone, and go together:</p>
+    <ul>
+      <li><code>flotilla.db</code>, the database: threads, their history, projects and settings.</li>
+      <li><code>server-agents</code>, beside it: each thread's agent's conversation, which it carries on in, and Claude Code's records of it, which usage, spend and subagents are read from.</li>
+    </ul>
+    <p>Back up both now and then: neither exists anywhere else. This is safe while the server runs:</p>
+    <div class="cmd"><pre><code>sqlite3 flotilla.db ".backup flotilla-backup.db"
+tar -czf server-agents-backup.tgz server-agents</code></pre></div>
+    <p>A database put back without its <code>server-agents</code> keeps every thread's history, but each agent starts a new conversation on its next message. <strong>Rebuild from boat</strong> (<code>flotilla rebuild</code>) brings back the threads whose VMs are still on boat.dev, each with its agent's history from <code>server-agents</code>; projects, settings and threads whose VM is gone stay only in the old database it keeps.</p>
     <p>The app on your Mac and a server can share one boat.dev account. Each keeps to the VMs it made, so a hand-off or a setup never happens twice.</p>
 
     <nav class="pager" aria-label="Previous and next">

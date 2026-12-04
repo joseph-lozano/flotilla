@@ -26,6 +26,7 @@
 //! is a conversation here too, on the same VM, without them: it does its task itself.
 
 mod claude;
+pub mod import;
 mod mcp;
 pub mod sessions;
 mod tools;
@@ -73,6 +74,26 @@ pub fn offered(catalog: &Value) -> Value {
         ),
         None => catalog.clone(),
     }
+}
+
+/// The agents' folder for the database at `db`, beside it: each conversation's folder, and
+/// Claude Code's own (`claude/`). Kept, backed up and moved with the database.
+pub fn dir_beside(db: &Path) -> PathBuf {
+    db.parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("server-agents")
+}
+
+/// Whether `id` can only name a folder of the agents' folder (one of ours, no `/` or `..`).
+fn safe_id(id: &str) -> bool {
+    owns(id) && !id.contains(['/', '\\']) && !id.contains("..")
+}
+
+/// A conversation's `meta.json` in the agents' folder `dir`, if it has one.
+fn read_meta(dir: &Path, id: &str) -> Option<Meta> {
+    std::fs::read_to_string(dir.join(id).join("meta.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
 }
 
 /// The one [`ServerAgents`] for the database at `db` (each database is one Flotilla).
@@ -274,12 +295,8 @@ fn err(status: u16, code: &str, message: impl Into<String>) -> BoatError {
 
 impl ServerAgents {
     fn new(db: &Path, boat: BoatClient) -> ServerAgents {
-        let dir = db
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("server-agents");
         ServerAgents {
-            dir,
+            dir: dir_beside(db),
             db: db.to_path_buf(),
             boat,
             convs: Mutex::new(HashMap::new()),
@@ -405,10 +422,7 @@ impl ServerAgents {
     /// The Claude Code session a conversation runs in, once its first turn has started. One
     /// not in memory is read from its `meta.json` alone, not loaded.
     pub fn session_of(&self, conversation_id: &str) -> Option<String> {
-        if !owns(conversation_id)
-            || conversation_id.contains(['/', '\\'])
-            || conversation_id.contains("..")
-        {
+        if !safe_id(conversation_id) {
             return None;
         }
         let loaded = self
@@ -421,10 +435,51 @@ impl ServerAgents {
             let c = conv.lock().unwrap_or_else(|e| e.into_inner());
             return c.meta.session.clone();
         }
-        let meta: Meta = std::fs::read_to_string(self.dir.join(conversation_id).join("meta.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())?;
-        meta.session
+        read_meta(&self.dir, conversation_id)?.session
+    }
+
+    /// Whether the conversation is here: in memory, or in its folder. One whose folder is gone
+    /// (a database restored without the agents' folder) can't carry on.
+    pub fn has(&self, conversation_id: &str) -> bool {
+        safe_id(conversation_id)
+            && (self
+                .convs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(conversation_id)
+                || self.dir.join(conversation_id).join("meta.json").is_file())
+    }
+
+    /// Each thread's conversation here, by thread, read from the conversations' folders: what a
+    /// rebuild's threads, which come back from their VMs without one, find theirs by. Only
+    /// one Claude Code ran in: not one whose first prompt failed to start it (the send failed,
+    /// and the thread never kept it), nor the agents other agents started in a thread's VM. A
+    /// thread with more than one gets the one written to last.
+    pub fn by_thread(&self) -> HashMap<String, String> {
+        let mut newest: HashMap<String, (std::time::SystemTime, String)> = HashMap::new();
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let id = entry.file_name().to_string_lossy().to_string();
+            if !safe_id(&id) {
+                continue;
+            }
+            let Some(meta) = read_meta(&self.dir, &id) else {
+                continue;
+            };
+            if meta.side || meta.session.is_none() || meta.vm.thread_id.is_empty() {
+                continue;
+            }
+            let written = ["events.jsonl", "meta.json"]
+                .iter()
+                .find_map(|f| entry.path().join(f).metadata().ok()?.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            match newest.get(&meta.vm.thread_id) {
+                Some((at, _)) if *at >= written => {}
+                _ => {
+                    newest.insert(meta.vm.thread_id, (written, id));
+                }
+            }
+        }
+        newest.into_iter().map(|(t, (_, c))| (t, c)).collect()
     }
 
     /// The transcript of the Claude Code session a conversation runs in, once it has one.
@@ -456,7 +511,7 @@ impl ServerAgents {
 
     /// A conversation, read back from its folder the first time it's asked for.
     fn conv(&self, id: &str) -> BoatResult<Arc<Mutex<Conv>>> {
-        if !owns(id) || id.contains(['/', '\\']) || id.contains("..") {
+        if !safe_id(id) {
             return Err(err(404, "conversation_not_found", "No such conversation"));
         }
         let mut convs = self.convs.lock().unwrap_or_else(|e| e.into_inner());
@@ -464,9 +519,7 @@ impl ServerAgents {
             return Ok(c.clone());
         }
         let dir = self.dir.join(id);
-        let meta: Meta = std::fs::read_to_string(dir.join("meta.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+        let meta = read_meta(&self.dir, id)
             .ok_or_else(|| err(404, "conversation_not_found", "No such conversation"))?;
         let mut conv = Conv {
             id: id.to_string(),
@@ -1069,6 +1122,10 @@ impl crate::sync::PollApi for Route<'_> {
 
     fn after_turn(&self, store: &crate::store::Store, thread_id: &str) -> crate::Result<()> {
         crate::lifecycle::after_turn(self.boat, store, thread_id)
+    }
+
+    fn conversations_by_thread(&self) -> HashMap<String, String> {
+        self.server.by_thread()
     }
 }
 

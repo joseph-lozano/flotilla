@@ -100,9 +100,19 @@ sudo loginctl enable-linger $USER
 | `flotilla service uninstall` | Stops it and removes the service. Your data stays. |
 | `journalctl --user -u flotilla -f` | Follow its log |
 
-Flotilla keeps its data in `~/.local/share/Flotilla` (or `$XDG_DATA_HOME/Flotilla`). Use `--data-dir` with every command to keep it elsewhere.
+Flotilla keeps its data in `~/.local/share/Flotilla` (or `$XDG_DATA_HOME/Flotilla`). Use `--data-dir` with every command to keep it elsewhere. Two things there exist nowhere else, and go together:
 
-Back up `flotilla.db` now and then: the history of a deleted VM's thread exists nowhere else. `sqlite3 flotilla.db ".backup flotilla-backup.db"` is safe while it runs.
+- `flotilla.db`, the database: threads, their history, projects and settings.
+- `server-agents/`, beside it: each thread's agent's conversation, which it carries on in, and Claude Code's records of it (`server-agents/claude/projects/`), which usage, the context meter, subagents and spend are read from.
+
+Back up both now and then. This is safe while it runs:
+
+```sh
+sqlite3 flotilla.db ".backup flotilla-backup.db"
+tar -czf server-agents-backup.tgz server-agents
+```
+
+A database put back without its `server-agents/` keeps every thread's history, but each agent starts a new conversation on its next message. `flotilla rebuild` (**Rebuild from boat** in Settings) lists the threads again from their VMs on boat.dev, each with its agent's history from `server-agents/`; projects, settings, threads whose VM is gone and history from before 0.2.0 stay only in the old database it keeps.
 
 ## Pair your clients
 
@@ -320,22 +330,23 @@ docker run -d --name flotilla --restart unless-stopped -v flotilla:/data -p 127.
 docker exec flotilla flotilla pair
 ```
 
-Everything the server keeps is in the `flotilla` volume: the database, uploaded files, the boat key, the Claude token, and gh's sign-in. None of it is in the image. `--insecure` is because the server listens on the container's own network; publishing it on `127.0.0.1` keeps it on this machine. Put Caddy (as above) or Tailscale in front: with Tailscale on the host, run `tailscale serve --bg --https=443 http://127.0.0.1:7777` and pass `--url https://<machine>.<tailnet>.ts.net`.
+Everything the server keeps is in the `flotilla` volume: the database, the agents' conversations (`/data/Flotilla/server-agents`), uploaded files, the boat key, the Claude token, and gh's sign-in. None of it is in the image: back up the volume. `--insecure` is because the server listens on the container's own network; publishing it on `127.0.0.1` keeps it on this machine. Put Caddy (as above) or Tailscale in front: with Tailscale on the host, run `tailscale serve --bg --https=443 http://127.0.0.1:7777` and pass `--url https://<machine>.<tailnet>.ts.net`.
 
-The image has gh, and the claude CLI the agents need only when you build it with `--build-arg CLAUDE=1`.
+The image has gh and the claude CLI, which runs the agents.
 
 `docker exec flotilla flotilla doctor` checks the setup.
 
 ## Move your Mac's threads to the server
 
-Your Mac's threads, what you typed, unread, projects and settings can move to the server:
+Your Mac's threads, their agents' conversations, what you typed, unread, projects and settings can move to the server:
 
 1. Connect the Mac to the server first (**Flotilla → Connect to a Server…**), so it opens on the server from now on, then quit Flotilla.
 2. Copy its data to the server:
    ```sh
    cd ~/Library/Application\ Support/Flotilla
-   ssh server mkdir -p mac && scp -r flotilla.db blobs server:mac/
+   ssh server mkdir -p mac && scp -r flotilla.db blobs server-agents server:mac/
    ```
+   `server-agents` holds each thread's agent's conversation: with it, every agent carries on where it was, and its usage, spend and subagents show as before. `flotilla import` won't import threads that have conversations there without it.
 3. On the server:
    ```sh
    flotilla service stop
