@@ -44,11 +44,24 @@ pub fn document() -> Value {
     })
 }
 
-/// [`document`] as the file holds it.
+/// [`document`] as the file holds it: keys sorted, so it's the same whether or not
+/// `serde_json` keeps insertion order (another crate in the build may turn that on).
 pub fn render() -> String {
-    let mut s = serde_json::to_string_pretty(&document()).expect("a schema is JSON");
+    let mut s = serde_json::to_string_pretty(&sorted(document())).expect("a schema is JSON");
     s.push('\n');
     s
+}
+
+fn sorted(v: Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        other => other,
+    }
 }
 
 #[cfg(test)]
