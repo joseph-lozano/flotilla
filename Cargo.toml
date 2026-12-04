@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/flotilla-proto", "crates/flotilla-model", "crates/flotilla-core", "crates/flotilla-engine", "crates/flotilla-server", "crates/flotilla-client", "crates/flotilla-mcp", "crates/flotilla-cli", "crates/flotilla-app"]
+# Its own workspace: Rune needs Rust 1.99 and patches crates GPUI uses too (see its README).
+exclude = ["crates/flotilla-rune-spike"]
 
 [workspace.package]
 edition = "2024"

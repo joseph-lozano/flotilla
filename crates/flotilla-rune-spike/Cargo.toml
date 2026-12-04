@@ -1,0 +1,28 @@
+[package]
+name = "flotilla-rune-spike"
+description = "Spike: Flotilla's Add a project dialog on Rune instead of GPUI"
+edition = "2024"
+version = "0.1.0"
+publish = false
+license = "MIT"
+
+[dependencies]
+flotilla-proto = { path = "../flotilla-proto" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a", default-features = false }
+
+# Its own workspace, out of Flotilla's: Rune needs Rust 1.99 (`rust-toolchain.toml`), and Cargo
+# only takes `[patch.crates-io]` from the workspace root, where these would patch GPUI's wgpu-hal
+# and naga too. Every line is at the same rev as the dependency above.
+[workspace]
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
