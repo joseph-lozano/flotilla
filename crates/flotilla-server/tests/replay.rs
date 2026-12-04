@@ -401,7 +401,7 @@ impl Run {
             let want = match &key {
                 ViewKey::Sidebar => View::Sidebar(sidebar.clone()),
                 ViewKey::Settings => {
-                    View::Settings(views::settings(&self.store, None, None).unwrap())
+                    View::Settings(views::settings(&self.store, None, false, None).unwrap())
                 }
                 ViewKey::Thread(t) => View::Thread(Box::new(
                     views::thread(&self.store, t, &sidebar.threads, &sidebar.parents).unwrap(),

@@ -15,7 +15,7 @@ Rules, which always hold, whatever the docs say:
    With no downloads, build from source as "Install the app" says. That needs Rust (`cargo --version`), and Xcode on a Mac (`xcode-select -p` points into Xcode.app) or the packages it lists on Linux.
 3. Ask me to open Flotilla. With no key yet, it shows Connect to boat.
 4. The boat.dev key: give me the `boat api-key create` command from "Connect boat.dev" to run in my own terminal. Don't run it yourself. I paste the key into the app and press Save.
-5. The Claude sign-in: follow "Sign Claude Code in". Give me the commands to run in my own terminal; don't run them yourself.
+5. The Claude sign-in: follow "Sign Claude Code in". Give me `claude setup-token` to run in my own terminal; don't run it yourself. I paste the token it prints into the app, under the Agents check in Settings, and press Save.
 6. Ask me to open Settings and read you the Setup checks. Help me fix any that fail; one that's Off is fine. I press Check again.
 7. Ask me to start a first thread: ⌘N (Ctrl+N on Linux), a small task, Enter. Ask whether the reply came.
 

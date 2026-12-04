@@ -327,11 +327,12 @@ pub const DEFAULTS_KEYS: [&str; 4] = [
     "default_fast",
 ];
 
-/// Your settings. `boat_key`: the saved key's last four characters; `doctor`: the setup
-/// checks as last run.
+/// Your settings. `boat_key`: the saved key's last four characters; `claude_token`: whether a
+/// Claude token is kept; `doctor`: the setup checks as last run.
 pub fn settings(
     store: &Store,
     boat_key: Option<String>,
+    claude_token: bool,
     doctor: Option<flotilla_proto::Doctor>,
 ) -> flotilla_core::Result<Settings> {
     let get = |k: &str| store.kv_get(k).ok().flatten();
@@ -380,6 +381,7 @@ pub fn settings(
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
         boat_key,
+        claude_token,
         doctor,
     })
 }

@@ -72,7 +72,7 @@ The server also needs the [Claude Code CLI](https://docs.claude.com/en/docs/clau
 Give the server a boat.dev key of its own, so you can tell its use apart and revoke it alone. Make it wherever boat's command-line tool is signed in:
 
 ```
-boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
+boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
 ```
 
 Then, on the server:
@@ -98,9 +98,9 @@ Every thread's agent is Claude Code, and it runs on the server. Every tool it us
 The server needs:
 
 - The `claude` CLI: `curl -fsSL https://claude.ai/install.sh | bash`.
-- A Claude sign-in it can use without a browser: the token `claude setup-token` makes. `flotilla setup` offers to run it, and keeps the token.
+- A Claude sign-in it can use without a browser: the token `claude setup-token` makes. `flotilla setup` always offers to run it, checks that the agents can sign in with the token you paste, and keeps it. Run it again to replace the token.
 
-The server looks for the token in `CLAUDE_CODE_OAUTH_TOKEN`, then in a file passed with `--claude-token-file`, then in systemd's credentials (`claude-token`), then where `flotilla setup` keeps it: a file only you can read on Linux, or your login Keychain on a Mac. **This Mac** looks in the same places.
+The server looks for the token in `CLAUDE_CODE_OAUTH_TOKEN`, then in a file passed with `--claude-token-file`, then in systemd's credentials (`claude-token`), then where `flotilla setup` keeps it: a file only you can read on Linux, or your login Keychain on a Mac. **This Mac** looks in the same places, and takes the token in **Settings**, under the **Agents** check. A paired client can't give a server its token: run `flotilla setup` on the server.
 
 The agent can't run anything on the server. Claude Code's own tools are off there, except subagents, skills and web search (web fetch is off), and it uses a settings folder of its own, not yours. Its only way to run a command or touch a file is Flotilla's tools, which run in the thread's VM. The token stays on the server and never goes into a VM.
 
@@ -131,6 +131,7 @@ The service finds `gh`, `claude` and `tailscale` where they were when you instal
 | --- | --- |
 | boat API key | That boat.dev takes the key, that it has every permission Flotilla uses, and when it expires. |
 | GitHub | That `gh` is installed, 2.81 or newer, signed in to github.com, with the `repo` scope. |
+| Agents | That the `claude` CLI is installed, that there's a Claude token, and that Claude Code signs in with it as the agents do, with nothing of yours. Threads can't run while it fails. |
 | Titles and previews | That the `claude` CLI is there and answers with the chosen model. *Off* if you turned titles off. |
 | Tailscale | That Tailscale is connected, with MagicDNS and HTTPS on, and forwards the server's address to it. |
 | Database | That Flotilla can write its database. |

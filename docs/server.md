@@ -38,7 +38,7 @@ The server also uses:
 Give the server a boat.dev key of its own, so you can tell its use apart and revoke it alone. On any machine where the `boat` CLI is signed in:
 
 ```sh
-boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
+boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
 ```
 
 Then, on the server:
@@ -72,7 +72,7 @@ The doctor's **Push** line says which: `Through the relay at push.useflotilla.co
 
 Every thread's agent is Claude Code, and it runs on the server. Every tool it uses (shell commands, reading and editing files, search) runs in the thread's VM, through Flotilla's own MCP tools; the VM still holds the repo, builds, tests, dev servers and git. Codex and OpenCode come back in 0.2.x, on the server too.
 
-The server needs the `claude` CLI (`curl -fsSL https://claude.ai/install.sh | bash`) and a Claude sign-in it can use without a browser: the token `claude setup-token` makes. `flotilla setup` offers to run it, and keeps the token. The server looks for it in `CLAUDE_CODE_OAUTH_TOKEN`, then in a file passed with `--claude-token-file`, then in systemd's credentials (`claude-token`), then where `flotilla setup` keeps it: `~/.local/share/Flotilla/secrets/`, or the login Keychain on a Mac.
+The server needs the `claude` CLI (`curl -fsSL https://claude.ai/install.sh | bash`) and a Claude sign-in it can use without a browser: the token `claude setup-token` makes. `flotilla setup` always offers to run it, checks that the agents can sign in with the token you paste, and keeps it; run it again to replace the token. The server looks for it in `CLAUDE_CODE_OAUTH_TOKEN`, then in a file passed with `--claude-token-file`, then in systemd's credentials (`claude-token`), then where `flotilla setup` keeps it: `~/.local/share/Flotilla/secrets/`, or the login Keychain on a Mac. A paired client can't give a server its token; the app on This Mac takes its own in Settings, under the Agents check. `flotilla doctor`'s Agents check says whether the agents can run.
 
 The agent can't run anything on the server. Claude Code's own tools are off there, except subagents, skills and web search (web fetch is off), and it uses a settings folder of its own. Its only way to run a command or touch a file is Flotilla's tools, which run in the thread's VM. The token stays on the server and never goes into a VM.
 

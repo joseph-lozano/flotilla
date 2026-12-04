@@ -129,7 +129,7 @@
 
     <h2 id="setup">Setup</h2>
     <p>Called <strong>Server setup</strong> when you use a paired server. The checks Flotilla needs to pass, with how many pass, such as <em>6/7</em>. It opens on its own when a check fails or warns. Each check says what it found and gives the commands that fix it, each with <strong>Copy</strong>. <strong>Check again</strong> runs them all again. The checks are listed under <a href="server.html#doctor">Check it</a>.</p>
-    <p>On <strong>This Mac</strong>, the <strong>boat API key</strong> check has a field to paste a new key, and <strong>Replace</strong>.</p>
+    <p>On <strong>This Mac</strong>, the <strong>boat API key</strong> check has a field to paste a new key, and <strong>Replace</strong>. The <strong>Agents</strong> check has one for the <strong>Claude token</strong> the agents sign in with, the one <code>claude setup-token</code> prints: it says whether one is kept (never the token), and has <strong>Save</strong>, or <strong>Replace</strong> and <strong>Remove</strong> once there's one. See <a href="getting-started.html#claude">Sign Claude Code in</a>. A paired server's key and token are its own: <code>flotilla setup</code> sets them there.</p>
 
     <h2 id="projects">Projects</h2>
     <p>Your projects, each with its state, such as <em>Ready on main@1a2b3c4</em> or <em>Setup failed at</em> a step. <strong>Add project</strong> adds a GitHub repo, and each project's <strong>Settings</strong> opens its setup scripts, setup history and <strong>Remove project…</strong>. See <a href="projects.html">Projects and pull requests</a>.</p>

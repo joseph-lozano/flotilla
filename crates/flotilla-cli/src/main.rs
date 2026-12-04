@@ -55,7 +55,8 @@ struct Cli {
     /// The boat API key is in this file, which only you may read
     #[arg(long, global = true, value_name = "FILE")]
     boat_key_file: Option<PathBuf>,
-    /// The token `claude setup-token` made is in this file, which only you may read
+    /// The token `claude setup-token` made, which agents sign in to Claude with, is in this
+    /// file, which only you may read
     #[arg(long, global = true, value_name = "FILE")]
     claude_token_file: Option<PathBuf>,
     /// The APNs key (Apple's .p8, for notifications to phones) is in this file, which only you
@@ -158,9 +159,10 @@ enum Admin {
         #[arg(long, conflicts_with_all = ["offline", "mcp_port", "tailscale_serve"])]
         demo: bool,
     },
-    /// Set up this machine to serve Flotilla: the boat key, gh, claude for summaries and
-    /// Tailscale, then a pairing link. Asks on a terminal; otherwise takes what it's given
-    /// (--boat-key-file, BOAT_API_KEY, --claude-token-file…) and checks the rest
+    /// Set up this machine to serve Flotilla: the boat key, gh, the Claude token agents sign in
+    /// with (it offers `claude setup-token`; titles and previews use it too) and Tailscale, then
+    /// a pairing link. Asks on a terminal; otherwise takes what it's given (--boat-key-file,
+    /// BOAT_API_KEY, --claude-token-file, CLAUDE_CODE_OAUTH_TOKEN…) and checks the rest
     Setup {
         /// Reach the server from your tailnet over HTTPS (`flotilla serve` forwards to it)
         #[arg(long, conflicts_with = "no_tailscale_serve")]
@@ -170,6 +172,7 @@ enum Admin {
         no_tailscale_serve: bool,
         #[arg(long)]
         skip_github: bool,
+        /// Leave the Claude token as it is (agents can't run without one), and titles
         #[arg(long)]
         skip_claude: bool,
         /// Ask nothing, even on a terminal

@@ -252,9 +252,13 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         local: "local-2".into(),
     });
     assert_eq!(r, Err("passwd wasn't uploaded".into()));
-    // And the client can't set the server's boat key.
+    // And the client can't set the server's boat key, or its Claude token.
     let r = d.ask(Request::SetBoatKey(Secret("boat_nope".into())));
     assert!(r.unwrap_err().contains("flotilla setup"));
+    for token in [Some(Secret("sk-ant-oat01-nope".into())), None] {
+        let r = d.ask(Request::SetClaudeToken(token));
+        assert!(r.unwrap_err().contains("flotilla setup"));
+    }
 }
 
 #[test]

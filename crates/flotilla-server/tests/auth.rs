@@ -548,6 +548,7 @@ fn an_assistant_is_held_to_its_scope_by_the_server() {
         Request::MergePr("t1".into()),
         Request::Set(flotilla_proto::Setting::IdleMinutes(1)),
         Request::SetBoatKey(Secret("boat_x".into())),
+        Request::SetClaudeToken(Some(Secret("sk-ant-oat01-x".into()))),
         Request::PairCode { ttl_secs: None },
         Request::RevokeClient(phone.clone()),
         Request::RemoveProject("p1".into()),

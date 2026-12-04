@@ -18,7 +18,7 @@ On **This Mac**, **Let other clients connect** lets other clients pair with this
 
 Called **Server setup** when you use a paired server. The checks Flotilla needs to pass, with how many pass, such as *6/7*. It opens on its own when a check fails or warns. Each check says what it found and gives the commands that fix it, each with **Copy**. **Check again** runs them all again. The checks are listed under [Check it](server.md#check-it).
 
-On **This Mac**, the **boat API key** check has a field to paste a new key, and **Replace**.
+On **This Mac**, the **boat API key** check has a field to paste a new key, and **Replace**. The **Agents** check has one for the **Claude token** the agents sign in with, the one `claude setup-token` prints: it says whether one is kept (never the token), and has **Save**, or **Replace** and **Remove** once there's one. See [Sign Claude Code in](getting-started.md#sign-claude-code-in). A paired server's key and token are its own: `flotilla setup` sets them there.
 
 ## Projects
 

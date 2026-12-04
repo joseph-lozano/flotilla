@@ -30,7 +30,7 @@ mod mcp;
 pub mod sessions;
 mod tools;
 
-pub(crate) use claude::claude_bin;
+pub(crate) use claude::{PASSED_ENV, claude_bin};
 
 use crate::boat::{
     Attachment, BoatClient, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun,

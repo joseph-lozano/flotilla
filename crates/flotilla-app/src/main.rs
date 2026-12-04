@@ -11,6 +11,7 @@ mod assets;
 mod attachments;
 mod backend;
 mod branch_picker;
+mod claude_token;
 mod client;
 mod docs;
 mod drafts;
