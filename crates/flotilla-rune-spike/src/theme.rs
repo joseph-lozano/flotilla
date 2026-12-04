@@ -21,6 +21,8 @@ pub struct Theme {
     pub danger: Color,
     pub success: Color,
     pub overlay: Color,
+    pub sidebar: Color,
+    pub sidebar_border: Color,
     pub primary: Color,
     pub primary_fg: Color,
     pub primary_hover: Color,
@@ -46,6 +48,8 @@ pub fn theme(dark: bool) -> Theme {
             danger: c("#F37173"),
             success: c("#6ACB92"),
             overlay: c("#0B060DA6"),
+            sidebar: c("#170F1B"),
+            sidebar_border: c("#2A1D30"),
             primary: c("#C2A7E2"),
             primary_fg: c("#241629"),
             primary_hover: c("#CEB8E8"),
@@ -65,6 +69,8 @@ pub fn theme(dark: bool) -> Theme {
             danger: c("#C93D47"),
             success: c("#1E7F48"),
             overlay: c("#2416293D"),
+            sidebar: c("#F4EFF6"),
+            sidebar_border: c("#E4DAE9"),
             primary: c("#311E36"),
             primary_fg: c("#FFFFFF"),
             primary_hover: c("#432A4A"),
@@ -99,4 +105,5 @@ pub fn kit(t: &Theme, dark: bool) -> Kit {
 pub const SM: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
 pub const SM_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 pub const XS: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+pub const XS_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
 pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(22.0);

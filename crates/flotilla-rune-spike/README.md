@@ -15,6 +15,10 @@ rows slide and fade as the filter changes and as a fresh list arrives, the pick'
 each script row grow open, busy buttons carry a spinner, and Up and Down move the pick from the
 search field, scrolling it into view.
 
+Behind it is Flotilla's window as GPUI draws it: the threads sidebar, with the traffic lights in a
+title band Rune leaves to the app (`App::titlebar`), and Settings, where Add project opens from.
+Its Appearance control works (System, Light, Dark) and cross-fades the window's colours.
+
 ```sh
 cd crates/flotilla-rune-spike
 cargo test                                   # the dialog's rules, and a pick-then-add by clicks

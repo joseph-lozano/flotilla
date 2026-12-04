@@ -5,6 +5,7 @@
 //! `cargo run -- --snap out.png --scene picked --settle` (`--list-scenes` for the rest).
 
 mod add_project;
+mod backdrop;
 mod fmt;
 mod server;
 mod theme;
@@ -12,9 +13,7 @@ mod theme;
 use add_project::AddProject;
 use flotilla_proto::GhStatus;
 use rune::{App as RuneApp, AppSpec, Cx, El, TextEdit, Transition, Tx, col, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Toast, ToastRegion,
-};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Toast, ToastRegion};
 use server::{Reply, Request};
 use std::sync::mpsc::Sender;
 use theme::Theme;
@@ -42,6 +41,10 @@ pub struct App {
     /// Requests waiting for `poll` to send them.
     pub outbox: Vec<Request>,
     pub server: Option<Sender<Request>>,
+    /// Settings' branch prefix: here to type in, as the real one is.
+    pub branch_prefix: TextEdit,
+    /// Settings' Appearance: 0 follows the system, 1 light, 2 dark.
+    pub appearance: usize,
     /// Edits aimed at a field that has just gone (the dialog closed under them) land here.
     scratch: TextEdit,
 }
@@ -59,6 +62,8 @@ impl App {
             toasts: 0,
             outbox: Vec::new(),
             server: None,
+            branch_prefix: TextEdit::new(""),
+            appearance: 0,
             scratch: TextEdit::new(""),
         };
         app.open_dialog();
@@ -166,68 +171,6 @@ fn poll(s: &mut App, clock: f64, _tx: &mut Tx) -> bool {
     false
 }
 
-fn note(t: &Theme, s: impl Into<String>) -> El {
-    text(s.into()).font(theme::XS).color(t.muted)
-}
-
-/// What's behind the dialog: Settings' Projects section, as the GPUI app opens it over.
-fn page(s: &App, k: &Kit, t: &Theme, now: i64) -> El {
-    let projects = s.projects.iter().map(|(name, at)| {
-        row()
-            .key(format!("project/{}", name.to_lowercase()))
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .gap(8.0)
-            .center_y()
-            .radius(8.0)
-            .border(1.0, t.border)
-            .child(
-                text(name.clone())
-                    .font(theme::SM_SEMIBOLD)
-                    .color(t.foreground)
-                    .grow(1.0),
-            )
-            .child(note(t, format!("added {}", fmt::ago_phrase(*at, now))))
-            .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
-    });
-    let section = col()
-        .w_full()
-        .max_w(560.0)
-        .gap(12.0)
-        .child(text("Settings").font(theme::TITLE).color(t.foreground))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(
-                    text("Projects")
-                        .font(theme::SM_SEMIBOLD)
-                        .color(t.foreground)
-                        .grow(1.0),
-                )
-                .child(
-                    Button::new("Add project")
-                        .icon(&rune_kit::glyphs::PLUS)
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Regular)
-                        .on_press(|s: &mut App| s.open_dialog())
-                        .build(k)
-                        .key("open-add-project"),
-                ),
-        )
-        .child(col().key("projects").w_full().gap(6.0).children(projects));
-    col()
-        .key("page")
-        .w_full()
-        .h_full()
-        .fill(t.background)
-        .items_center()
-        .pt(56.0)
-        .px(24.0)
-        .child(section)
-}
-
 /// The dialog, near the top of the window as GPUI's are: it grows downwards as the pick's
 /// details open, rather than from its middle.
 fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, layer: &mut Vec<El>) {
@@ -297,7 +240,11 @@ fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, layer: &mut Vec<El>) {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let dark = cx.system_dark();
+    let dark = match s.appearance {
+        1 => false,
+        2 => true,
+        _ => cx.system_dark(),
+    };
     let t = theme::theme(dark);
     let k = theme::kit(&t, dark);
     let now = fmt::now_ms();
@@ -318,7 +265,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         layer.push(ToastRegion::new().toast(built.build(&k)).build(&k));
     }
-    rune_kit::root(page(s, &k, &t, now), layer)
+    let window = backdrop::view(s, &k, &t, now, cx.chrome_insets().leading);
+    rune_kit::root(window, layer)
 }
 
 // ---- Scenes, for `--snap` ----------------------------------------------------------------
@@ -434,7 +382,7 @@ fn main() {
         min_size: Some((720.0, 560.0)),
         ..AppSpec::new("Flotilla (Rune spike)", (1180.0, 780.0), App::launch, view)
     };
-    let app = RuneApp::new(spec);
+    let app = RuneApp::new(spec).titlebar(rune::Titlebar::new(backdrop::TITLEBAR));
     let handle = app.handle();
     app.on_ready(move |_| {
         // The real app's server sends replies down a channel; a thread hands each to the UI
