@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+#[cfg(any(test, feature = "testing"))]
+use std::sync::OnceLock;
 
 /// The built-in tools that run nothing on the server: subagents (`Task`), skills, and web
 /// search (run by Anthropic). Everything else (files, shell, web fetch from the server's own
@@ -54,13 +56,60 @@ pub fn mcp_config(url: &str, token: &str) -> String {
     .to_string()
 }
 
-/// The `claude` to run: `FLOTILLA_CLAUDE`, else the one on `PATH`. This crate's own tests
-/// never run Claude Code: theirs ends at once without answering.
+/// The `claude` to run: `FLOTILLA_CLAUDE`, else the one on `PATH`. Tests never run Claude
+/// Code (this crate's, and other crates' with its `testing` feature on): theirs is
+/// [`stand_in`].
 pub(crate) fn claude_bin() -> String {
-    if cfg!(test) {
-        return "true".into();
+    #[cfg(any(test, feature = "testing"))]
+    {
+        stand_in()
     }
-    std::env::var("FLOTILLA_CLAUDE").unwrap_or_else(|_| "claude".into())
+    #[cfg(not(any(test, feature = "testing")))]
+    {
+        std::env::var("FLOTILLA_CLAUDE").unwrap_or_else(|_| "claude".into())
+    }
+}
+
+/// What tests run for `claude`: a script that prints what Claude Code would for each message
+/// it's sent (`--output-format stream-json`): its session, a reply (`Answered: ` and the
+/// message's text), and that the message was answered. A message with `[slow]` in it takes
+/// a minute first, to be interrupted. It's written once, to a folder of its own.
+#[cfg(any(test, feature = "testing"))]
+pub fn stand_in() -> String {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "flotilla-claude-stand-in-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let path = dir.join("claude");
+        let script = r#"#!/bin/sh
+# A stand-in for Claude Code, for tests (see `server_agents::claude::stand_in`).
+s='"session_id":"stand-in-session"'
+printf '{"type":"system","subtype":"init",%s}\n' "$s"
+n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  text=$(printf '%s\n' "$line" | sed -E 's/.*"text":"(([^"\\]|\\.)*)".*/\1/')
+  case $text in *'[slow]'*) sleep 60 < /dev/null > /dev/null 2>&1 ;; esac
+  printf '{"type":"assistant",%s,"message":{"id":"msg_%s_%s","model":"stand-in","content":[{"type":"text","text":"Answered: %s"}]}}\n' "$s" "$$" "$n" "$text"
+  printf '{"type":"result","subtype":"success","is_error":false,%s}\n' "$s"
+done
+"#;
+        let written = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&path, script))
+            .and_then(|()| {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            });
+        match written {
+            Ok(()) => path.to_string_lossy().into_owned(),
+            // Never the real one: one that ends at once without answering.
+            Err(_) => "true".into(),
+        }
+    })
+    .clone()
 }
 
 pub fn command(l: &Launch) -> Command {
@@ -112,8 +161,56 @@ pub fn command(l: &Launch) -> Command {
     c
 }
 
-/// What the agent is told about where it works, then the repo's own instructions.
-pub fn system_prompt(vm: &ThreadVm, yours: &str, instructions: &str) -> String {
+/// What an agent that may hand work on is told about it (`hand_offs`), after where it works.
+/// (`crate::orchestrate::INSTRUCTIONS` and `ASK_INSTRUCTIONS` say the same for the `flotilla`
+/// command in a VM.)
+pub const HAND_OFF_INSTRUCTIONS: &str = "\
+## Getting help from other agents
+
+When you're asked for a second opinion, a review by another agent, or to ask another agent \
+anything, hand it off with the `flotilla` MCP tools below. Never run `codex`, \
+`claude` or `opencode` in the VM for it.
+
+An answer that comes after this turn ends is how hand-offs work: the other agent keeps going, \
+and when it answers, Flotilla (the app the user is talking to you in) puts its answer in this \
+conversation as a new message starting with `[flotilla]`. You get a new turn then, to tell the \
+user what it says. So hand off and end your turn; don't do the work yourself instead.
+
+Besides your own subagents, there are two ways:
+
+- `agent` starts another agent working in this same VM, on these same files: a second opinion \
+or review from another model, or parallel work that doesn't need ports, a database or a branch \
+of its own. The agents you start in one turn answer together, in one message, once all of them \
+have.
+- `delegate` starts an agent in a VM of its own, with its own copy of the repo on its own \
+branch: work that needs its own ports, database or checkout, or that runs long. Each one answers \
+on its own.
+
+Give each the whole task in `task`, and a short `title`; `agent` and `model` choose another \
+(otherwise it's the same agent and model as you). Each returns at once with the agent's id, so \
+start several with one call each.
+
+- Don't wait or poll: do other work, or end your turn with one line on what you handed off. \
+Tell the user what you handed off and to which agent, never its id or the `[flotilla]` marker: \
+those are for you.
+- `message` sends one a follow-up (`to`: its id), answered the same way; `cancel` stops it.
+- The other agent sees only the task you write, so make it stand alone. Ask a delegated one to \
+commit and push its branch when you need its changes.
+
+## Asking the user
+
+When you need the user to choose or confirm something before you go on, ask with the `ask` \
+tool, not in your reply or with an ask tool of your own: they get your question with its \
+options here, and on their phone. Give 2 to 4 options, the one you recommend first, and no \
+\"Other\" (they can always write their own); set `multi` when they may pick several, and ask \
+up to 3 questions at once. Then end your turn, without asking it again in your reply: their \
+answer comes as your next message. When another agent asked you for this, ask in your final \
+message instead.
+";
+
+/// What the agent is told about where it works (and, if it may, about handing work on), then
+/// your instructions from Settings, then the repo's own.
+pub fn system_prompt(vm: &ThreadVm, hand_offs: bool, yours: &str, instructions: &str) -> String {
     let repo = vm
         .repo
         .as_deref()
@@ -126,9 +223,17 @@ pub fn system_prompt(vm: &ThreadVm, yours: &str, instructions: &str) -> String {
          the repo folder), vm_read reads a file with line numbers, vm_write writes one, vm_edit \
          replaces exact text in one, vm_grep searches, and vm_glob lists files. Paths are in \
          the VM, relative to the repo folder unless absolute. read_thread reads another \
-         Flotilla thread by its id. The `flotilla` command in the VM (run with vm_bash) still \
-         asks the user, hands work to other agents and so on."
+         Flotilla thread by its id."
     );
+    if hand_offs {
+        s.push_str("\n\n");
+        s.push_str(HAND_OFF_INSTRUCTIONS);
+    } else {
+        s.push_str(
+            " Another agent asked you for this task: do it yourself, with these tools, and \
+             don't hand it on.",
+        );
+    }
     if !yours.trim().is_empty() {
         s.push_str("\n\n# Your user's instructions (from Flotilla's Settings)\n\n");
         s.push_str(yours.trim());

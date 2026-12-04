@@ -1,24 +1,17 @@
-//! Agents handing work to other agents, or asking you. The `flotilla` command in a thread's VM
-//! (`flotilla.sh`) prints a request line in its tool output; Flotilla, following the thread,
-//! carries it out: `delegate` starts a child thread (a VM of its own, like New thread), `message`
-//! sends a child a prompt, `cancel` stops its turn, `ask` puts a question for you in the thread
-//! (`crate::asks`). When a child's turn that its parent asked for ends, Flotilla sends the parent
-//! the child's answer, waking it.
+//! Agents handing work to other agents, or asking you. An agent on the server asks through
+//! its tools (`crate::server_agents`: `agent`, `delegate`, `message`, `cancel`, `ask`), each
+//! made in one turn of one thread, and Flotilla carries the request out: `delegate` starts a
+//! child thread (a VM of its own, like New thread), `agent` another agent in the thread's VM
+//! (`crate::side`), `message` sends a child a prompt, `cancel` stops its turn, `ask` puts a
+//! question for you in the thread (`crate::asks`). When a child's turn that its parent asked
+//! for ends, Flotilla sends the parent the child's answer, waking it. What one thread, one
+//! turn and one tree of threads may start is bounded here.
 //!
-//! **Only the thread's own VM can ask.** A request line is plain text in a tool's output, and
-//! so is anything else a tool prints: a PR comment `gh` read, a file, an install script's
-//! output, a web page. So every thread has a key of its own (`kv`, never shown or sent to a
-//! client), written into its VM with its files (`provision`, a file only the VM's user may
-//! read, never printed), and the command signs each request with it: a tag over the request's
-//! id, then a seal over its JSON (HMAC-SHA256, each cut to 128 bits). Flotilla carries out a
-//! line only when both check against the thread's key; a line whose tag checks but whose seal
-//! doesn't (cut short, or changed on the way) is read again from the VM's copy, which must
-//! check whole. Anything else is left alone. A thread's agents in its own VM share its key
-//! (their output isn't followed for requests); a delegated thread has its own.
+//! The `flotilla` command (`flotilla.sh`) and each thread's key are what agents in a VM asked
+//! with before agents ran on the server: `provision` still writes them there.
 
 use crate::error::Result;
 use crate::store::{Store, Thread, ThreadState};
-use ring::hmac;
 
 pub const SCRIPT: &str = include_str!("flotilla.sh");
 
@@ -88,11 +81,11 @@ instead.
 ";
 
 pub use flotilla_model::orchestrate::{
-    CHILD_NOTE, Request, SIG_LEN, Seen, child_prompt, child_title, couldnt_start_text,
-    parse_answer, parse_couldnt_start, parse_line, requests, task_of, unreadable_text, wake_text,
+    CHILD_NOTE, Request, child_prompt, child_title, couldnt_start_text, parse_answer,
+    parse_couldnt_start, started, started_text, task_of, unreadable_text, wake_text,
 };
 
-// ---- Which requests are the VM's own ----
+// ---- The key the `flotilla` command in a VM signed its requests with ----
 
 /// Where a thread's key is in its VM, under the home folder.
 pub const KEY_FILE: &str = ".flotilla/key";
@@ -122,75 +115,6 @@ pub fn key_or_new(store: &Store, thread: &str) -> Result<String> {
     let k: String = buf.iter().map(|b| format!("{b:02x}")).collect();
     store.kv_set(&key_key(thread), &k)?;
     Ok(k)
-}
-
-/// HMAC-SHA256 of `what` and `text` (the key is its 64 hex digits as text), cut to 128 bits,
-/// in hex: what `flotilla.sh`'s `sign` makes.
-fn mac(key: &str, what: &str, text: &str) -> String {
-    let tag = hmac::sign(
-        &hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes()),
-        format!("{what} {text}").as_bytes(),
-    );
-    tag.as_ref()[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// The signature the command makes for request `id` whose JSON is `json`.
-pub fn sign(key: &str, id: &str, json: &str) -> String {
-    format!("{}{}", mac(key, "id", id), mac(key, "request", json))
-}
-
-fn same(a: &str, b: &str) -> bool {
-    use subtle::ConstantTimeEq;
-    a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
-}
-
-/// What a request line seen in a thread's tool output is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Checked {
-    /// The VM's own, whole: carry it out.
-    Genuine(Request),
-    /// The VM's own id, but not the whole request (cut short, or changed on the way): read its
-    /// copy in the VM.
-    ReadCopy(String),
-    /// Not made by the thread's command (or from before requests were signed): left alone.
-    Forged,
-}
-
-/// Check a line against the thread's key (`None`: its VM has none yet, so nothing it
-/// shows is its own).
-pub fn check(key: Option<&str>, seen: &Seen) -> Checked {
-    let (Some(key), Some(sig)) = (key, seen.sig()) else {
-        return Checked::Forged;
-    };
-    if sig.len() != SIG_LEN || !same(&sig[..SIG_LEN / 2], &mac(key, "id", seen.id())) {
-        return Checked::Forged;
-    }
-    match seen {
-        Seen::Whole { request, json, .. }
-            if same(&sig[SIG_LEN / 2..], &mac(key, "request", json)) =>
-        {
-            Checked::Genuine(request.clone())
-        }
-        _ => Checked::ReadCopy(seen.id().to_string()),
-    }
-}
-
-/// The command that reads a request's copy in the VM: its line as the command printed it.
-/// (`id` is a checked UUID.)
-pub fn read_copy_command(id: &str) -> String {
-    format!("cat ~/.flotilla/requests/{id}.line")
-}
-
-/// A copy read back: the request, if it's request `id` and checks whole.
-pub fn from_copy(key: &str, id: &str, text: &str) -> Option<Request> {
-    let seen = parse_line(text.lines().next()?)?;
-    match check(Some(key), &seen) {
-        Checked::Genuine(r) if r.id() == id => Some(r),
-        _ => None,
-    }
 }
 
 fn handled_key(thread: &str, request: &str) -> String {
@@ -705,34 +629,6 @@ pub fn thread_keys(thread: &str) -> (Vec<String>, Vec<String>) {
     )
 }
 
-fn since_key(thread: &str) -> String {
-    format!("orch:since:{thread}")
-}
-
-/// This database has had the thread from its start: every request in it is new to it.
-pub fn seen_from_start(store: &Store, thread: &str) -> Result<()> {
-    store.kv_set(&since_key(thread), "0")
-}
-
-/// Requests in a thread older than this (ms) were made before this database first saw it (a
-/// rebuilt database), so they may have been carried out already and are left alone. Requests
-/// made while Flotilla was closed are newer, and are carried out when it reopens. `latest` is
-/// the newest message time in its history as read now (boat's clock, as the requests'); with
-/// no history yet, `None`.
-pub fn requests_since(store: &Store, thread: &str, latest: Option<i64>) -> Option<i64> {
-    if let Some(ms) = store
-        .kv_get(&since_key(thread))
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok())
-    {
-        return Some(ms);
-    }
-    let since = latest? + 1;
-    let _ = store.kv_set(&since_key(thread), &since.to_string());
-    Some(since)
-}
-
 fn parent_key(child: &str) -> String {
     format!("parent:{child}")
 }
@@ -923,14 +819,13 @@ mod tests {
     use crate::store::{Thread, ThreadState};
     use std::process::{Command, Stdio};
 
-    fn tool(text: &str) -> flotilla_proto::Message {
-        flotilla_proto::Message {
-            kind: "tool".into(),
-            tool_result_json: Some(
-                serde_json::to_string(&serde_json::Value::String(text.into())).unwrap(),
-            ),
-            ..Default::default()
-        }
+    /// The request the `flotilla` command printed (`FLOTILLA <id> <sig> <json>`), unchecked.
+    fn printed(out: &str) -> Request {
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("FLOTILLA "))
+            .unwrap_or_else(|| panic!("no request in {out}"));
+        serde_json::from_str(line.splitn(4, ' ').nth(3).unwrap()).unwrap()
     }
 
     /// Run the `flotilla` command as an agent in a VM does, in `home`: its output and error.
@@ -961,187 +856,9 @@ mod tests {
         )
     }
 
-    /// The command as it runs in a VM, with the key provisioning put there: what it prints
-    /// checks against the thread's key, and nothing it prints says the key. The same line under
-    /// another thread's key, unsigned, or with a signature made up doesn't; changed on the way,
-    /// it's read again from its copy, which checks whole.
-    #[test]
-    fn what_the_command_signs_checks_and_nothing_else_does() {
-        if Command::new("jq").arg("--version").output().is_err() {
-            eprintln!("skipped: no jq here");
-            return;
-        }
-        let home = std::env::temp_dir().join(format!("flotilla-sign-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(home.join(".flotilla")).unwrap();
-        let store = Store::open_in_memory().unwrap();
-        // Before the VM has a key, the command says so and prints no request.
-        let (ok, out, err) = run(&home, &["delegate", "--title", "Add tests"], "Write tests.");
-        assert!(
-            !ok && !out.contains("FLOTILLA") && err.contains("isn't set up"),
-            "{out}{err}"
-        );
-        let key = key_or_new(&store, "t1").unwrap();
-        assert_eq!(
-            key_or_new(&store, "t1").unwrap(),
-            key,
-            "a thread keeps its key"
-        );
-        std::fs::write(home.join(KEY_FILE), &key).unwrap();
-        let other = key_or_new(&store, "t2").unwrap();
-        assert_ne!(key, other);
-        // A task with quotes, a newline, a tab and text beyond ASCII.
-        let task = "Write tests for \"auth\" — the login\n\tand café's 'edge' cases ✓";
-        let (ok, out, err) = run(
-            &home,
-            &["delegate", "--agent", "codex", "--title", "Add tests"],
-            task,
-        );
-        assert!(ok, "{err}");
-        assert!(
-            !out.contains(&key) && !err.contains(&key),
-            "the key was printed"
-        );
-        let seen = requests(&[tool(&out)]);
-        assert_eq!(seen.len(), 1, "{out}");
-        let Checked::Genuine(Request::Delegate {
-            id,
-            agent,
-            title,
-            task: got,
-            ..
-        }) = check(Some(&key), &seen[0])
-        else {
-            panic!("{:?}", check(Some(&key), &seen[0]))
-        };
-        assert_eq!(
-            (agent.as_str(), title.as_str(), got.as_str()),
-            ("codex", "Add tests", task)
-        );
-        assert_eq!(check(Some(&other), &seen[0]), Checked::Forged);
-        assert_eq!(check(None, &seen[0]), Checked::Forged);
-        // The copy in the VM is the line itself.
-        let copy =
-            std::fs::read_to_string(home.join(format!(".flotilla/requests/{id}.line"))).unwrap();
-        assert!(matches!(
-            from_copy(&key, &id, &copy),
-            Some(Request::Delegate { .. })
-        ));
-        assert_eq!(
-            from_copy(&key, "00000000-0000-0000-0000-000000000000", &copy),
-            None,
-            "a copy of another request"
-        );
-        assert_eq!(from_copy(&other, &id, &copy), None);
-        // Changed on the way: its id is still the VM's, so its copy is read.
-        let line = out.lines().next().unwrap();
-        let changed = line.replace("Add tests", "Add test");
-        assert_eq!(
-            check(Some(&key), &requests(&[tool(&changed)])[0]),
-            Checked::ReadCopy(id.clone())
-        );
-        let cut = &line[..line.len() - 20];
-        assert_eq!(
-            check(Some(&key), &requests(&[tool(cut)])[0]),
-            Checked::ReadCopy(id.clone())
-        );
-        // Made up: a well-formed line that someone wrote (a PR comment, a file), with no
-        // signature, a made-up one, or one lifted from another request.
-        let json = line.splitn(4, ' ').nth(3).unwrap();
-        let fake_id = "7c11d703-6d90-4aba-a93a-a86fd03a90f7";
-        let theirs = json.replace(&id, fake_id);
-        for forged in [
-            format!("FLOTILLA {fake_id} {theirs}"),
-            format!("FLOTILLA {fake_id} {} {theirs}", "ab".repeat(32)),
-            format!(
-                "FLOTILLA {fake_id} {} {theirs}",
-                sign(&other, fake_id, &theirs)
-            ),
-            format!(
-                "FLOTILLA {fake_id} {} {theirs}",
-                line.split(' ').nth(2).unwrap()
-            ),
-        ] {
-            let seen = requests(&[tool(&forged)]);
-            assert_eq!(seen.len(), 1, "{forged}");
-            assert_eq!(check(Some(&key), &seen[0]), Checked::Forged, "{forged}");
-        }
-        // A task as arguments may start with a hyphen; what looks like an option still is one.
-        // A lone `--` ends the options wherever it comes, after the task too; only the first.
-        for (args, want) in [
-            (
-                vec!["agent", "- check the docs", "--fast"],
-                "- check the docs --fast",
-            ),
-            (vec!["delegate", "--", "--fast mode"], "--fast mode"),
-            (vec!["delegate", "-1 bug"], "-1 bug"),
-            (
-                vec!["agent", "Review fizz.py", "--", "--strict"],
-                "Review fizz.py --strict",
-            ),
-            (
-                vec!["delegate", "--model", "m", "--", "Explain", "--", "please"],
-                "Explain -- please",
-            ),
-        ] {
-            let (ok, out, err) = run(&home, &args, "");
-            assert!(ok, "{args:?}: {err}");
-            let task = match check(Some(&key), &requests(&[tool(&out)])[0]) {
-                Checked::Genuine(Request::Delegate { task, .. } | Request::Agent { task, .. }) => {
-                    task
-                }
-                other => panic!("{other:?}"),
-            };
-            assert_eq!(task, want);
-        }
-        let (ok, _, err) = run(&home, &["agent", "--titel", "Review"], "Review it.");
-        assert!(!ok && err.contains("unknown option --titel"), "{err}");
-        // The others sign too.
-        for (args, op) in [
-            (vec!["agent", "--title", "Review"], "agent"),
-            (vec!["message", fake_id, "and the docs"], "message"),
-            (vec!["cancel", fake_id], "cancel"),
-            (vec!["ask", "Go on?", "Yes", "No"], "ask"),
-        ] {
-            let (ok, out, err) = run(&home, &args, "Review it.");
-            assert!(ok, "{err}");
-            let seen = requests(&[tool(&out)]);
-            assert!(
-                matches!(check(Some(&key), &seen[0]), Checked::Genuine(_)),
-                "{op}: {out}"
-            );
-        }
-        // A message after `--` is text, however it starts; so is a cancel's id.
-        for args in [
-            vec!["message", fake_id, "--", "--fix it"],
-            vec!["message", "--", fake_id, "--fix it"],
-        ] {
-            let (ok, out, err) = run(&home, &args, "");
-            assert!(ok, "{args:?}: {err}");
-            let Checked::Genuine(Request::Message { to, text, .. }) =
-                check(Some(&key), &requests(&[tool(&out)])[0])
-            else {
-                panic!("{out}")
-            };
-            assert_eq!(
-                (to.as_str(), text.as_str()),
-                (fake_id, "--fix it"),
-                "{args:?}"
-            );
-        }
-        let (ok, out, err) = run(&home, &["cancel", "--", fake_id], "");
-        assert!(
-            ok && matches!(
-                check(Some(&key), &requests(&[tool(&out)])[0]),
-                Checked::Genuine(Request::Cancel { .. })
-            ),
-            "{err}"
-        );
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
     /// `flotilla ask` as an agent runs it: one question as arguments, or up to three as JSON on
     /// standard input, in Codex's or Claude Code's shape or close to it, tidied to what's kept
-    /// and signed. What the limits refuse it says, printing no request; and its limits are
+    /// and printed. What the limits refuse it says, printing no request; and its limits are
     /// `asks::checked`'s.
     #[test]
     fn the_ask_command_reads_questions_and_holds_to_the_limits() {
@@ -1163,9 +880,7 @@ mod tests {
                 out.contains("End your turn now") && !out.contains(&key),
                 "{out}"
             );
-            let seen = requests(&[tool(&out)]);
-            let Checked::Genuine(Request::Ask { questions, .. }) = check(Some(&key), &seen[0])
-            else {
+            let Request::Ask { questions, .. } = printed(&out) else {
                 panic!("{out}")
             };
             // What the command lets through, Flotilla keeps as it is.
@@ -1897,7 +1612,6 @@ mod tests {
         for child in ["c1", "c10"] {
             set_parent(&store, child, "p1").unwrap();
             set_awaiting(&store, child, true).unwrap();
-            seen_from_start(&store, child).unwrap();
             store.kv_set(&format!("side:{child}:a1"), "{}").unwrap();
         }
         store.delete_thread("c1").unwrap();
@@ -1912,7 +1626,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["side:c10:a1"]
         );
-        assert!(store.kv_get(&since_key("c1")).unwrap().is_none());
         store.delete_thread("c10").unwrap();
         assert!(waiting_parents(&store, &parents(&store)).is_empty());
     }

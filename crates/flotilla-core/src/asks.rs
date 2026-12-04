@@ -6,9 +6,10 @@
 //! read it whole from Codex's own record in the VM. Questions read so are still kept, and
 //! [`crate::normalize`] puts them in their threads as ask messages in place of that text.
 //!
-//! Every agent is told to ask with `flotilla ask`, the `flotilla` command in the VM: a request
-//! line its VM signed, like a hand-off's (`crate::orchestrate`), checked here ([`checked`]) and
-//! kept with those. Its ask message stands in for the call that asked.
+//! So every agent is told to ask with Flotilla's own: the `ask` tool of the `flotilla` MCP
+//! server the agents on the server use (`crate::server_agents`). It makes a request, like a
+//! hand-off's (`crate::orchestrate`), checked here ([`checked`]). Its ask message stands in for
+//! the call that asked.
 //!
 //! An answer goes to the agent as your next message (a steer while a turn runs), which is how
 //! the tool expects it back. What was read is kept per thread ([`store`]); answers are kept
@@ -25,10 +26,11 @@ pub use flotilla_proto::ask::{ANSWERED, KIND, PASSED, WAITING, reply_text, tidy}
 
 /// Codex's tool, as the thread names it.
 pub const CODEX_TOOL: &str = "request_user_input_async";
-/// The `flotilla` command's, as the thread names it.
+/// Flotilla's own (the `ask` tool, or the `flotilla ask` command before it), as the thread
+/// names it.
 pub const FLOTILLA_TOOL: &str = "flotilla ask";
 
-// What one `flotilla ask` may hold (`flotilla.sh` checks the same, to say so at once).
+// What one ask may hold (the `ask` tool checks as it's called, and `flotilla.sh` the same).
 pub const MAX_QUESTIONS: usize = 3;
 pub const MIN_OPTIONS: usize = 2;
 pub const MAX_OPTIONS: usize = 4;

@@ -982,7 +982,8 @@ mod tests {
 
     #[test]
     fn claude_code_is_never_run_by_tests() {
-        // This crate's tests get `true`, which answers nothing.
-        assert_eq!(ask_context("claude-haiku-5-5", None), None);
+        // Tests run the stand-in (`server_agents::claude::stand_in`), never Claude Code.
+        let said = ask_context("claude-haiku-5-5", None).unwrap_or_default();
+        assert!(said.contains("stand-in-session"), "{said}");
     }
 }

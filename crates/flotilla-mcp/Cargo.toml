@@ -14,7 +14,9 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-flotilla-core.workspace = true
+# Tests never run Claude Code: agents on the server run a stand-in
+# (`flotilla_core::server_agents`'s `testing` seam).
+flotilla-core = { workspace = true, features = ["testing"] }
 flotilla-engine.workspace = true
 flotilla-server.workspace = true
 tokio.workspace = true

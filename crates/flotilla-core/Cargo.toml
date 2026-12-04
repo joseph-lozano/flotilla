@@ -7,7 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# `public::testing`: a stand-in for boat's host API, for other crates' tests.
+# For other crates' tests: `public::testing`, a stand-in for boat's host API; and agents on
+# the server run a stand-in for Claude Code, never Claude Code (`server_agents`).
 testing = []
 
 [dependencies]
