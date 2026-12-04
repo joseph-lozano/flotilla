@@ -393,7 +393,7 @@ mod linux {
                     unit_name()
                 );
                 println!(
-                    "Pair a device: flotilla pair --data-dir {}",
+                    "Pair a client: flotilla pair --data-dir {}",
                     crate::shell_word(&i.data_dir.display().to_string())
                 );
                 return Ok(());

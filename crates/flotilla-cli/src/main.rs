@@ -6,7 +6,7 @@
 //! Keychain on macOS, `secrets/` in the data directory elsewhere (or `--secrets-dir`). gh and
 //! claude are found on PATH.
 //!
-//! `pair` and `devices` write the database directly, whoever holds it, so they work even when
+//! `pair` and `clients` write the database directly, whoever holds it, so they work even when
 //! the server doesn't answer (the server notices within half a second). Every other command but
 //! `serve` works one of three ways, by who holds the database's lock:
 //! - no one: this command does the work itself (holding the lock while it runs, so an app or
@@ -16,8 +16,8 @@
 //! - an app that couldn't have its socket, or another command: only `threads` and `show`,
 //!   which only read, work.
 //!
-//! With `--server <url>`, they go to that server instead, as the agent device `flotilla connect`
-//! paired: the server refuses what an agent may not do. `flotilla mcp` serves the same to an
+//! With `--server <url>`, they go to that server instead, as the assistant `flotilla connect`
+//! paired: the server refuses what an assistant may not do. `flotilla mcp` serves the same to an
 //! assistant over MCP (`assistant`).
 
 mod assistant;
@@ -66,7 +66,7 @@ struct Cli {
     /// secrets/ in the data directory elsewhere]
     #[arg(long, global = true, value_name = "DIR")]
     secrets_dir: Option<PathBuf>,
-    /// Use the Flotilla server at this address, as the agent device `flotilla connect` paired
+    /// Use the Flotilla server at this address, as the assistant `flotilla connect` paired
     /// (for the commands that work with threads, and `mcp`)
     #[arg(long, global = true, value_name = "URL")]
     server: Option<String>,
@@ -85,24 +85,24 @@ enum Command {
 }
 
 /// Flotilla for other agents: an assistant (Claude Code, OpenClaw, Hermes) starts and follows
-/// threads through MCP, as an agent device that can't delete, merge or change settings.
+/// threads through MCP, as an assistant that can't delete, merge or change settings.
 #[derive(Subcommand)]
 enum AssistantCmd {
     /// Serve MCP on stdin and stdout for an assistant: through the Flotilla server on this
     /// machine, or with --server, the one `flotilla connect` paired this machine with
     Mcp,
-    /// Pair this machine with a Flotilla server as an agent device, for `flotilla mcp --server`
+    /// Pair this machine with a Flotilla server as an assistant, for `flotilla mcp --server`
     Connect {
         /// The server's address (https://box.tail1234.ts.net), or a pairing link
         address: String,
-        /// The pairing code: from `flotilla pair --agent` on the server, or Add device in
+        /// The pairing code: from `flotilla pair --assistant` on the server, or Add client in
         /// Settings [default: asked for, or the link's]
         code: Option<String>,
-        /// What Settings → Devices calls it [default: Agent on <this machine>]
+        /// What Settings → Clients calls it [default: Assistant on <this machine>]
         #[arg(long)]
         name: Option<String>,
     },
-    /// Sign this machine's agent device out of a server, and forget its token
+    /// Sign this machine's assistant out of a server, and forget its token
     Disconnect {
         /// The server's address
         address: String,
@@ -113,9 +113,9 @@ enum AssistantCmd {
 /// server.
 #[derive(Subcommand)]
 enum Admin {
-    /// Run the engine as a server: paired devices connect over HTTP, and this machine's own
+    /// Run the engine as a server: paired clients connect over HTTP, and this machine's own
     /// user (this CLI, or the app with FLOTILLA_SERVER=unix:…) over a Unix socket. With no
-    /// device paired yet, it prints a pairing link on a terminal (in a log, how to make one).
+    /// client paired yet, it prints a pairing link on a terminal (in a log, how to make one).
     Serve {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
@@ -126,20 +126,20 @@ enum Admin {
         #[arg(long)]
         socket: Option<PathBuf>,
         /// Allow a --host other than this machine. Flotilla speaks plain HTTP, so pairing codes
-        /// and device tokens cross the network unencrypted
+        /// and client tokens cross the network unencrypted
         #[arg(long)]
         insecure: bool,
         /// Reach the server from your tailnet over HTTPS: runs `tailscale serve --bg
         /// --https=443 http://127.0.0.1:<port>`, and pairing links use this machine's ts.net name
         #[arg(long)]
         tailscale_serve: bool,
-        /// The address devices reach this server at, for pairing links, when a proxy is in
+        /// The address clients reach this server at, for pairing links, when a proxy is in
         /// front (Caddy): https://flotilla.example.com
         #[arg(long, value_name = "URL")]
         url: Option<String>,
         /// Turn on remote MCP, for assistants in other clouds, on this port (kept: the next
         /// start opens it too; `flotilla setup --no-mcp` turns it off). It serves only MCP, to
-        /// agent devices, so it alone can be published
+        /// assistants, so it alone can be published
         #[arg(long, value_name = "PORT")]
         mcp_port: Option<u16>,
         /// Where remote MCP listens [default: 127.0.0.1]
@@ -153,8 +153,8 @@ enum Admin {
         #[arg(long, hide = true)]
         offline: bool,
         /// A demo: no boat, GitHub, model or VMs; threads play scripted replies, and one standing
-        /// code pairs any device. Every start puts its own --data-dir back to the demo's threads,
-        /// keeping the devices paired
+        /// code pairs any client. Every start puts its own --data-dir back to the demo's threads,
+        /// keeping the clients paired
         #[arg(long, conflicts_with_all = ["offline", "mcp_port", "tailscale_serve"])]
         demo: bool,
     },
@@ -205,7 +205,7 @@ enum Admin {
         #[arg(long)]
         no_push_relay: bool,
         /// Turn on remote MCP, for assistants in other clouds (Grok, Muse): a listener of its
-        /// own that serves only MCP to agent devices. Off unless turned on
+        /// own that serves only MCP to assistants. Off unless turned on
         #[arg(long, conflicts_with = "no_mcp")]
         mcp: bool,
         /// Turn remote MCP off
@@ -227,20 +227,22 @@ enum Admin {
     },
     /// What isn't set up here, and what to run to fix it (a running server's own checks)
     Doctor,
-    /// Make a one-time code (a link and a QR code) that pairs another device with this server
+    /// Make a one-time code (a link and a QR code) that pairs another client with this server
     Pair {
         /// How long the code works: 90s, 10m, 2h [default: 5m; at most 24h]
         #[arg(long)]
         ttl: Option<String>,
-        /// A code that pairs only an agent device (`flotilla connect`, for an assistant): it
-        /// can read, start and follow threads, not delete, merge or change settings
-        #[arg(long, conflicts_with_all = ["list", "revoke"])]
-        agent: bool,
-        /// With --agent: make the agent device now and print its token, once, for an assistant
-        /// that sends it as a header to remote MCP (Authorization: Bearer …)
-        #[arg(long, requires = "agent", conflicts_with = "ttl")]
+        /// A code that pairs only an assistant (with `flotilla connect`): it can read, start
+        /// and follow threads, not delete, merge or change settings
+        // `--agent`, its name from before assistants were called that, still works, hidden:
+        // remove the alias once 0.1.0 is long gone.
+        #[arg(long, alias = "agent", conflicts_with_all = ["list", "revoke"])]
+        assistant: bool,
+        /// With --assistant: make the assistant now and print its token, once, for one that
+        /// sends it as a header to remote MCP (Authorization: Bearer …)
+        #[arg(long, requires = "assistant", conflicts_with = "ttl")]
         token: bool,
-        /// The device's name, with --token [default: Remote MCP]
+        /// The client's name, with --token [default: Remote MCP]
         #[arg(long, requires = "token")]
         name: Option<String>,
         /// List the codes not used yet
@@ -250,10 +252,13 @@ enum Admin {
         #[arg(long, value_name = "ID")]
         revoke: Option<String>,
     },
-    /// The devices paired with this server: `list` (the default), or `revoke <id>`
-    Devices {
+    /// The clients paired with this server: `list` (the default), or `revoke <id>`
+    // `flotilla devices`, its name from before clients were called that, still works, hidden:
+    // remove the alias once 0.1.0 is long gone.
+    #[command(alias = "devices")]
+    Clients {
         #[command(subcommand)]
-        cmd: Option<DevicesCmd>,
+        cmd: Option<ClientsCmd>,
     },
     /// Run the server as a service: a systemd user unit on Linux that starts at boot (with
     /// lingering on) and comes back if it fails
@@ -389,7 +394,7 @@ pub(crate) enum ServiceCmd {
         /// The port `flotilla serve` listens on (127.0.0.1)
         #[arg(long, default_value_t = 7777)]
         port: u16,
-        /// The address devices reach the server at, when a proxy is in front (Caddy)
+        /// The address clients reach the server at, when a proxy is in front (Caddy)
         #[arg(long, value_name = "URL")]
         url: Option<String>,
     },
@@ -403,10 +408,10 @@ pub(crate) enum ServiceCmd {
 }
 
 #[derive(Subcommand, Clone)]
-pub(crate) enum DevicesCmd {
-    /// Every paired device, and whether it's connected (when the server runs)
+pub(crate) enum ClientsCmd {
+    /// Every paired client, and whether it's connected (when the server runs)
     List,
-    /// Forget a device: its token stops working and its connections close
+    /// Forget a client: its token stops working and its connections close
     Revoke { id: String },
 }
 
@@ -470,7 +475,7 @@ fn main() -> ExitCode {
             }
             Command::Engine(cmd) => cmd,
         };
-    // Another server, as this machine's agent device there.
+    // Another server, as this machine's assistant there.
     if let Some(server) = &cli.server {
         return finish(
             assistant::door_for(&paths, server)
@@ -560,7 +565,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// `serve`, `setup`, `doctor`, `service`, `import`, `pair` and `devices`.
+/// `serve`, `setup`, `doctor`, `service`, `import`, `pair` and `clients`.
 fn admin(
     a: Admin,
     paths: &Paths,
@@ -697,19 +702,19 @@ fn admin(
             finish(paths.make().and_then(|()| import(&path, paths, replace)))
         }
         Admin::Pair {
-            agent: true,
+            assistant: true,
             token: true,
             name,
             ..
-        } => finish(agent_token(paths, name)),
+        } => finish(assistant_token(paths, name)),
         Admin::Pair {
             ttl,
-            agent,
+            assistant,
             list,
             revoke,
             ..
-        } => finish(pair(paths, ttl, agent, list, revoke)),
-        Admin::Devices { cmd } => finish(devices(paths, cmd.unwrap_or(DevicesCmd::List))),
+        } => finish(pair(paths, ttl, assistant, list, revoke)),
+        Admin::Clients { cmd } => finish(clients(paths, cmd.unwrap_or(ClientsCmd::List))),
     }
 }
 
@@ -791,7 +796,7 @@ impl Paths {
     }
 
     /// The data directory, made for its owner alone if it isn't there yet: it holds what was
-    /// typed, device tokens' hashes and (off a Mac) the secrets.
+    /// typed, client tokens' hashes and (off a Mac) the secrets.
     fn make(&self) -> std::result::Result<(), String> {
         if self.dir.exists() {
             return Ok(());
@@ -1051,7 +1056,7 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
         } else {
             local_url(addr)
         };
-        // A proxy in front: devices reach it there.
+        // A proxy in front: clients reach it there.
         let url = a
             .url
             .clone()
@@ -1063,7 +1068,7 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
             .kv_set(flotilla_engine::host::SERVER_URL_KEY, &url)
             .map_err(|e| e.to_string())?;
         println!("Flotilla is serving {}", db.display());
-        println!("  Devices: {url}");
+        println!("  Clients: {url}");
         println!("  This Mac's user: unix:{}", socket.display());
         // Published with Funnel once it holds the database and listens: a second `serve` that
         // can't start never touches the first one's.
@@ -1092,23 +1097,23 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
             let code = flotilla_engine::demo::code(&store).ok_or("the demo has no code")?;
             println!();
             println!(
-                "Demo: pairs any number of devices with {}, and doesn't expire.",
+                "Demo: pairs any number of clients with {}, and doesn't expire.",
                 flotilla_proto::pair::display_code(&code)
             );
             let scheme = flotilla_core::flavor::get().url_scheme();
             println!("  {}", flotilla_proto::pair::link(scheme, &url, &code));
-        } else if store.devices(now).map_err(|e| e.to_string())?.is_empty() {
+        } else if store.clients(now).map_err(|e| e.to_string())?.is_empty() {
             println!();
             // A code goes only to a terminal: a service's log (the journal, `docker logs`)
             // keeps what it's given, and anyone who can read it could pair.
             if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
                 let code = store
-                    .mint_code(flotilla_core::devices::CODE_TTL, "server", now)
+                    .mint_code(flotilla_core::clients::CODE_TTL, "server", now)
                     .map_err(|e| e.to_string())?;
                 print_pairing(db, &url, &code);
             } else {
                 println!(
-                    "No device is paired yet: `{}` makes a link.",
+                    "No client is paired yet: `{}` makes a link.",
                     paths.command("pair")
                 );
             }
@@ -1155,10 +1160,10 @@ fn local_url(addr: std::net::SocketAddr) -> String {
 }
 
 /// The link for a code, a QR code of it, and the code to type.
-pub(crate) fn print_pairing(db: &Path, url: &str, code: &flotilla_core::devices::Code) {
+pub(crate) fn print_pairing(db: &Path, url: &str, code: &flotilla_core::clients::Code) {
     let link =
         flotilla_proto::pair::link(flotilla_core::flavor::get().url_scheme(), url, &code.code);
-    println!("Pair a device: open this link on it, or scan the code.");
+    println!("Pair a client: open this link on it, or scan the code.");
     println!("  {link}");
     match qrcode::QrCode::new(link.as_bytes()) {
         Ok(qr) => println!(
@@ -1177,13 +1182,13 @@ pub(crate) fn print_pairing(db: &Path, url: &str, code: &flotilla_core::devices:
         time_left(code.expires_ms - now)
     );
     if url.contains("://127.0.0.1") || url.contains("://[::1]") || url.contains("://localhost") {
-        // The app lets devices in from its Settings; a server is told on its command line.
+        // The app lets clients in from its Settings; a server is told on its command line.
         let how = match flotilla_core::lock::holder(db) {
-            Some(h) if h.kind == "app" => "turn on Over Tailscale in the app's Settings → Devices",
+            Some(h) if h.kind == "app" => "turn on Over Tailscale in the app's Settings → Clients",
             _ => "--tailscale-serve",
         };
         println!(
-            "  This link only works on this machine: reach it from your other devices with {how}."
+            "  This link only works on this machine: reach it from your other clients with {how}."
         );
     }
 }
@@ -1201,7 +1206,7 @@ fn time_left(ms: i64) -> String {
 /// A line of `flotilla pair --list`: when it was made and when it expires (or did), each with
 /// its day unless it's today's, in `tz`.
 fn code_line<Tz: chrono::TimeZone>(
-    c: &flotilla_core::devices::OpenCode,
+    c: &flotilla_core::clients::OpenCode,
     now: i64,
     tz: &Tz,
 ) -> String
@@ -1214,13 +1219,13 @@ where
     } else {
         format!("expires {}", when(c.expires_ms))
     };
-    let agent = if c.scope == flotilla_core::devices::Scope::Agent {
-        "  (agent)"
+    let assistant = if c.scope == flotilla_core::clients::Scope::Assistant {
+        "  (assistant)"
     } else {
         ""
     };
     format!(
-        "{}  made by {:<16}  {:<16}  {expiry}{agent}",
+        "{}  made by {:<16}  {:<16}  {expiry}{assistant}",
         c.id,
         c.made_by,
         when(c.created_ms)
@@ -1242,7 +1247,7 @@ fn parse_ttl(s: &str) -> std::result::Result<Duration, String> {
         "h" => n * 3600,
         _ => return Err(format!("{s:?} isn't a duration (90s, 10m, 2h)")),
     };
-    if secs == 0 || Duration::from_secs(secs) > flotilla_core::devices::CODE_TTL_MAX {
+    if secs == 0 || Duration::from_secs(secs) > flotilla_core::clients::CODE_TTL_MAX {
         return Err("A code works for at most 24h".into());
     }
     Ok(Duration::from_secs(secs))
@@ -1366,7 +1371,7 @@ fn import(source: &Path, paths: &Paths, replace: bool) -> std::result::Result<()
 fn pair(
     paths: &Paths,
     ttl: Option<String>,
-    agent: bool,
+    assistant: bool,
     list: bool,
     revoke: Option<String>,
 ) -> std::result::Result<(), String> {
@@ -1399,35 +1404,35 @@ fn pair(
         .as_deref()
         .map(parse_ttl)
         .transpose()?
-        .unwrap_or(flotilla_core::devices::CODE_TTL);
+        .unwrap_or(flotilla_core::clients::CODE_TTL);
     let url = store
         .kv_get(flotilla_engine::host::SERVER_URL_KEY)
         .map_err(|e| e.to_string())?;
     let running = flotilla_core::lock::holder(db).is_some_and(|h| h.address.is_some());
     let Some(url) = url else {
         return Err(format!(
-            "Nothing lets other devices in on this database: start `{}`, or turn on Settings → Devices → Let other devices connect in the app",
+            "Nothing lets other clients in on this database: start `{}`, or turn on Settings → Clients → Let other clients connect in the app",
             paths.command("serve")
         ));
     };
-    let scope = if agent {
-        flotilla_core::devices::Scope::Agent
+    let scope = if assistant {
+        flotilla_core::clients::Scope::Assistant
     } else {
-        flotilla_core::devices::Scope::Full
+        flotilla_core::clients::Scope::Full
     };
     let code = store
         .mint_code_as(ttl, "cli", scope, now)
         .map_err(|e| e.to_string())?;
-    if agent {
+    if assistant {
         // An assistant pairs with the code, not the link.
         println!(
-            "Agent pairing code: {}  (expires {})",
-            flotilla_core::devices::display_code(&code.code),
+            "Assistant pairing code: {}  (expires {})",
+            flotilla_core::clients::display_code(&code.code),
             local_when(code.expires_ms, now)
         );
         println!(
             "On the assistant's machine: flotilla connect {url} {}",
-            flotilla_core::devices::display_code(&code.code)
+            flotilla_core::clients::display_code(&code.code)
         );
     } else {
         print_pairing(db, &url, &code);
@@ -1442,51 +1447,56 @@ fn pair(
     Ok(())
 }
 
-/// `flotilla pair --agent --token`: an agent device made now, and its token printed this once,
+/// `flotilla pair --assistant --token`: an assistant made now, and its token printed this once,
 /// for an assistant that sends it as a header to remote MCP.
-fn agent_token(paths: &Paths, name: Option<String>) -> std::result::Result<(), String> {
-    use flotilla_core::devices::Scope;
+fn assistant_token(paths: &Paths, name: Option<String>) -> std::result::Result<(), String> {
+    use flotilla_core::clients::Scope;
     let store = Store::open(&paths.db).map_err(|e| e.to_string())?;
     let now = flotilla_core::util::now_ms();
     let name = name.unwrap_or_else(|| "Remote MCP".into());
     let code = store
-        .mint_code_as(std::time::Duration::from_secs(60), "cli", Scope::Agent, now)
+        .mint_code_as(
+            std::time::Duration::from_secs(60),
+            "cli",
+            Scope::Assistant,
+            now,
+        )
         .map_err(|e| e.to_string())?;
     let paired = store
-        .pair_device_as(
+        .pair_client_as(
             &code.code,
             &name,
             flotilla_server::mcp::PLATFORM,
-            Scope::Agent,
+            Scope::Assistant,
             None,
             now,
         )
         .map_err(|e| e.to_string())?;
     eprintln!(
-        "Agent device {} ({name}). Its token, shown this once (send it as Authorization: Bearer <token>; revoke with `{}`):",
-        paired.device,
-        paths.command(&format!("devices revoke {}", paired.device))
+        "Assistant {} ({name}). Its token, shown this once (send it as Authorization: Bearer <token>; revoke with `{}`):",
+        paired.client,
+        paths.command(&format!("clients revoke {}", paired.client))
     );
     println!("{}", paired.token);
     Ok(())
 }
 
-/// `flotilla devices`.
-fn devices(paths: &Paths, cmd: DevicesCmd) -> std::result::Result<(), String> {
+/// `flotilla clients`.
+fn clients(paths: &Paths, cmd: ClientsCmd) -> std::result::Result<(), String> {
     let db = &paths.db;
     match cmd {
-        DevicesCmd::List => {
+        ClientsCmd::List => {
             // A running server knows which are connected.
             let connected = match flotilla_core::lock::holder(db).and_then(|h| h.address) {
-                Some(address) => remote::connected_devices(&address).ok(),
+                Some(address) => remote::connected_clients(&address).ok(),
                 None => None,
             };
             let store = Store::open(db).map_err(|e| e.to_string())?;
             let now = flotilla_core::util::now_ms();
-            let list = store.devices(now).map_err(|e| e.to_string())?;
+            let list = store.clients(now).map_err(|e| e.to_string())?;
             if list.is_empty() {
                 println!(
-                    "No devices are paired. Pair one with `{}`.",
+                    "No clients are paired. Pair one with `{}`.",
                     paths.command("pair")
                 );
             }
@@ -1499,13 +1509,13 @@ fn devices(paths: &Paths, cmd: DevicesCmd) -> std::result::Result<(), String> {
                     .last_ip
                     .map(|ip| format!(" from {ip}"))
                     .unwrap_or_default();
-                let kind = if d.scope == flotilla_core::devices::Scope::Agent {
-                    "agent"
+                let kind = if d.scope == flotilla_core::clients::Scope::Assistant {
+                    "assistant"
                 } else {
                     &d.platform
                 };
                 println!(
-                    "{}  {:<24} {:<8} {seen}{ip}",
+                    "{}  {:<24} {:<9} {seen}{ip}",
                     d.id,
                     ellipsize(&d.name, 24),
                     kind
@@ -1513,11 +1523,11 @@ fn devices(paths: &Paths, cmd: DevicesCmd) -> std::result::Result<(), String> {
             }
             Ok(())
         }
-        DevicesCmd::Revoke { id } => {
-            // A rebuild waits for this, so it can't carry the device into its new database.
-            let _held = flotilla_core::devices::hold(db).map_err(|e| e.to_string())?;
+        ClientsCmd::Revoke { id } => {
+            // A rebuild waits for this, so it can't carry the client into its new database.
+            let _held = flotilla_core::clients::hold(db).map_err(|e| e.to_string())?;
             match Store::open(db)
-                .and_then(|s| s.revoke_device(&id))
+                .and_then(|s| s.revoke_client(&id))
                 .map_err(|e| e.to_string())?
             {
                 true => {
@@ -1525,8 +1535,8 @@ fn devices(paths: &Paths, cmd: DevicesCmd) -> std::result::Result<(), String> {
                     Ok(())
                 }
                 false => Err(format!(
-                    "There's no device {id} (see `{}`)",
-                    paths.command("devices")
+                    "There's no client {id} (see `{}`)",
+                    paths.command("clients")
                 )),
             }
         }
@@ -2108,12 +2118,12 @@ mod tests {
                 .timestamp_millis()
         };
         let now = at(10, 31, 22, 0);
-        let code = |made: i64, expires: i64| flotilla_core::devices::OpenCode {
+        let code = |made: i64, expires: i64| flotilla_core::clients::OpenCode {
             id: "pc_1".into(),
             made_by: "cli".into(),
             created_ms: made,
             expires_ms: expires,
-            scope: flotilla_core::devices::Scope::Full,
+            scope: flotilla_core::clients::Scope::Full,
         };
         assert_eq!(
             code_line(&code(now, at(11, 1, 22, 0)), now, &tz),
@@ -2145,7 +2155,7 @@ mod tests {
             &["flotilla", "serve", "--data-dir", "/srv/fl"],
             &[
                 "flotilla",
-                "devices",
+                "clients",
                 "revoke",
                 "abc",
                 "--data-dir",

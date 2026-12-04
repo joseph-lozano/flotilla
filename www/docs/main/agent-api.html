@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The agent API · Flotilla docs</title>
-<meta name="description" content="Let Claude Code, OpenClaw, Hermes Agent, Grok and Muse start and follow Flotilla threads over MCP, as an agent device that can&#x27;t delete, merge or change settings.">
+<meta name="description" content="Let Claude Code, OpenClaw, Hermes Agent, Grok and Muse start and follow Flotilla threads over MCP, as an assistant that can&#x27;t delete, merge or change settings.">
 <link rel="canonical" href="https://useflotilla.com/docs/main/agent-api.html">
 <link rel="alternate" type="text/markdown" href="agent-api.md">
 <meta name="color-scheme" content="light dark">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Flotilla">
 <meta property="og:title" content="The agent API · Flotilla docs">
-<meta property="og:description" content="Let Claude Code, OpenClaw, Hermes Agent, Grok and Muse start and follow Flotilla threads over MCP, as an agent device that can&#x27;t delete, merge or change settings.">
+<meta property="og:description" content="Let Claude Code, OpenClaw, Hermes Agent, Grok and Muse start and follow Flotilla threads over MCP, as an assistant that can&#x27;t delete, merge or change settings.">
 <meta property="og:image" content="https://useflotilla.com/og.png">
 <link rel="stylesheet" href="docs.css">
 <script src="docs.js" defer></script>
@@ -83,7 +83,7 @@
         <li><a href="iphone.html">The iPhone app</a></li>
         <li><a href="agent-api.html" aria-current="page">The agent API</a>
           <ul class="sections">
-            <li><a href="#agent-device">What an assistant can do</a></li>
+            <li><a href="#assistant">What an assistant can do</a></li>
             <li><a href="#local">On the machine that runs Flotilla</a></li>
             <li><a href="#other-machine">From another machine</a></li>
             <li><a href="#tools">The tools</a></li>
@@ -108,31 +108,31 @@
   <main id="content" class="doc">
     <p class="version-note" hidden></p>
     <h1>The agent API</h1>
-    <p class="lede">Other assistants can use Flotilla too. Claude Code, OpenClaw, Hermes Agent and other MCP clients can start threads, follow them, send follow-ups and answer their agents' questions, with <code>flotilla mcp</code>. Assistants in other clouds, such as Grok and Muse, use remote MCP.</p>
+    <p class="lede">Other assistants can use Flotilla too. Claude Code, OpenClaw, Hermes Agent and others can start threads, follow them, send follow-ups and answer their agents' questions, with <code>flotilla mcp</code>. Assistants in other clouds, such as Grok and Muse, use remote MCP.</p>
 
-    <h2 id="agent-device">What an assistant can do</h2>
-    <p>Each assistant connects as an <strong>agent device</strong>, with less power than your own devices.</p>
+    <h2 id="assistant">What an assistant can do</h2>
+    <p>Each assistant connects as a client of the server, with less power than your own apps.</p>
     <div class="table"><table>
       <thead><tr><th>It can</th><th>It can't</th></tr></thead>
       <tbody>
-        <tr><td class="wrap-ok">Read and search threads, see projects and models, start threads, send follow-ups and steers, answer agents' questions, interrupt a turn, archive a thread, and open private previews.</td><td class="wrap-ok">Delete threads, merge pull requests, send files, make a port public or private, change settings, keys or projects, or pair and revoke other devices. Its reading a thread doesn't mark it read.</td></tr>
+        <tr><td class="wrap-ok">Read and search threads, see projects and models, start threads, send follow-ups and steers, answer agents' questions, interrupt a turn, archive a thread, and open private previews.</td><td class="wrap-ok">Delete threads, merge pull requests, send files, make a port public or private, change settings, keys or projects, or pair and revoke other clients. Its reading a thread doesn't mark it read.</td></tr>
       </tbody>
     </table></div>
-    <p>It shows in <strong>Settings → Devices</strong> as an <em>Agent</em>, where <strong>Revoke</strong> signs it out at once.</p>
+    <p>It shows in <strong>Settings → Clients</strong> as an <em>Assistant</em>, where <strong>Revoke</strong> signs it out at once.</p>
 
     <h2 id="local">On the machine that runs Flotilla</h2>
     <p>Where Flotilla runs, the server or the Mac with the app open, add <code>flotilla mcp</code> to the assistant as it is. For Claude Code:</p>
     <div class="cmd"><pre><code>claude mcp add flotilla -- flotilla mcp</code></pre></div>
 
     <h2 id="other-machine">From another machine</h2>
-    <p>Pair the assistant's machine with the server as an agent device first.</p>
+    <p>Pair the assistant's machine with the server first.</p>
     <ol>
-      <li>On the server, make a code that pairs only an agent device:
-        <div class="cmd"><pre><code>flotilla pair --agent</code></pre></div>
-        Or use <strong>Add device</strong> in <strong>Settings → Devices</strong> on any paired device. Either way, what <code>flotilla connect</code> pairs is an agent device; a code from <code>pair --agent</code> can't pair anything more.</li>
+      <li>On the server, make a code that pairs only an assistant:
+        <div class="cmd"><pre><code>flotilla pair --assistant</code></pre></div>
+        Or use <strong>Add client</strong> in <strong>Settings → Clients</strong> on any paired app. Either way, what <code>flotilla connect</code> pairs is an assistant; a code from <code>pair --assistant</code> can't pair anything more.</li>
       <li>Where the assistant runs, with <code>flotilla</code> installed there too:
         <div class="cmd"><pre><code>flotilla connect https://box.tail1234.ts.net</code></pre></div>
-        It asks for the code. <code>--name</code> sets what Settings calls the device.</li>
+        It asks for the code. <code>--name</code> sets what Settings calls it.</li>
       <li>Add the server to the assistant:
         <div class="table"><table>
           <thead><tr><th>Assistant</th><th>Setup</th></tr></thead>
@@ -144,7 +144,7 @@
         </table></div>
       </li>
     </ol>
-    <p>If the assistant can't find <code>flotilla</code>, use its full path; <code>flotilla connect</code> prints the command with it. <code>flotilla disconnect https://box.tail1234.ts.net</code> signs the device out and forgets its token. The CLI's own thread commands take <code>--server</code> too, as the same agent device.</p>
+    <p>If the assistant can't find <code>flotilla</code>, use its full path; <code>flotilla connect</code> prints the command with it. <code>flotilla disconnect https://box.tail1234.ts.net</code> signs it out and forgets its token. The CLI's own thread commands take <code>--server</code> too, as the same assistant.</p>
 
     <h2 id="tools">The tools</h2>
     <p>Each assistant gets these twelve tools.</p>
@@ -164,7 +164,7 @@
     </table></div>
 
     <h2 id="remote">Remote MCP, for assistants in other clouds</h2>
-    <p>Grok Bot, grok.com and Muse run in their own clouds, so they can't run <code>flotilla mcp</code> or reach your tailnet. Remote MCP gives them the same tools, as the same kind of agent device, over HTTPS.</p>
+    <p>Grok Bot, grok.com and Muse run in their own clouds, so they can't run <code>flotilla mcp</code> or reach your tailnet. Remote MCP gives them the same tools, as the same kind of assistant, over HTTPS.</p>
     <p>It's <strong>off unless you turn it on</strong>, and it runs on a <a href="server.html">server</a>, not on This Mac. When it's on, it's a listener of its own (port 8787 unless you change it) that serves only MCP and its sign-in page, so you publish that port alone and the rest of the server stays private.</p>
 
     <h3 id="funnel">Turn it on with Tailscale Funnel</h3>
@@ -187,11 +187,11 @@ flotilla service restart</code></pre></div>
     <p>With Cloudflare, use a named tunnel, not a quick tunnel: quick tunnels don't carry the event streams MCP answers with. If the proxy can't reach <code>127.0.0.1</code>, add <code>--mcp-host 0.0.0.0</code>. <code>--mcp-port</code> changes the port, and <code>flotilla setup --no-mcp</code> turns remote MCP off.</p>
 
     <h3 id="connect-assistant">Connect an assistant</h3>
-    <p>Each assistant gets an agent device of its own. There are two ways in.</p>
-    <p><strong>Sign in from the assistant.</strong> Grok Bot, grok.com and Muse need this. Add the address; the assistant opens Flotilla's sign-in page, which asks for a pairing code. Make one with <strong>Add device</strong> in <strong>Settings → Devices</strong>, or <code>flotilla pair --agent</code> on the server, type it, and press <strong>Allow</strong>.</p>
-    <p><strong>Or give it a token.</strong> For a client that sends a header, such as Muse Code or Claude Code:</p>
-    <div class="cmd"><pre><code>flotilla pair --agent --token --name "Muse Code"</code></pre></div>
-    <p>This prints the token once. The client sends it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+    <p>Each assistant is a client of its own. There are two ways in.</p>
+    <p><strong>Sign in from the assistant.</strong> Grok Bot, grok.com and Muse need this. Add the address; the assistant opens Flotilla's sign-in page, which asks for a pairing code. Make one with <strong>Add client</strong> in <strong>Settings → Clients</strong>, or <code>flotilla pair --assistant</code> on the server, type it, and press <strong>Allow</strong>.</p>
+    <p><strong>Or give it a token.</strong> For an assistant that sends a header, such as Muse Code or Claude Code:</p>
+    <div class="cmd"><pre><code>flotilla pair --assistant --token --name "Muse Code"</code></pre></div>
+    <p>This prints the token once. The assistant sends it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
     <div class="table"><table>
       <thead><tr><th>Assistant</th><th>Setup</th></tr></thead>
       <tbody>
@@ -207,10 +207,10 @@ flotilla service restart</code></pre></div>
     <h3 id="exposure">What faces the internet</h3>
     <p>Remote MCP is the one part of Flotilla you can put on the internet, so it keeps strangers out:</p>
     <ul>
-      <li>Only agent devices' tokens get in, checked on every request.</li>
-      <li>Wrong tokens, pairing codes, sign-ins and each device's requests are limited for each address, and in all.</li>
+      <li>Only assistants' tokens get in, checked on every request.</li>
+      <li>Wrong tokens, pairing codes, sign-ins and each client's requests are limited for each address, and in all.</li>
       <li>Requests from web pages are refused.</li>
-      <li>A sign-in that isn't finished within two minutes revokes the device it made.</li>
+      <li>A sign-in that isn't finished within two minutes revokes the client it made.</li>
     </ul>
 
     <nav class="pager" aria-label="Previous and next">

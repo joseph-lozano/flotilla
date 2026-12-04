@@ -53,11 +53,11 @@ fn blobs_the_descriptor_and_who_is_refused() {
         let store = flotilla_core::store::Store::open(&db).unwrap();
         let now = flotilla_core::util::now_ms();
         let code = store
-            .mint_code(flotilla_core::devices::CODE_TTL, "cli", now)
+            .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
             .unwrap();
         Secret(
             store
-                .pair_device(&code.code, "test", "macos", None, now)
+                .pair_client(&code.code, "test", "macos", None, now)
                 .unwrap()
                 .token,
         )
@@ -105,7 +105,7 @@ fn blobs_the_descriptor_and_who_is_refused() {
     }));
 
     // A file in, named by its contents; the same again is the same blob. Over TCP only with a
-    // device's token; over the socket with none.
+    // client's token; over the socket with none.
     let tcp = flotilla_client::Target::parse(&format!("ws://{addr}")).unwrap();
     let unix = flotilla_client::Target::Unix(socket.clone());
     let blob = flotilla_client::upload(&tcp, Some(&token), b"hello").unwrap();

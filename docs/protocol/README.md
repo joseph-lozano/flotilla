@@ -1,6 +1,6 @@
 # Flotilla's client protocol
 
-How the desktop and iPhone apps, the `flotilla` CLI and the MCP server talk to a Flotilla server, for anyone writing another client.
+How Flotilla's clients (the desktop and iPhone apps, the `flotilla` CLI, and assistants through `flotilla mcp`) talk to a Flotilla server, for anyone writing another client. The words are `CONTEXT.md`'s: a **client** is anything that connects to a server, an **assistant** is an outside agent using Flotilla as a client, and an **agent** is a coding agent working in a thread.
 
 - **`schema.json`**: every message, as JSON Schema (draft-07), generated from `flotilla-proto`'s types. Don't edit it by hand: `cargo test -p flotilla-proto` fails when it's out of date, and `FLOTILLA_WRITE_SCHEMA=1 cargo test -p flotilla-proto schema` writes it.
 - **`asyncapi.yaml`**: the WebSocket, its two message kinds and how to sign in, for tools that read AsyncAPI (docs, code generators). It points into `schema.json`.
@@ -18,7 +18,7 @@ flowchart LR
     MAC["Desktop app"]
     IOS["iPhone app"]
     CLI["flotilla CLI"]
-    MCP["Outside agents (MCP)"]
+    MCP["Assistants (flotilla mcp)"]
   end
   subgraph Server["Flotilla server"]
     HOST["Host: views, requests, notes"]
@@ -26,9 +26,9 @@ flowchart LR
     DB[("SQLite")]
   end
   MAC -- "WebSocket (in-memory on This Mac)" --> HOST
-  IOS -- "WebSocket + device token" --> HOST
+  IOS -- "WebSocket + client token" --> HOST
   CLI -- "Unix socket" --> HOST
-  MCP -- "agent-scoped client" --> HOST
+  MCP -- "assistant-scoped client" --> HOST
   HOST <--> ENG
   ENG <--> DB
   ENG <--> BOAT["boat.dev VMs"]
@@ -48,14 +48,14 @@ Every frame is one JSON object, tagged by `t`.
 
 ## Connecting
 
-A new device pairs once: a one-time code, made on a device already paired, swapped for a token. Every connection then opens with `hello`. The server answers `welcome`, catches each view up, and says `synced`: from then on what the client shows is live.
+A new client pairs once: a one-time code, made on a client already paired, swapped for a token. Every connection then opens with `hello`. The server answers `welcome`, catches each view up, and says `synced`: from then on what the client shows is live.
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant C as Client
   participant S as Server
-  Note over C,S: Once per device
+  Note over C,S: Once per client
   C->>S: POST /v1/pair {code, device_name, platform}
   S-->>C: {device, token, server}
   Note over C,S: Every connection
@@ -65,6 +65,8 @@ sequenceDiagram
   S-->>C: snap or deltas for each view held
   S-->>C: synced
 ```
+
+Some wire names are older than the words: the view key `devices`, `welcome.device` (the client this connection is), `POST /v1/pair`'s `device_name` and `device`, and the scope `agent`. They stay so older apps and servers keep working (`CONTEXT.md`, "Legacy names kept on purpose").
 
 ```json
 {"t":"hello","proto":1,"app":"my-client","version":"0.1.0","platform":"linux","session":"s-1","epoch":null,"subs":[],"got":null}
@@ -82,7 +84,7 @@ A view is sent whole once (`snap`, at a revision), then as `delta`s, each from t
 | `settings` | | Settings, projects, skills, the setup checks |
 | `project` | project id | A project's setup scripts and runs |
 | `catalog` | | boat's models |
-| `devices` | | Paired devices |
+| `devices` | | The clients paired with the server (`devices` on the wire, its name from before clients were called that) |
 | `schedules` | | Scheduled prompts |
 | `agent_usage` | | What the agents spent |
 | `mentions` | thread id | A thread's skills and files, for the composer |
@@ -127,7 +129,7 @@ A request is `m` (its method) and `p` (its parameters), with an id the client pi
 {"t":"res","id":17,"result":{"Ok":"done"},"n":1}
 ```
 
-The methods are `Request` in `schema.json` (and `flotilla_proto::cmd`): threads (`thread.new`, `thread.send`, `thread.stop`…), projects, pull requests, settings, devices, schedules, search.
+The methods are `Request` in `schema.json` (and `flotilla_proto::cmd`): threads (`thread.new`, `thread.send`, `thread.stop`…), projects, pull requests, settings, clients, schedules, search.
 
 ## Reconnecting
 
@@ -154,12 +156,12 @@ sequenceDiagram
 
 | Way in | Needs | Scope |
 |---|---|---|
-| TCP WebSocket (`flotilla serve`, or the desktop app letting devices in) | A paired device's token (`Authorization: Bearer fdt_…`). It listens on this machine: reach it through Tailscale or a TLS proxy. | Full, or Agent if paired as one |
+| TCP WebSocket (`flotilla serve`, or the desktop app letting other clients connect) | A paired client's token (`Authorization: Bearer fdt_…`). It listens on this machine: reach it through Tailscale or a TLS proxy. | Full, or Assistant if paired as one |
 | The server's Unix socket | This machine's own user | Full, or narrowed with `hello.scope` |
-| Remote MCP (optional) | OAuth, as an agent device | Agent |
+| Remote MCP (optional) | OAuth, as an assistant | Assistant |
 | Web pages | Refused today: a request with an `Origin` header is turned away | |
 
-**Full** is everything the apps do. **Agent** may read and search threads, see projects and models, start threads, send, answer its agents' questions, interrupt, archive and open previews. It may subscribe to the sidebar, threads and models only, and may not upload.
+**Full** is everything the apps do. **Assistant** (`agent` on the wire, its name from before) may read and search threads, see projects and models, start threads, send, answer its agents' questions, interrupt, archive and open previews. It may subscribe to the sidebar, threads and models only, and may not upload.
 
 Beside the socket: `GET /.well-known/flotilla` (the server's id, version, protocol and capabilities), `GET /v1/health`, `POST /v1/pair`, and `PUT /v1/blobs` for attachments.
 

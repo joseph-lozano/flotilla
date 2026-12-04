@@ -330,7 +330,7 @@ impl RawEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Attached {
-    /// Where it is on the device that sent it: only that device opens it from here.
+    /// Where it is on the client that sent it: only that client opens it from here.
     pub path: PathBuf,
     pub name: String,
     pub size: u64,
@@ -339,7 +339,7 @@ pub struct Attached {
     /// The uploaded copy (`b_<sha256 hex>`); empty until the client has uploaded it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub blob: String,
-    /// The paired device that sent it, as the server saw it (none: the server's own machine).
+    /// The paired client that sent it, as the server saw it (none: the server's own machine).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
 }
@@ -651,7 +651,7 @@ impl ScriptFailure {
     }
 }
 
-/// A skill: a folder with a SKILL.md, on the device that reads it.
+/// A skill: a folder with a SKILL.md, on the client that reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Skill {
@@ -661,7 +661,7 @@ pub struct Skill {
     pub folder: PathBuf,
 }
 
-/// A skill every agent gets: its folder, packed (a gzipped tar) on the device that added it
+/// A skill every agent gets: its folder, packed (a gzipped tar) on the client that added it
 /// and kept on the server, which copies it into each VM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
@@ -671,9 +671,9 @@ pub struct UserSkill {
     /// The packed folder (`b_<sha256 hex>`), and its size.
     pub blob: String,
     pub size: u64,
-    /// Where the folder is on the device that added it: Update packs it again from there.
+    /// Where the folder is on the client that added it: Update packs it again from there.
     pub folder: PathBuf,
-    /// The paired device that added it (none: the server's own machine), its name then, and
+    /// The paired client that added it (none: the server's own machine), its name then, and
     /// when (ms since the epoch).
     pub from: Option<String>,
     pub from_name: String,

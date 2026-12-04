@@ -75,7 +75,7 @@
       ]
     },
     "AgentUsage": {
-      "description": "The agents' use, hour by hour (UTC) over the last 31 days, each hour's tokens priced. Each\ndevice adds the hours up into its own days (`flotilla_model::spend`).",
+      "description": "The agents' use, hour by hour (UTC) over the last 31 days, each hour's tokens priced. Each\nclient adds the hours up into its own days (`flotilla_model::spend`).",
       "properties": {
         "hours": {
           "description": "Oldest first.",
@@ -188,7 +188,7 @@
           "type": "string"
         },
         "from": {
-          "description": "The paired device that sent it, as the server saw it (none: the server's own machine).",
+          "description": "The paired client that sent it, as the server saw it (none: the server's own machine).",
           "type": [
             "string",
             "null"
@@ -206,7 +206,7 @@
           "type": "string"
         },
         "path": {
-          "description": "Where it is on the device that sent it: only that device opens it from here.",
+          "description": "Where it is on the client that sent it: only that client opens it from here.",
           "type": "string"
         },
         "size": {
@@ -439,6 +439,66 @@
         }
       ]
     },
+    "ClientRow": {
+      "properties": {
+        "connected": {
+          "description": "It has a connection open now.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_seen_ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "paired_ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "platform": {
+          "description": "`macos`, `linux`, `ios`…",
+          "type": "string"
+        },
+        "scope": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Scope"
+            }
+          ],
+          "default": "full",
+          "description": "What it may do: an assistant's (through `flotilla mcp`) shows as one."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "platform",
+        "paired_ms",
+        "last_seen_ms",
+        "connected"
+      ],
+      "type": "object"
+    },
+    "Clients": {
+      "description": "The clients paired with the server, for Settings → Clients. Which of them is this one, a\nclient knows from its own pairing (and `welcome.client`).",
+      "properties": {
+        "devices": {
+          "description": "Most recently seen first. `devices` on the wire, as the view's key is: apps of 0.1.0\nand older read it by that name.",
+          "items": {
+            "$ref": "#/definitions/ClientRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "type": "object"
+    },
     "ContextUse": {
       "description": "How much of its model's context window a thread's conversation fills, as its harness\nrecorded it after its latest reply: that reply's input (cached or not) and output.",
       "properties": {
@@ -534,66 +594,6 @@
         "server",
         "protocol",
         "capabilities"
-      ],
-      "type": "object"
-    },
-    "DeviceRow": {
-      "properties": {
-        "connected": {
-          "description": "It has a connection open now.",
-          "type": "boolean"
-        },
-        "id": {
-          "type": "string"
-        },
-        "last_seen_ms": {
-          "format": "int64",
-          "type": "integer"
-        },
-        "name": {
-          "type": "string"
-        },
-        "paired_ms": {
-          "format": "int64",
-          "type": "integer"
-        },
-        "platform": {
-          "description": "`macos`, `linux`, `ios`…",
-          "type": "string"
-        },
-        "scope": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Scope"
-            }
-          ],
-          "default": "full",
-          "description": "What it may do: an agent's (an assistant through `flotilla mcp`) shows as one."
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "platform",
-        "paired_ms",
-        "last_seen_ms",
-        "connected"
-      ],
-      "type": "object"
-    },
-    "Devices": {
-      "description": "The devices paired with the server, for Settings → Devices. Which of them is this one, a\nclient knows from its own pairing (and `welcome.device`).",
-      "properties": {
-        "devices": {
-          "description": "Most recently seen first.",
-          "items": {
-            "$ref": "#/definitions/DeviceRow"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "devices"
       ],
       "type": "object"
     },
@@ -786,7 +786,7 @@
               "type": "object"
             },
             {
-              "description": "The devices paired with the server.",
+              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
               "properties": {
                 "view": {
                   "const": "devices",
@@ -933,7 +933,7 @@
               "type": "object"
             },
             {
-              "description": "The devices paired with the server.",
+              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
               "properties": {
                 "view": {
                   "const": "devices",
@@ -1095,7 +1095,7 @@
           "type": "object"
         },
         {
-          "description": "The server won't go on with this client (a hello with another protocol or another\ndevice's session, or this device was revoked): why. The server closes.",
+          "description": "The server won't go on with this client (a hello with another protocol or another\nclient's session, or this client was revoked): why. The server closes.",
           "properties": {
             "msg": {
               "type": "string"
@@ -1529,7 +1529,7 @@
           "type": "object"
         },
         {
-          "description": "The devices paired with the server.",
+          "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
           "properties": {
             "view": {
               "const": "devices",
@@ -1622,7 +1622,7 @@
               "type": "null"
             }
           ],
-          "description": "Hold this connection to less than its device may do (`flotilla mcp` asks for\n[`Scope::Agent`] on this machine's socket too). It can only narrow: a device paired as an\nagent stays one whatever this says."
+          "description": "Hold this connection to less than its client may do (`flotilla mcp` asks for\n[`Scope::Assistant`] on this machine's socket too). It can only narrow: a client paired as an\nagent stays one whatever this says."
         },
         "session": {
           "description": "This run of the client, made at random: reconnecting with it soon after a drop brings\nthe answers and notes sent meanwhile.",
@@ -2565,7 +2565,7 @@
           "type": "object"
         },
         {
-          "description": "Something worth a notification, as the server decided for the note just before it.\n`id` is this alert's alone (the server's run and a count), so a device shows it once.",
+          "description": "Something worth a notification, as the server decided for the note just before it.\n`id` is this alert's alone (the server's run and a count), so a client shows it once.",
           "properties": {
             "data": {
               "properties": {
@@ -2769,7 +2769,7 @@
       "type": "object"
     },
     "Opens": {
-      "description": "How often and how recently a thread was opened, and what it was last opened for from a\nsearch: kept by the server ([`record_open`]), so every device ranks by the same.",
+      "description": "How often and how recently a thread was opened, and what it was last opened for from a\nsearch: kept by the server ([`record_open`]), so every client ranks by the same.",
       "properties": {
         "at": {
           "description": "The last open that counted (ms).",
@@ -2813,12 +2813,13 @@
       "type": "object"
     },
     "PairRequest": {
-      "description": "`POST /v1/pair`: a pairing code, and what to call the device it pairs.",
+      "description": "`POST /v1/pair`: a pairing code, and what to call the client it pairs.",
       "properties": {
         "code": {
           "$ref": "#/definitions/Secret"
         },
         "device_name": {
+          "description": "`device_name` on the wire, its name from before clients were called that, so a new\nclient still pairs with a server of 0.1.0 or older.",
           "type": "string"
         },
         "platform": {
@@ -2833,7 +2834,7 @@
               "type": "null"
             }
           ],
-          "description": "Pair for less than the code allows (`flotilla connect` asks for [`Scope::Agent`]). The\ndevice gets the narrower of this and the code's."
+          "description": "Pair for less than the code allows (`flotilla connect` asks for [`Scope::Assistant`]). The\nclient gets the narrower of this and the code's."
         }
       },
       "required": [
@@ -2844,9 +2845,10 @@
       "type": "object"
     },
     "Paired": {
-      "description": "`POST /v1/pair`'s answer: the new device and its token (sent this once; the server keeps\nonly its hash), and which server it's for.",
+      "description": "`POST /v1/pair`'s answer: the new client and its token (sent this once; the server keeps\nonly its hash), and which server it's for.",
       "properties": {
         "device": {
+          "description": "`device` on the wire, its name from before clients were called that, which apps of\n0.1.0 and older read.",
           "type": "string"
         },
         "server": {
@@ -2864,7 +2866,7 @@
       "type": "object"
     },
     "PairingCode": {
-      "description": "A one-time pairing code: shown on one device, typed or scanned on another.",
+      "description": "A one-time pairing code: shown on one client, typed or scanned on another.",
       "properties": {
         "code": {
           "description": "The 12 characters (`crate::pair::display` groups them).",
@@ -3285,7 +3287,7 @@
               "$ref": "#/definitions/Secret"
             }
           ],
-          "description": "The device token iOS gave the app, in hex. Never logged."
+          "description": "The APNs device token iOS gave the app, in hex. Never logged."
         },
         "topic": {
           "description": "The app's bundle id, APNs' topic.",
@@ -4536,7 +4538,7 @@
           "type": "object"
         },
         {
-          "description": "Give every agent this skill, its folder packed and uploaded as `blob`, in place of any\nof its name (Update). The server notes which device added it, and when.",
+          "description": "Give every agent this skill, its folder packed and uploaded as `blob`, in place of any\nof its name (Update). The server notes which client added it, and when.",
           "properties": {
             "m": {
               "const": "skills.put",
@@ -4620,10 +4622,10 @@
           "type": "object"
         },
         {
-          "description": "A one-time code (and its link) that pairs another device with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.",
+          "description": "A one-time code (and its link) that pairs another client with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.\n\nThe `devices.*` names here are these requests' names from before clients were called\nthat, still read from apps of 0.1.0 and older. Remove the aliases once those are gone.",
           "properties": {
             "m": {
-              "const": "devices.pair",
+              "const": "clients.pair",
               "type": "string"
             },
             "p": {
@@ -4647,10 +4649,10 @@
           "type": "object"
         },
         {
-          "description": "Forget a paired device: its token stops working and its connections close.",
+          "description": "Forget a paired client: its token stops working and its connections close.",
           "properties": {
             "m": {
-              "const": "devices.revoke",
+              "const": "clients.revoke",
               "type": "string"
             },
             "p": {
@@ -4664,15 +4666,16 @@
           "type": "object"
         },
         {
-          "description": "Name a paired device: what Devices lists it as. (A phone can't tell the server its own\nname, so it pairs as \"iPhone\" unless it's named.)",
+          "description": "Name a paired client: what Clients lists it as. (A phone can't tell the server its own\nname, so it pairs as \"iPhone\" unless it's named.)",
           "properties": {
             "m": {
-              "const": "devices.rename",
+              "const": "clients.rename",
               "type": "string"
             },
             "p": {
               "properties": {
-                "device": {
+                "client": {
+                  "description": "`device` from apps of 0.1.0 and older.",
                   "type": "string"
                 },
                 "name": {
@@ -4680,7 +4683,7 @@
                 }
               },
               "required": [
-                "device",
+                "client",
                 "name"
               ],
               "type": "object"
@@ -4693,7 +4696,7 @@
           "type": "object"
         },
         {
-          "description": "Send this device notifications through Apple's push service, in place of any token it\nregistered before. Only a paired device (a phone) registers.",
+          "description": "Send this client notifications through Apple's push service, in place of any token it\nregistered before. Only a paired client (a phone) registers.",
           "properties": {
             "m": {
               "const": "push.register",
@@ -4710,7 +4713,7 @@
           "type": "object"
         },
         {
-          "description": "Stop sending this device notifications.",
+          "description": "Stop sending this client notifications.",
           "properties": {
             "m": {
               "const": "push.unregister",
@@ -5054,7 +5057,7 @@
           "type": "integer"
         },
         "from": {
-          "description": "The device that set it up (its name).",
+          "description": "The client that set it up (its name).",
           "type": "string"
         },
         "id": {
@@ -5144,7 +5147,7 @@
           "$ref": "#/definitions/When"
         },
         "zone": {
-          "description": "The IANA time zone its times are in, the device's that set it (`Europe/Paris`).",
+          "description": "The IANA time zone its times are in, the client's that set it (`Europe/Paris`).",
           "type": "string"
         }
       },
@@ -5173,16 +5176,16 @@
       "type": "object"
     },
     "Scope": {
-      "description": "What a paired device may do, kept with its token on the server and checked there on every\nrequest, view and upload. A pairing code can carry one (`flotilla pair --agent`), and a\ndevice pairing can ask for one: it gets the narrower of the two.",
+      "description": "What a paired client may do, kept with its token on the server and checked there on every\nrequest, view and upload. A pairing code can carry one (`flotilla pair --assistant`), and a\nclient pairing can ask for one: it gets the narrower of the two.",
       "oneOf": [
         {
           "const": "full",
-          "description": "Everything a device does: the Mac, Linux and iPhone apps.",
+          "description": "Everything a client does: the Mac, Linux and iPhone apps.",
           "type": "string"
         },
         {
           "const": "agent",
-          "description": "An assistant through `flotilla mcp` (Claude Code, OpenClaw, Hermes): it reads and\nsearches threads, sees projects and models, starts threads, sends, answers its agents'\nquestions, interrupts, archives and opens previews. Nothing else: no deleting, merging,\nsettings, keys, projects or devices (but signing itself out), and no uploads. Its\nreading a thread doesn't mark it read.",
+          "description": "An assistant through `flotilla mcp` (Claude Code, OpenClaw, Hermes): it reads and\nsearches threads, sees projects and models, starts threads, sends, answers its agents'\nquestions, interrupts, archives and opens previews. Nothing else: no deleting, merging,\nsettings, keys, projects or clients (but signing itself out), and no uploads. Its\nreading a thread doesn't mark it read.\n\nOn the wire it's still `agent`, its name before assistants were called that: a server\nfrom before reads a hello's scope strictly, and so does an app's Clients list.\n`assistant` is read too. Send `assistant` once servers and apps from before the rename\n(0.1.0 and older) are gone.",
           "type": "string"
         }
       ]
@@ -5654,7 +5657,7 @@
       ]
     },
     "Settings": {
-      "description": "Your settings, kept where the engine runs and the same on every device.",
+      "description": "Your settings, kept where the engine runs and the same on every client.",
       "properties": {
         "archive_idle_days": {
           "description": "Archive threads idle for this many days (0: never).",
@@ -5919,7 +5922,7 @@
       "type": "object"
     },
     "Skill": {
-      "description": "A skill: a folder with a SKILL.md, on the device that reads it.",
+      "description": "A skill: a folder with a SKILL.md, on the client that reads it.",
       "properties": {
         "description": {
           "type": "string"
@@ -7743,7 +7746,7 @@
               "type": "object"
             },
             {
-              "description": "Give every agent this skill, its folder packed and uploaded as `blob`, in place of any\nof its name (Update). The server notes which device added it, and when.",
+              "description": "Give every agent this skill, its folder packed and uploaded as `blob`, in place of any\nof its name (Update). The server notes which client added it, and when.",
               "properties": {
                 "m": {
                   "const": "skills.put",
@@ -7827,10 +7830,10 @@
               "type": "object"
             },
             {
-              "description": "A one-time code (and its link) that pairs another device with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.",
+              "description": "A one-time code (and its link) that pairs another client with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.\n\nThe `devices.*` names here are these requests' names from before clients were called\nthat, still read from apps of 0.1.0 and older. Remove the aliases once those are gone.",
               "properties": {
                 "m": {
-                  "const": "devices.pair",
+                  "const": "clients.pair",
                   "type": "string"
                 },
                 "p": {
@@ -7854,10 +7857,10 @@
               "type": "object"
             },
             {
-              "description": "Forget a paired device: its token stops working and its connections close.",
+              "description": "Forget a paired client: its token stops working and its connections close.",
               "properties": {
                 "m": {
-                  "const": "devices.revoke",
+                  "const": "clients.revoke",
                   "type": "string"
                 },
                 "p": {
@@ -7871,15 +7874,16 @@
               "type": "object"
             },
             {
-              "description": "Name a paired device: what Devices lists it as. (A phone can't tell the server its own\nname, so it pairs as \"iPhone\" unless it's named.)",
+              "description": "Name a paired client: what Clients lists it as. (A phone can't tell the server its own\nname, so it pairs as \"iPhone\" unless it's named.)",
               "properties": {
                 "m": {
-                  "const": "devices.rename",
+                  "const": "clients.rename",
                   "type": "string"
                 },
                 "p": {
                   "properties": {
-                    "device": {
+                    "client": {
+                      "description": "`device` from apps of 0.1.0 and older.",
                       "type": "string"
                     },
                     "name": {
@@ -7887,7 +7891,7 @@
                     }
                   },
                   "required": [
-                    "device",
+                    "client",
                     "name"
                   ],
                   "type": "object"
@@ -7900,7 +7904,7 @@
               "type": "object"
             },
             {
-              "description": "Send this device notifications through Apple's push service, in place of any token it\nregistered before. Only a paired device (a phone) registers.",
+              "description": "Send this client notifications through Apple's push service, in place of any token it\nregistered before. Only a paired client (a phone) registers.",
               "properties": {
                 "m": {
                   "const": "push.register",
@@ -7917,7 +7921,7 @@
               "type": "object"
             },
             {
-              "description": "Stop sending this device notifications.",
+              "description": "Stop sending this client notifications.",
               "properties": {
                 "m": {
                   "const": "push.unregister",
@@ -8148,7 +8152,7 @@
               "type": "object"
             },
             {
-              "description": "The devices paired with the server.",
+              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
               "properties": {
                 "view": {
                   "const": "devices",
@@ -8287,7 +8291,7 @@
               "type": "object"
             },
             {
-              "description": "The devices paired with the server.",
+              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
               "properties": {
                 "view": {
                   "const": "devices",
@@ -8426,7 +8430,7 @@
               "type": "object"
             },
             {
-              "description": "The devices paired with the server.",
+              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
               "properties": {
                 "view": {
                   "const": "devices",
@@ -8739,7 +8743,7 @@
       "type": "object"
     },
     "UserSkill": {
-      "description": "A skill every agent gets: its folder, packed (a gzipped tar) on the device that added it\nand kept on the server, which copies it into each VM.",
+      "description": "A skill every agent gets: its folder, packed (a gzipped tar) on the client that added it\nand kept on the server, which copies it into each VM.",
       "properties": {
         "added_ms": {
           "format": "int64",
@@ -8753,11 +8757,11 @@
           "type": "string"
         },
         "folder": {
-          "description": "Where the folder is on the device that added it: Update packs it again from there.",
+          "description": "Where the folder is on the client that added it: Update packs it again from there.",
           "type": "string"
         },
         "from": {
-          "description": "The paired device that added it (none: the server's own machine), its name then, and\nwhen (ms since the epoch).",
+          "description": "The paired client that added it (none: the server's own machine), its name then, and\nwhen (ms since the epoch).",
           "type": [
             "string",
             "null"
@@ -8911,9 +8915,10 @@
           "type": "object"
         },
         {
+          "description": "`devices` on the wire, as [`ViewKey::Clients`] is.",
           "properties": {
             "data": {
-              "$ref": "#/definitions/Devices"
+              "$ref": "#/definitions/Clients"
             },
             "view": {
               "const": "devices",
@@ -8977,7 +8982,7 @@
         },
         "device": {
           "default": null,
-          "description": "The paired device this connection is, by its token; none for one this machine trusts\n(the server's Unix socket, or the app's own host).",
+          "description": "The paired client this connection is, by its token; none for one this machine trusts\n(the server's Unix socket, or the app's own host). `device` on the wire, its name from\nbefore clients were called that, which apps of 0.1.0 and older read.",
           "type": [
             "string",
             "null"

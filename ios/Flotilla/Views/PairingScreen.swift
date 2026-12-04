@@ -2,7 +2,7 @@ import FlotillaKit
 import PhotosUI
 import SwiftUI
 
-/// Connect to a server: scan the QR code `flotilla pair` (or Add device on a paired device)
+/// Connect to a server: scan the QR code `flotilla pair` (or Add client on a paired client)
 /// shows, or a photo of it, or type its address and one-time code. A `flotilla://pair` link,
 /// scanned or opened, fills the form in; connecting takes a tap. A line says where the code
 /// comes from, with a link to the docs on pairing.
@@ -14,7 +14,7 @@ struct PairingScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var server = ""
     @State private var code = ""
-    @State private var name = AppModel.deviceName
+    @State private var name = AppModel.clientName
     @State private var pairing = false
     @State private var problem: String?
     @State private var camera: QRScanner.State = .starting
@@ -39,7 +39,7 @@ struct PairingScreen: View {
                         .accessibilityAddTraits(.isHeader)
                     // Where the code comes from (the command on one line), and the docs' pairing
                     // section in the in-app Safari view.
-                    Text("Get a code from `flotilla\u{00A0}pair` on your server, or from Settings → Devices on your Mac. [How to pair](https://useflotilla.com/docs/main/iphone.html#pair)")
+                    Text("Get a code from `flotilla\u{00A0}pair` on your server, or from Settings → Clients on your Mac. [How to pair](https://useflotilla.com/docs/main/iphone.html#pair)")
                         .font(.footnote)
                         .foregroundStyle(Palette.dim)
                         .tint(Palette.link)
@@ -88,7 +88,7 @@ struct PairingScreen: View {
                                 .accessibilityIdentifier("pairCode")
                         }
                         // iOS tells apps only "iPhone": the server lists this phone by this.
-                        box("Device name") {
+                        box("Client name") {
                             TextField("iPhone", text: $name)
                                 .font(.subheadline)
                                 .textInputAutocapitalization(.words)

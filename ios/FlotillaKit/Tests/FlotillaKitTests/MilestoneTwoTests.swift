@@ -9,7 +9,7 @@ import Testing
 @Suite struct QRPairing {
     static let link = "flotilla://pair?u=https%3A%2F%2Fbox.tail1234.ts.net#K8C5CMU9G2VM"
 
-    @Test func `a code drawn for Add device reads back as its link`() async throws {
+    @Test func `a code drawn for Add client reads back as its link`() async throws {
         let image = try #require(QR.image(for: Self.link))
         #expect(await QR.texts(in: image) == [Self.link])
         let target = try #require(await QR.pairing(in: image))
@@ -47,10 +47,12 @@ import Testing
         #expect(Up.req(id: 4, .unregisterPush).json.text == #"{"id":4,"m":"push.unregister","t":"req"}"#)
     }
 
-    @Test func `rename and delete, a thread's and a device's`() {
-        // `the_envelope_reads_as_the_plan_sketches_it` pins `devices.rename` on the Rust side.
-        #expect(Up.req(id: 2, .renameDevice("0123456789abcdef", name: "Work phone")).json.text
-            == #"{"id":2,"m":"devices.rename","p":{"device":"0123456789abcdef","name":"Work phone"},"t":"req"}"#)
+    @Test func `rename and delete, a thread's and a client's`() {
+        // `the_envelope_reads_as_the_plan_sketches_it` pins `clients.rename` on the Rust side.
+        #expect(Up.req(id: 2, .renameClient("0123456789abcdef", name: "Work phone")).json.text
+            == #"{"id":2,"m":"clients.rename","p":{"client":"0123456789abcdef","name":"Work phone"},"t":"req"}"#)
+        #expect(Up.req(id: 3, .revokeClient("0123456789abcdef")).json.text == #"{"id":3,"m":"clients.revoke","p":"0123456789abcdef","t":"req"}"#)
+        #expect(Up.req(id: 4, .pairCode).json.text == #"{"id":4,"m":"clients.pair","p":{"ttl_secs":null},"t":"req"}"#)
         #expect(Up.req(id: 5, .rename("t1", title: "Fix the flaky test")).json.text
             == #"{"id":5,"m":"thread.rename","p":{"thread":"t1","title":"Fix the flaky test"},"t":"req"}"#)
         #expect(Up.req(id: 6, .delete("t1")).json.text == #"{"id":6,"m":"thread.delete","p":"t1","t":"req"}"#)
@@ -123,17 +125,17 @@ import Testing
         #expect(FileKind(name: "IMG_1.HEIC") == .image && FileKind(name: "notes.md") == .text && FileKind(name: "Makefile") == .other)
     }
 
-    @Test func `the settings view's checks and the devices view`() throws {
+    @Test func `the settings view's checks and the clients view`() throws {
         let settings = try ServerView(key: .settings, data: JSON(parsing: #"{"defaults":{"provider":"claude-code","model":"haiku","effort":"low","fast":false},"idle_minutes":10,"doctor":{"checks":[{"check":"boat_key","health":"ok","says":"Works","fix":[]},{"check":"push","health":"off","says":"Not set up","fix":["flotilla setup --apns-key AuthKey_<KEY ID>.p8 --apns-team-id <TEAM ID>"]}],"at_ms":5}}"#))
         guard case .settings(let s) = settings else { Issue.record("\(settings)"); return }
         #expect(s.defaults?.model == "haiku" && s.checks?.map(\.label) == ["boat API key", "Push"] && s.checks?[1].health == "off" && s.checkedMs == 5)
         guard case .settings(let unchecked) = try ServerView(key: .settings, data: JSON(parsing: #"{"doctor":null}"#)) else { return }
         #expect(unchecked.checks == nil)
         #expect(!s.stopsThreads && !unchecked.stopsThreads)
-        let devices = try ServerView(key: .devices, data: JSON(parsing: #"{"devices":[{"id":"0123456789abcdef","name":"My iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":true}]}"#))
-        guard case .devices(let d) = devices else { Issue.record("\(devices)"); return }
+        let clients = try ServerView(key: .clients, data: JSON(parsing: #"{"devices":[{"id":"0123456789abcdef","name":"My iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":true}]}"#))
+        guard case .clients(let d) = clients else { Issue.record("\(clients)"); return }
         #expect(d.map(\.name) == ["My iPhone"] && d[0].connected)
-        #expect(throws: ReadError.self) { try ServerView(key: .devices, data: JSON(parsing: #"{"devices":[{"name":"no id"}]}"#)) }
+        #expect(throws: ReadError.self) { try ServerView(key: .clients, data: JSON(parsing: #"{"devices":[{"name":"no id"}]}"#)) }
     }
 }
 
@@ -201,7 +203,7 @@ import Testing
         return URLSession(configuration: c)
     }
 
-    @Test func `uploads with the device's token and reads the blob's id`() async throws {
+    @Test func `uploads with the client's token and reads the blob's id`() async throws {
         Stub.seen = []
         Stub.answer = (200, #"{"id":"b_\#(String(repeating: "cd", count: 32))","size":5}"#)
         let blob = try await Uploads.put(Data("hello".utf8), server: "http://127.0.0.1:7791", token: "fdt_x_y", session: session())
@@ -210,8 +212,8 @@ import Testing
     }
 
     @Test func `a refused token says pair again`() async {
-        Stub.answer = (401, "This device isn't paired")
-        await #expect(throws: Uploads.Problem("This device isn't paired with this server any more. Pair it again.", unpaired: true)) {
+        Stub.answer = (401, "This client isn't paired")
+        await #expect(throws: Uploads.Problem("This client isn't paired with this server any more. Pair it again.", unpaired: true)) {
             try await Uploads.put(Data("x".utf8), server: "http://127.0.0.1:7791", token: "fdt_x_y", session: session())
         }
         await #expect(throws: Uploads.Problem.self) { try await Uploads.put(Data(), server: "http://127.0.0.1:7791", token: "t", session: session()) }

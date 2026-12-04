@@ -47,7 +47,7 @@ New to Flotilla? Start with [Getting started](getting-started.md). The guides sh
 - [Agents working together](agents.md): Reviews by another model, work in a VM of its own
 - [Questions from agents](questions.md): Answer from the Mac, Linux or your phone
 - [Scheduled prompts](schedules.md): Send later, once or every day
-- [Run a server](server.md): Keep going with your laptop shut, pair devices
+- [Run a server](server.md): Keep going with your laptop shut, pair clients
 - [The iPhone app](iphone.md): Pair, follow threads, answer, hold to merge
 - [The agent API](agent-api.md): Let Claude Code, OpenClaw or Grok use Flotilla
 - [Settings](settings.md): Every section, as you see it

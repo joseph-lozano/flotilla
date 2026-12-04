@@ -152,13 +152,13 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         shot("48a-settings-folded")
         toggle.tap()
         XCTAssertTrue(any("check-push").waitForExistence(timeout: 10), "the server's checks")
-        XCTAssertTrue(app.buttons["addDevice"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["addClient"].waitForExistence(timeout: 10))
         sleep(1)
         shot("48-settings")
-        app.buttons["addDevice"].tap()
+        app.buttons["addClient"].tap()
         XCTAssertTrue(any("pairQR").waitForExistence(timeout: 10))
         sleep(1)
-        shot("49-add-device")
+        shot("49-add-client")
     }
 
     func test24FixFillsTheComposer() {

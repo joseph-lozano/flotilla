@@ -12,7 +12,7 @@
 //! hash of every key counted is kept as long as the totals ([`KEEP_DAYS`]). The totals are
 //! kept by the quarter hour (UTC: [`BUCKET_MS`]), harness, model, speed and context tier
 //! (decided as each request is counted: a row of requests can't be split again), with the
-//! cache writes kept an hour apart, so each device adds them up into its own days; they're priced when the view is made
+//! cache writes kept an hour apart, so each client adds them up into its own days; they're priced when the view is made
 //! (`crate::prices`), as T3 prices them when asked.
 
 use crate::error::Result;
@@ -345,7 +345,7 @@ pub fn claude(v: &Value) -> Vec<Record> {
     let hour = |u: &Value, t: &TokenTotals| {
         count(&u["cache_creation"]["ephemeral_1h_input_tokens"]).min(t.cache_write)
     };
-    let executor = tokens(usage);
+    let counted_tokens = tokens(usage);
     let speed = if usage["speed"].as_str() == Some("fast") {
         Speed::Fast
     } else {
@@ -355,7 +355,7 @@ pub fn claude(v: &Value) -> Vec<Record> {
         (None, None) => format!(
             "claude:{}:{at_ms}:{}",
             v["sessionId"].as_str().unwrap_or(""),
-            signature(&executor)
+            signature(&counted_tokens)
         ),
         (id, request) => format!("claude:{}:{}", id.unwrap_or(""), request.unwrap_or("")),
     };
@@ -364,8 +364,8 @@ pub fn claude(v: &Value) -> Vec<Record> {
         provider: "claude-code",
         at_ms,
         model: model.to_string(),
-        tokens: executor,
-        cache_write_1h: hour(usage, &executor),
+        tokens: counted_tokens,
+        cache_write_1h: hour(usage, &counted_tokens),
         speed,
         reported_usd,
         key: key.clone(),
@@ -1822,7 +1822,7 @@ mod tests {
 
     /// Where a time zone is half or three quarters of an hour off UTC (India, Nepal, Chatham),
     /// a request just after local midnight is that day's, and one just before is the day
-    /// before's, however close: as each device adds them up into its own days.
+    /// before's, however close: as each client adds them up into its own days.
     #[test]
     fn a_request_counts_on_its_own_local_day_in_every_time_zone() {
         let rates = prices();

@@ -1,10 +1,10 @@
-//! Files through a real server, as a paired device sends them: an attachment uploaded with the
-//! device's token then sent by its blob id, and a skill packed, uploaded and given to every
-//! agent. Neither goes as a path, and each is noted as from that device. The device can't set
+//! Files through a real server, as a paired client sends them: an attachment uploaded with the
+//! client's token then sent by its blob id, and a skill packed, uploaded and given to every
+//! agent. Neither goes as a path, and each is noted as from that client. The client can't set
 //! the server's boat key.
 
 use flotilla_client::{Client, Info, Target};
-use flotilla_core::devices::CODE_TTL;
+use flotilla_core::clients::CODE_TTL;
 use flotilla_core::store::{Store, Thread, ThreadState};
 use flotilla_engine::Cmd;
 use flotilla_engine::host::{Mode, Role};
@@ -79,8 +79,8 @@ fn start(name: &str) -> Running {
     }
 }
 
-/// A connected device, and what the server sends it.
-struct Device {
+/// A connected client, and what the server sends it.
+struct Paired {
     id: String,
     token: Secret,
     client: Client,
@@ -88,8 +88,8 @@ struct Device {
     next: ReqId,
 }
 
-impl Device {
-    fn pair(s: &Running, name: &str) -> Device {
+impl Paired {
+    fn pair(s: &Running, name: &str) -> Paired {
         let code = Store::open(&s.db)
             .unwrap()
             .mint_code(CODE_TTL, "cli", flotilla_core::util::now_ms())
@@ -107,8 +107,8 @@ impl Device {
             },
             move |m| tx.send(m).is_ok(),
         );
-        Device {
-            id: p.device,
+        Paired {
+            id: p.client,
             token: p.token,
             client,
             rx,
@@ -187,9 +187,9 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         .unwrap()
         .insert_thread(&thread("t1"))
         .unwrap();
-    let mut d = Device::pair(&s, "My MacBook");
+    let mut d = Paired::pair(&s, "My MacBook");
     let target = Target::parse(&s.url).unwrap();
-    // Picked on the device: uploaded as it is there, with the device's token.
+    // Picked on the client: uploaded as it is there, with the client's token.
     let file = s.dir.join("notes.txt");
     std::fs::write(&file, "the codeword is PLUM\n").unwrap();
     let picked = flotilla_core::attach::from_path(&file).unwrap();
@@ -231,7 +231,7 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         }
     };
     assert_eq!(sent[0].from.as_deref(), Some(d.id.as_str()));
-    // The engine sends what was uploaded, though the file's gone from the device.
+    // The engine sends what was uploaded, though the file's gone from the client.
     let blobs = flotilla_core::blobs::Blobs::beside(&s.db);
     let boat = flotilla_core::attach::load(&sent, &blobs).unwrap();
     assert_eq!(boat[0].filename, "notes.txt");
@@ -252,7 +252,7 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         local: "local-2".into(),
     });
     assert_eq!(r, Err("passwd wasn't uploaded".into()));
-    // And the device can't set the server's boat key.
+    // And the client can't set the server's boat key.
     let r = d.ask(Request::SetBoatKey(Secret("boat_nope".into())));
     assert!(r.unwrap_err().contains("flotilla setup"));
 }
@@ -260,7 +260,7 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
 #[test]
 fn a_skill_goes_up_packed_and_says_where_it_came_from() {
     let s = start("skill");
-    let mut d = Device::pair(&s, "My MacBook");
+    let mut d = Paired::pair(&s, "My MacBook");
     let target = Target::parse(&s.url).unwrap();
     let folder = s.dir.join("skills").join("plum");
     std::fs::create_dir_all(&folder).unwrap();

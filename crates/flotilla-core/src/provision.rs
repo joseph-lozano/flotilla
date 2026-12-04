@@ -241,7 +241,7 @@ mod tests {
 
     /// The command run in a scratch home: the script lands, each instructions file gets the
     /// section once, and what else a file says stays. Skills go the whole way: packed on a
-    /// device, uploaded, kept as blobs, copied in and unpacked.
+    /// client, uploaded, kept as blobs, copied in and unpacked.
     #[test]
     fn writes_files_and_keeps_the_rest() {
         let home =

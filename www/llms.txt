@@ -7,7 +7,7 @@ These are the Flotilla docs (0.1.0) as Markdown: each link is a page of https://
 ## Setup prompts
 
 - [Install and set up the desktop app](https://useflotilla.com/docs/0.1.0/prompt-desktop.md): for a coding agent on a Mac or Linux desktop: check what's needed, get the app, connect boat.dev, start a first thread
-- [Set up a Flotilla server](https://useflotilla.com/docs/0.1.0/prompt-server.md): for a coding agent on an always-on Linux machine: get the flotilla command, set it up with Tailscale, run it as a service, check it, pair your devices
+- [Set up a Flotilla server](https://useflotilla.com/docs/0.1.0/prompt-server.md): for a coding agent on an always-on Linux machine: get the flotilla command, set it up with Tailscale, run it as a service, check it, pair your clients
 
 ## Start here
 

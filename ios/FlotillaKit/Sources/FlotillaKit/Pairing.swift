@@ -107,16 +107,16 @@ public enum Pairing {
         return !port.isEmpty && port.allSatisfy(\.isASCII) && port.allSatisfy(\.isNumber) && (!host.contains(":") || host.hasSuffix("]"))
     }
 
-    /// What pairing gives a device: its id, its token (only this once), and the server's.
+    /// What pairing gives a client: its id, its token (only this once), and the server's.
     public struct Paired: Sendable {
-        public let device: String
+        public let client: String
         public let token: String
         public let server: ServerInfo
     }
 
-    /// Swap a pairing code for this device's token at `server` (`POST /v1/pair`). The error
+    /// Swap a pairing code for this client's token at `server` (`POST /v1/pair`). The error
     /// says why not, for the user (the server's own words when it gave any).
-    public static func pair(server: String, code: String, deviceName: String, platform: String = "ios", session: URLSession = .shared) async throws(Problem) -> Paired {
+    public static func pair(server: String, code: String, clientName: String, platform: String = "ios", session: URLSession = .shared) async throws(Problem) -> Paired {
         let server = try serverURL(server)
         guard let code = normalize(code: code) else { throw Problem("That code isn't right: it's 12 letters and digits, like ABCD-EFGH-JKMN") }
         guard let url = URL(string: server + pairPath) else { throw Problem("\(server) isn't a server's address") }
@@ -125,7 +125,9 @@ public enum Pairing {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 30
-        let body: JSON = ["code": .string(code), "device_name": .string(deviceName), "platform": .string(platform)]
+        // "device_name": the legacy wire name, kept so a new app can still pair with an older
+        // server (CONTEXT.md, Legacy names).
+        let body: JSON = ["code": .string(code), "device_name": .string(clientName), "platform": .string(platform)]
         req.httpBody = Data(body.text.utf8)
         let data: Data
         let response: URLResponse
@@ -137,16 +139,17 @@ public enum Pairing {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard status == 200 else { throw Problem(text.isEmpty ? "The server said \(status)" : text) }
-        guard let json = try? JSON(parsing: data), let device = json["device"]?.string, let token = json["token"]?.string,
+        // "device": the legacy wire name for the client's id, kept for compatibility.
+        guard let json = try? JSON(parsing: data), let client = json["device"]?.string, let token = json["token"]?.string,
               let id = json["server"]?["id"]?.string
         else { throw Problem("\(server) didn't answer as a Flotilla server") }
-        return Paired(device: device, token: token, server: ServerInfo(id: id, version: json["server"]?["version"]?.string ?? ""))
+        return Paired(client: client, token: token, server: ServerInfo(id: id, version: json["server"]?["version"]?.string ?? ""))
     }
 }
 
 // A token or a code never shows in a log or a debugger's description.
 extension Pairing.Paired: CustomStringConvertible, CustomDebugStringConvertible {
-    public var description: String { "Paired(device: \(device), server: \(server.id), token: …)" }
+    public var description: String { "Paired(client: \(client), server: \(server.id), token: …)" }
     public var debugDescription: String { description }
 }
 

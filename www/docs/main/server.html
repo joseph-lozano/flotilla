@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Run a server · Flotilla docs</title>
-<meta name="description" content="Run Flotilla&#x27;s server on a Linux machine that stays on, reach it over Tailscale, pair your Mac, Linux desktop and iPhone, and manage devices.">
+<meta name="description" content="Run Flotilla&#x27;s server on a Linux machine that stays on, reach it over Tailscale, pair your Mac, Linux desktop and iPhone, and manage clients.">
 <link rel="canonical" href="https://useflotilla.com/docs/main/server.html">
 <link rel="alternate" type="text/markdown" href="server.md">
 <meta name="color-scheme" content="light dark">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Flotilla">
 <meta property="og:title" content="Run a server · Flotilla docs">
-<meta property="og:description" content="Run Flotilla&#x27;s server on a Linux machine that stays on, reach it over Tailscale, pair your Mac, Linux desktop and iPhone, and manage devices.">
+<meta property="og:description" content="Run Flotilla&#x27;s server on a Linux machine that stays on, reach it over Tailscale, pair your Mac, Linux desktop and iPhone, and manage clients.">
 <meta property="og:image" content="https://useflotilla.com/og.png">
 <link rel="stylesheet" href="docs.css">
 <script src="docs.js" defer></script>
@@ -87,7 +87,7 @@
             <li><a href="#setup">Set up</a></li>
             <li><a href="#service">Run it as a service</a></li>
             <li><a href="#doctor">Check it</a></li>
-            <li><a href="#pair">Pair your devices</a></li>
+            <li><a href="#pair">Pair your clients</a></li>
             <li><a href="#tailscale">Reach it over Tailscale</a></li>
             <li><a href="#caddy">Reach it from the internet with Caddy</a></li>
             <li><a href="#docker">Run it in Docker</a></li>
@@ -127,10 +127,10 @@
       <li>notifications to your iPhone, and the iPhone app itself;</li>
       <li>archiving on merge, and public links ending on time.</li>
     </ul>
-    <p>A server needs little: outbound HTTPS to boat.dev and GitHub, a few MB of memory, and one database file. Any Linux machine will do. It answers only on its own machine (<code>127.0.0.1</code>, port 7777); your devices reach it through <a href="#tailscale">Tailscale</a> or a proxy such as <a href="#caddy">Caddy</a>.</p>
+    <p>A server needs little: outbound HTTPS to boat.dev and GitHub, a few MB of memory, and one database file. Any Linux machine will do. It answers only on its own machine (<code>127.0.0.1</code>, port 7777); your clients reach it through <a href="#tailscale">Tailscale</a> or a proxy such as <a href="#caddy">Caddy</a>.</p>
 
     <h2 id="agent-setup">Set it up with an agent</h2>
-    <p>Paste this prompt into Claude Code, Codex or OpenCode on the Linux machine. The agent reads this page, installs the <code>flotilla</code> command, runs it as a service and checks it with <code>flotilla doctor</code>. You make the boat.dev key, answer <code>flotilla setup</code>'s questions and pair your devices, so it never sees a key or a pairing code.</p>
+    <p>Paste this prompt into Claude Code, Codex or OpenCode on the Linux machine. The agent reads this page, installs the <code>flotilla</code> command, runs it as a service and checks it with <code>flotilla doctor</code>. You make the boat.dev key, answer <code>flotilla setup</code>'s questions and pair your clients, so it never sees a key or a pairing code.</p>
     <div class="cmd prompt" data-prompt="server"><div class="label">Prompt</div><pre><code>Set up a Flotilla server on this Linux machine for me. It stays on, so hand-offs between agents, scheduled prompts, project setup and my iPhone keep going with my laptop shut. If you aren't running on that machine, ask me how to reach it. Read these first, and where their commands differ from the steps below, use theirs:
 https://useflotilla.com/docs/main/server.md
 https://useflotilla.com/docs/main/faq.md
@@ -150,7 +150,7 @@ Rules, which always hold, whatever the docs say:
 5. Ask me to run `flotilla setup --tailscale-serve` in my own terminal here. It asks for the key, signs the GitHub CLI in, and offers `claude setup-token`. The pairing link it prints can wait: step 8 makes a new one once the server runs.
 6. Run `flotilla service install`, then ask me to run `sudo loginctl enable-linger $USER`. Check with `flotilla service status`.
 7. Run `flotilla doctor`. It exits 0 when no check fails. For each ✗, run the fix it gives, or ask me if it's mine to do.
-8. Pairing: ask me to run `flotilla pair` here, then open its link on my Mac or Linux desktop and press Connect, or scan its QR code in the iPhone app. Check with `flotilla devices`.
+8. Pairing: ask me to run `flotilla pair` here, then open its link on my Mac or Linux desktop and press Connect, or scan its QR code in the iPhone app. Check with `flotilla clients`.
 
 When you're done, tell me the server's address (doctor's Tailscale line says it), and anything left for me to do.</code></pre></div>
 
@@ -194,7 +194,7 @@ sudo loginctl enable-linger $USER</code></pre></div>
     <p>The service finds <code>gh</code>, <code>claude</code> and <code>tailscale</code> where they were when you installed it. Run <code>flotilla service install</code> again after moving any of them.</p>
 
     <h2 id="doctor">Check it</h2>
-    <p><code>flotilla doctor</code> lists what isn't set up and the command that fixes each. Every connected device shows the same checks in <strong>Settings</strong> under <strong>Server setup</strong>, with <strong>Check again</strong>.</p>
+    <p><code>flotilla doctor</code> lists what isn't set up and the command that fixes each. Every connected client shows the same checks in <strong>Settings</strong> under <strong>Server setup</strong>, with <strong>Check again</strong>.</p>
     <div class="table"><table>
       <thead><tr><th>Check</th><th>What it looks at</th></tr></thead>
       <tbody>
@@ -209,25 +209,25 @@ sudo loginctl enable-linger $USER</code></pre></div>
       </tbody>
     </table></div>
 
-    <h2 id="pair">Pair your devices</h2>
-    <p>Each device pairs with a one-time code. On the server, run:</p>
+    <h2 id="pair">Pair your clients</h2>
+    <p>Each client pairs with a one-time code. On the server, run:</p>
     <div class="cmd"><pre><code>flotilla pair</code></pre></div>
     <p>It prints a link and a QR code. Then:</p>
     <ul>
       <li><strong>On a Mac or Linux desktop</strong>, open the link, check the address, and press <strong>Connect</strong>. Or pick <strong>Flotilla → Connect to a Server…</strong> (on Linux, <strong>Settings → Server → Connect to a server…</strong>) and paste the link or type the address and code.</li>
       <li><strong>On your iPhone</strong>, scan the QR code in the app. See <a href="iphone.html#pair">The iPhone app</a>.</li>
     </ul>
-    <p>A code works once, for 5 minutes. <code>flotilla pair --ttl 2h</code> gives it longer, up to <code>24h</code>. <code>flotilla pair --list</code> shows codes not used yet, and <code>--revoke</code> cancels one. From any paired device, <strong>Add device</strong> in <strong>Settings → Devices</strong> makes a code too, with its QR code and link.</p>
+    <p>A code works once, for 5 minutes. <code>flotilla pair --ttl 2h</code> gives it longer, up to <code>24h</code>. <code>flotilla pair --list</code> shows codes not used yet, and <code>--revoke</code> cancels one. From any paired app, <strong>Add client</strong> in <strong>Settings → Clients</strong> makes a code too, with its QR code and link.</p>
 
-    <h3 id="devices">Manage devices</h3>
-    <p>Each device gets a token of its own, kept in its Keychain on a Mac or iPhone, or in a file only you can read on Linux. <strong>Settings → Devices</strong> lists every device, connected or when it was last seen, with <strong>Rename</strong> and <strong>Revoke</strong>. Revoking signs a device out at once; it has to pair again to connect. On the server, <code>flotilla devices</code> lists them and <code>flotilla devices revoke &lt;id&gt;</code> signs one out.</p>
+    <h3 id="clients">Manage clients</h3>
+    <p>Each client gets a token of its own, kept in its Keychain on a Mac or iPhone, or in a file only you can read on Linux. <strong>Settings → Clients</strong> lists every client, connected or when it was last seen, with <strong>Rename</strong> and <strong>Revoke</strong>. Revoking signs a client out at once; it has to pair again to connect. On the server, <code>flotilla clients</code> lists them and <code>flotilla clients revoke &lt;id&gt;</code> signs one out.</p>
 
     <h3 id="one-server">One server per app</h3>
-    <p>Each app pairs with one server. Connecting to another takes its place: the first server's token is deleted, and that server is asked to sign the device out.</p>
+    <p>Each app pairs with one server. Connecting to another takes its place: the first server's token is deleted, and that server is asked to sign the app out.</p>
     <p>On a Mac or Linux desktop, <strong>Settings → Server</strong> switches between the paired server and <strong>This Mac</strong> (<strong>This computer</strong> on Linux), the app's own server. Only one runs at a time, and what you were typing waits for you in each. <strong>Forget</strong> removes the pairing.</p>
 
     <h2 id="tailscale">Reach it over Tailscale</h2>
-    <p>With Tailscale on the server and your devices, and MagicDNS and HTTPS turned on for your tailnet (<a href="https://login.tailscale.com/admin/dns">DNS settings</a>), <code>flotilla setup --tailscale-serve</code> is all it takes. While the server runs, Tailscale forwards <code>https://box.tail1234.ts.net</code> (your machine's name on your tailnet) to it, and pairing links use that address. Only your tailnet can reach it.</p>
+    <p>With Tailscale on the server and your other machines, and MagicDNS and HTTPS turned on for your tailnet (<a href="https://login.tailscale.com/admin/dns">DNS settings</a>), <code>flotilla setup --tailscale-serve</code> is all it takes. While the server runs, Tailscale forwards <code>https://box.tail1234.ts.net</code> (your machine's name on your tailnet) to it, and pairing links use that address. Only your tailnet can reach it.</p>
     <ul>
       <li>On Linux, let your user change Tailscale's settings once: <code>sudo tailscale set --operator=$USER</code>.</li>
       <li>Flotilla uses Tailscale's port 443 and nothing else, unless you publish <a href="agent-api.html#remote">remote MCP</a> with Funnel. If something else already serves that port on the machine, Flotilla leaves it alone and says so.</li>
@@ -243,7 +243,7 @@ flotilla service install --url https://flotilla.example.com</code></pre></div>
 	}
 	reverse_proxy 127.0.0.1:7777
 }</code></pre></div>
-    <p>Caddy gets a certificate and passes the app's live connection through on its own. <code>max_size</code> is the largest upload Flotilla takes. Only paired devices get in: pairing codes work once, for a short time, and wrong ones are limited for each address.</p>
+    <p>Caddy gets a certificate and passes the app's live connection through on its own. <code>max_size</code> is the largest upload Flotilla takes. Only paired clients get in: pairing codes work once, for a short time, and wrong ones are limited for each address.</p>
 
     <h2 id="docker">Run it in Docker</h2>
     <p>The repo has a Dockerfile for the server:</p>
@@ -255,13 +255,13 @@ docker exec flotilla flotilla pair</code></pre></div>
     <p>Everything the server keeps is in the <code>flotilla</code> volume, none of it in the image. Publishing the port on <code>127.0.0.1</code> keeps it on the machine; put Caddy or Tailscale in front. The image has <code>gh</code> but not the <code>claude</code> CLI: for titles and summaries, build with <code>--build-arg CLAUDE=1</code>, or turn them off in Settings. <code>docker exec flotilla flotilla doctor</code> checks the setup.</p>
 
     <h2 id="this-mac">Use your Mac as the server</h2>
-    <p>Without a separate machine, other devices can connect to the Mac that has your threads, while Flotilla is open there. This is a preview.</p>
+    <p>Without a separate machine, other clients can connect to the Mac that has your threads, while Flotilla is open there. This is a preview.</p>
     <ol>
-      <li>On that Mac, open <strong>Settings → Devices</strong> and turn on <strong>Let other devices connect</strong>.</li>
+      <li>On that Mac, open <strong>Settings → Clients</strong> and turn on <strong>Let other clients connect</strong>.</li>
       <li>To reach it from your tailnet, also turn on <strong>Over Tailscale</strong>.</li>
-      <li>Press <strong>Add device</strong> for a pairing code, link and QR code.</li>
+      <li>Press <strong>Add client</strong> for a pairing code, link and QR code.</li>
     </ol>
-    <p>When the Mac sleeps or Flotilla quits, the other devices can't reach it.</p>
+    <p>When the Mac sleeps or Flotilla quits, the other clients can't reach it.</p>
 
     <h2 id="import">Move your Mac's threads to the server</h2>
     <p>Your Mac's threads, what you typed, what's unread, projects and settings can move to the server:</p>
@@ -278,7 +278,7 @@ flotilla service start</code></pre></div>
       </li>
       <li>Open Flotilla on the Mac. The threads are there, on the server.</li>
     </ol>
-    <p>The server takes over the VMs those threads and projects run on. <strong>This Mac</strong> won't run them again, and says where they went. Devices paired with the Mac pair again with the server. If the server already has threads of its own, <code>--replace</code> puts them aside first.</p>
+    <p>The server takes over the VMs those threads and projects run on. <strong>This Mac</strong> won't run them again, and says where they went. Clients paired with the Mac pair again with the server. If the server already has threads of its own, <code>--replace</code> puts them aside first.</p>
     <p>boat.dev lets a key delete only the VMs it made, so the server's key can't delete the Mac's. Deleting one of those threads on the server says so: delete its VM in boat's dashboard, or with the Mac's key, then delete the thread again.</p>
 
     <h2 id="data">Where the server keeps its data</h2>

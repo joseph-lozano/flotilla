@@ -48,7 +48,7 @@ public enum Uploads {
 
     public struct Problem: Error, Sendable, Hashable, CustomStringConvertible {
         public let description: String
-        /// The server doesn't know this device's token any more.
+        /// The server doesn't know this client's token any more.
         public let unpaired: Bool
         public init(_ description: String, unpaired: Bool = false) {
             self.description = description
@@ -62,7 +62,7 @@ public enum Uploads {
         public let size: Int64
     }
 
-    /// Upload `data` to `server` (`http(s)://host[:port]`) with the device's token.
+    /// Upload `data` to `server` (`http(s)://host[:port]`) with the client's token.
     public static func put(_ data: Data, server: String, token: String, session: URLSession = Uploads.session) async throws(Problem) -> Blob {
         guard !data.isEmpty else { throw Problem("An empty file") }
         guard Int64(data.count) <= AttachLimits.maxTotalMB * AttachLimits.mb else { throw Problem("Over \(AttachLimits.maxTotalMB) MB") }

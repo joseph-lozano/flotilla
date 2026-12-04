@@ -22,7 +22,7 @@ import Testing
         // An older server's view that doesn't say: empty, not a failure.
         #expect(try AgentUsage(json: JSON(parsing: "{}")).hours.isEmpty)
         #expect(ViewKey(fields: ["view": "agent_usage"]) == .agentUsage)
-        #expect(ViewKey.devices < .agentUsage)
+        #expect(ViewKey.clients < .agentUsage)
     }
 
     /// As `flotilla_model::spend`'s test: the last 30 days, by model, the 31st day out.

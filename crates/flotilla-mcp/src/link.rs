@@ -2,9 +2,9 @@
 //! answers that come, and a way to wait for either. Tool calls run on threads of their own
 //! (an assistant may call several at once), so this is shared and each call waits on it.
 //!
-//! The connection always asks the server for an agent's scope (`flotilla_proto::Scope::Agent`):
-//! a device paired as an agent is one anyway, and on this machine's socket the server holds it
-//! to that too. So what the tools can do is what the server lets an agent do, whatever this
+//! The connection always asks the server for an assistant's scope (`flotilla_proto::Scope::Assistant`):
+//! a client paired as an assistant is one anyway, and on this machine's socket the server holds it
+//! to that too. So what the tools can do is what the server lets an assistant do, whatever this
 //! crate asks.
 
 use flotilla_client::{Client, Info, Target};
@@ -23,7 +23,7 @@ const VIEW_PATIENCE: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub struct Door {
     pub target: Target,
-    /// A paired device's token, over the network. Never shown.
+    /// A paired client's token, over the network. Never shown.
     pub token: Option<Secret>,
 }
 
@@ -77,7 +77,7 @@ impl Link {
             app: app.into(),
             version: env!("CARGO_PKG_VERSION").into(),
             token: door.token.clone(),
-            scope: Some(Scope::Agent),
+            scope: Some(Scope::Assistant),
         };
         let client = Client::connect(door.target.clone(), info, move |m| {
             let mut s = into.state.lock().unwrap_or_else(|e| e.into_inner());

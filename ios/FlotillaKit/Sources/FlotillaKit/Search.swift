@@ -69,7 +69,7 @@ public struct SearchHit: Sendable, Hashable, Identifiable {
 }
 
 /// How often and how recently a thread was opened, and what it was last opened for from a
-/// search (`search::Opens`): the server keeps it, so every device ranks by the same.
+/// search (`search::Opens`): the server keeps it, so every client ranks by the same.
 public struct Opens: Sendable, Hashable {
     /// The last open that counted (ms).
     public var at: Int64

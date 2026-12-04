@@ -107,7 +107,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// A file picked on a device, uploaded as it is on disk then, and sent from that copy.
+    /// A file picked on a client, uploaded as it is on disk then, and sent from that copy.
     #[test]
     fn upload_then_load_from_the_blob() {
         let dir = std::env::temp_dir().join(format!("flotilla-attach-{}", uuid::Uuid::new_v4()));
@@ -132,7 +132,7 @@ mod tests {
         assert_eq!(got[0].filename, "Shot 1.PNG");
         assert_eq!(got[0].mime_type, "image/png");
         assert_eq!(got[0].base64_data, "iVBORw0K");
-        // Uploaded, and no longer on this device: sent again as it was.
+        // Uploaded, and no longer on this client: sent again as it was.
         assert_eq!(upload(&up, |_| Err("no".into())).unwrap(), up);
         let mut elsewhere = up[0].clone();
         elsewhere.path = PathBuf::new();
@@ -140,7 +140,7 @@ mod tests {
             upload(std::slice::from_ref(&elsewhere), |_| Err("no".into())).unwrap(),
             vec![elsewhere]
         );
-        // Gone from the device before it was uploaded.
+        // Gone from the client before it was uploaded.
         assert!(
             upload(&[f], put)
                 .unwrap_err()

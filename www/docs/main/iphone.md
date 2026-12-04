@@ -20,9 +20,9 @@ New thread, in a project on a new branch.
 
 The iPhone app connects to a Flotilla server: one you [run on a machine that stays on](server.md), or [your Mac](server.md#use-your-mac-as-the-server) while Flotilla is open there. Your phone needs to reach it, for example over Tailscale.
 
-1. On the server, run `flotilla pair`, or on a paired Mac open **Settings → Devices → Add device**.
+1. On the server, run `flotilla pair`, or on a paired Mac open **Settings → Clients → Add client**.
 2. Open the app. **Connect to a server** shows the camera: point it at the QR code. The form fills in.
-3. Check the **Device name**; it's how Settings on your other devices lists this phone.
+3. Check the **Client name**; it's how Settings on your other clients lists this phone.
 4. Tap **Connect**.
 
 No camera, or the code is on another screen? Tap **Use a photo of the code**, or fill in **Server** and **Code** yourself. Pasting a whole pairing link into **Server** fills in both. Opening a pairing link on the phone fills in the form too; you still tap **Connect**.
@@ -119,8 +119,8 @@ The gear on Threads opens **Settings**:
 
 - **Server**: the server you're paired with, **Pair with a different server**, and **Forget**.
 - **Server setup**: the server's checks, each with the commands that fix it, and **Check again**.
-- **Archiving**: archive a thread when its pull request merges, and archive threads idle for a number of days. These are the server's settings, shared with your other devices.
-- **Devices**: every paired device, with **Rename…** and **Revoke…**; rename this phone here. **Add device** shows a QR code, the code, and **Copy link** and **Share**.
+- **Archiving**: archive a thread when its pull request merges, and archive threads idle for a number of days. These are the server's settings, shared with your other clients.
+- **Clients**: every paired client, with **Rename…** and **Revoke…**; rename this phone here. **Add client** shows a QR code, the code, and **Copy link** and **Share**.
 - **Appearance**: **Phone** (follow the phone), **Day** or **Night**.
 
 Keep running, adding projects, and the other settings are in the desktop app.

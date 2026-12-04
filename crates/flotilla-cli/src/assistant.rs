@@ -1,9 +1,9 @@
-//! Flotilla for other agents, from the command line: `flotilla connect` pairs this machine with
-//! a server as an agent device, `flotilla mcp` serves MCP to an assistant (Claude Code,
+//! Flotilla for assistants, from the command line: `flotilla connect` pairs this machine with
+//! a server as an assistant, `flotilla mcp` serves MCP to an assistant (Claude Code,
 //! OpenClaw, Hermes) through this machine's server or that one, and `flotilla disconnect`
 //! signs it out. See `design/agent-api.md`.
 //!
-//! An agent device's token is kept as other secrets are here: in files only you can read under
+//! An assistant's token is kept as other secrets are here: in files only you can read under
 //! `--secrets-dir` (and in the data directory's `secrets/` off a Mac), else in the login
 //! Keychain. One per server, by its address. It's never printed.
 
@@ -14,8 +14,9 @@ use flotilla_proto::{Scope, Secret};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The Keychain service agent tokens are kept under (apart from the app's own device tokens,
-/// so connecting an assistant never replaces the app's pairing).
+/// The Keychain service assistants' tokens are kept under (apart from the app's own client
+/// tokens, so connecting an assistant never replaces the app's pairing). `agent`: its name from
+/// before assistants were called that, kept so tokens already kept are still found.
 #[cfg(target_os = "macos")]
 fn service() -> &'static str {
     match flotilla_model::flavor::get() {
@@ -25,7 +26,7 @@ fn service() -> &'static str {
 }
 
 /// A server's address as kept: what's safe for a Keychain account or a file name (its bytes
-/// in hex, so no two addresses share one).
+/// in hex, so no two addresses share one). `agent-`, as [`service`] is, for tokens kept before.
 fn account(url: &str) -> String {
     let hex: String = url.bytes().map(|b| format!("{b:02x}")).collect();
     format!("agent-{hex}")
@@ -56,7 +57,7 @@ fn save(paths: &Paths, url: &str, token: &str) -> Result<(), String> {
         }
         #[cfg(target_os = "macos")]
         Kept::Keychain(acct) => {
-            flotilla_model::secrets::keychain::set(service(), &acct, token, "an agent token")
+            flotilla_model::secrets::keychain::set(service(), &acct, token, "an assistant token")
                 .map_err(|e| e.to_string())
         }
     }
@@ -121,7 +122,7 @@ fn command(paths: &Paths, what: &str) -> String {
     format!("{exe}{secrets} {what}")
 }
 
-/// `flotilla connect <server> [code]`: pair this machine with `server` as an agent device.
+/// `flotilla connect <server> [code]`: pair this machine with `server` as an assistant.
 pub fn connect(
     paths: &Paths,
     server: &str,
@@ -133,7 +134,7 @@ pub fn connect(
         Some(c) => c,
         None if std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
             eprint!(
-                "Pairing code (from `flotilla pair --agent` on the server, or Add device in Settings): "
+                "Pairing code (from `flotilla pair --assistant` on the server, or Add client in Settings): "
             );
             let mut line = String::new();
             std::io::stdin()
@@ -147,33 +148,39 @@ pub fn connect(
             ));
         }
     };
-    let name = name.unwrap_or_else(|| format!("Agent on {}", flotilla_core::util::machine_name()));
-    let paired =
-        flotilla_client::pair_as(&url, &code, &name, std::env::consts::OS, Some(Scope::Agent))?;
+    let name =
+        name.unwrap_or_else(|| format!("Assistant on {}", flotilla_core::util::machine_name()));
+    let paired = flotilla_client::pair_as(
+        &url,
+        &code,
+        &name,
+        std::env::consts::OS,
+        Some(Scope::Assistant),
+    )?;
     save(paths, &url, &paired.token.0)?;
     println!(
-        "Connected to {url} as an agent device, {name:?} ({}).",
-        paired.device
+        "Connected to {url} as an assistant, {name:?} ({}).",
+        paired.client
     );
     println!(
-        "It can read, start and follow threads; it can't delete, merge, or change settings, projects or devices."
+        "It can read, start and follow threads; it can't delete, merge, or change settings, projects or clients."
     );
     println!(
         "\nAdd it to Claude Code:\n  claude mcp add flotilla -- {}",
         command(paths, &format!("mcp --server {url}"))
     );
-    println!("Remove it with `flotilla disconnect {url}`, or revoke it in Settings → Devices.");
+    println!("Remove it with `flotilla disconnect {url}`, or revoke it in Settings → Clients.");
     Ok(())
 }
 
-/// `flotilla disconnect <server>`: sign this machine's agent device out, and forget its token.
+/// `flotilla disconnect <server>`: sign this machine's assistant out, and forget its token.
 pub fn disconnect(paths: &Paths, server: &str) -> Result<(), String> {
     let (url, _) = read(server)?;
     let Some(token) = load(paths, &url)? else {
         return Err(format!("This machine isn't connected to {url}"));
     };
-    let device = flotilla_model::devices::token_device(&token).map(str::to_string);
-    let signed_out = device
+    let client = flotilla_model::clients::token_client(&token).map(str::to_string);
+    let signed_out = client
         .as_deref()
         .is_some_and(|d| sign_out(&url, &token, d).is_ok());
     forget(paths, &url);
@@ -181,27 +188,27 @@ pub fn disconnect(paths: &Paths, server: &str) -> Result<(), String> {
         println!("Signed out of {url}.");
     } else {
         println!(
-            "Forgot the token for {url}. The server couldn't be told: revoke the device in Settings → Devices there."
+            "Forgot the token for {url}. The server couldn't be told: revoke the client in Settings → Clients there."
         );
     }
     Ok(())
 }
 
-/// Ask the server to revoke this device: done once it closes the connection as revoked.
-fn sign_out(url: &str, token: &str, device: &str) -> Result<(), String> {
+/// Ask the server to revoke this client: done once it closes the connection as revoked.
+fn sign_out(url: &str, token: &str, client: &str) -> Result<(), String> {
     use flotilla_proto::{ClientMsg, Connection, Request, ServerMsg};
     let (tx, rx) = std::sync::mpsc::channel();
     let info = flotilla_client::Info {
         app: "flotilla-cli".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         token: Some(Secret(token.into())),
-        scope: Some(Scope::Agent),
+        scope: Some(Scope::Assistant),
     };
-    let client =
+    let conn =
         flotilla_client::Client::connect(Target::parse(url)?, info, move |m| tx.send(m).is_ok());
-    client.send(ClientMsg::Req {
+    conn.send(ClientMsg::Req {
         id: 1,
-        req: Request::RevokeDevice(device.into()),
+        req: Request::RevokeClient(client.into()),
     });
     let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
@@ -220,7 +227,7 @@ fn sign_out(url: &str, token: &str, device: &str) -> Result<(), String> {
     }
 }
 
-/// `--server`: its URL, and this machine's agent token for it.
+/// `--server`: its URL, and this machine's assistant token for it.
 pub fn door_for(paths: &Paths, server: &str) -> Result<(String, Secret), String> {
     let (url, _) = read(server)?;
     let token = load(paths, &url)?.ok_or_else(|| {
@@ -229,8 +236,8 @@ pub fn door_for(paths: &Paths, server: &str) -> Result<(String, Secret), String>
     Ok((url, Secret(token)))
 }
 
-/// Where `flotilla mcp` connects: `server` with this machine's agent token for it, or this
-/// machine's server through its socket (where the server holds it to an agent's scope too).
+/// Where `flotilla mcp` connects: `server` with this machine's assistant token for it, or this
+/// machine's server through its socket (where the server holds it to an assistant's scope too).
 /// With no server running here yet, the socket it will have: the connection waits for it.
 fn door(paths: &Paths, server: Option<&str>) -> Result<Door, String> {
     if let Some(server) = server {
@@ -280,7 +287,8 @@ mod tests {
 
     #[test]
     fn a_token_is_kept_in_the_secrets_folder_and_forgotten() {
-        let dir = std::env::temp_dir().join(format!("flotilla-agent-token-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("flotilla-assistant-token-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paths =
             Paths::resolve(Some(dir.join("data")), None, Some(dir.join("secrets"))).unwrap();

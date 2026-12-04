@@ -30,7 +30,7 @@ pub struct Seed {
     /// Where it goes, in words: the thread's title, or "New thread · Opus 5.5 · acme/web".
     pub to: String,
     pub when: Option<When>,
-    /// Its times' zone: this device's for a new one.
+    /// Its times' zone: this client's for a new one.
     pub zone: String,
 }
 
@@ -553,7 +553,7 @@ impl Render for ScheduleEditor {
                         theme.muted_foreground
                     })
                     .child(line)
-                    // Set on a device in another zone: its times are that zone's.
+                    // Set on a client in another zone: its times are that zone's.
                     .when(self.zone != here, |el| {
                         el.child(
                             div()

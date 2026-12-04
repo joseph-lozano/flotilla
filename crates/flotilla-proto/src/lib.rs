@@ -48,7 +48,7 @@ pub use thread::{
     ThreadSummary, Usage, UserSkill, machine_type_label,
 };
 pub use views::{
-    CheckOf, ChildCard, ChildState, DeviceRow, Devices, Diagnosis, Doctor, EngineState, Health,
+    CheckOf, ChildCard, ChildState, ClientRow, Clients, Diagnosis, Doctor, EngineState, Health,
     ProjectDetail, ProjectRow, Settings, Sidebar, SummaryStatus, SyncStatus, ThreadDetail,
     ThreadProject,
 };

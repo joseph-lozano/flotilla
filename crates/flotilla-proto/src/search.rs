@@ -674,7 +674,7 @@ const PICK_WINDOW_MS: i64 = 21 * DAY_MS;
 const PICK_PREFIX: usize = 3;
 
 /// How often and how recently a thread was opened, and what it was last opened for from a
-/// search: kept by the server ([`record_open`]), so every device ranks by the same.
+/// search: kept by the server ([`record_open`]), so every client ranks by the same.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Opens {

@@ -6,10 +6,10 @@
 //!
 //! - **This Mac**: the app runs the server itself (`flotilla_server::Local`), with the engine,
 //!   and reaches it through an in-memory pipe, with the same WebSocket and messages as any
-//!   other. It also listens on its Unix socket for the CLI, and on TCP for other devices while
+//!   other. It also listens on its Unix socket for the CLI, and on TCP for other clients while
 //!   they're let in. It stops, and lets go of the database, when the backend goes.
 //! - **A server** this Mac is paired with (or `FLOTILLA_SERVER` in dev): over its WebSocket,
-//!   with this device's token. Nothing runs here.
+//!   with this client's token. Nothing runs here.
 //!
 //! Files (a prompt's attachments, packed skills) go up first, through the backend's
 //! [`Uploader`]: requests carry their blob ids, never a path on this Mac.
@@ -62,7 +62,7 @@ impl Uploader {
 }
 
 /// Where a thread's older pages and cut strings are read from: the server's HTTP, over the
-/// same way in as its WebSocket (This Mac's pipe, a socket, or TCP with this device's token).
+/// same way in as its WebSocket (This Mac's pipe, a socket, or TCP with this client's token).
 /// Used off the main thread.
 #[derive(Clone)]
 pub struct Reader(Option<(flotilla_client::Target, Option<flotilla_proto::Secret>)>);
@@ -92,8 +92,8 @@ pub struct Backend {
     client: Option<flotilla_client::Client>,
     uploader: Uploader,
     reader: Reader,
-    /// The paired device this Mac is to the server (none: the server's own machine).
-    device: Option<String>,
+    /// The paired client this Mac is to the server (none: the server's own machine).
+    client_id: Option<String>,
     /// This Mac's own server, when it's the one used. After the client, so the client goes
     /// first; dropping it stops the engine and lets go of the database before it returns.
     local: Option<flotilla_server::Local>,
@@ -109,7 +109,7 @@ impl Backend {
             client: None,
             uploader: Uploader::None("Not connected".into()),
             reader: Reader(None),
-            device: None,
+            client_id: None,
             local: None,
             instead: None,
         }
@@ -138,7 +138,7 @@ impl Backend {
                         client: None,
                         uploader: Uploader::None(refused.reason),
                         reader: Reader(None),
-                        device: None,
+                        client_id: None,
                         local: None,
                         instead: refused.instead,
                     };
@@ -155,13 +155,13 @@ impl Backend {
             client: Some(client),
             uploader: Uploader::Local(flotilla_core::blobs::Blobs::beside(db)),
             reader,
-            device: None,
+            client_id: None,
             local: Some(local),
             instead: None,
         }
     }
 
-    /// A server's, at `target`, with this device's token for it (over TCP).
+    /// A server's, at `target`, with this client's token for it (over TCP).
     pub fn server(
         target: &str,
         token: Option<flotilla_proto::Secret>,
@@ -177,7 +177,7 @@ impl Backend {
                     client: None,
                     uploader: Uploader::None(reason),
                     reader: Reader(None),
-                    device: None,
+                    client_id: None,
                     local: None,
                     instead: None,
                 };
@@ -185,10 +185,10 @@ impl Backend {
         };
         // Over the Unix socket this machine's user needs no token, and is the server's machine.
         let tcp = target.tcp();
-        let device = token
+        let client_id = token
             .as_ref()
             .filter(|_| tcp)
-            .and_then(|t| flotilla_model::devices::token_device(&t.0))
+            .and_then(|t| flotilla_model::clients::token_client(&t.0))
             .map(str::to_string);
         let uploader = Uploader::Remote(target.clone(), token.clone().filter(|_| tcp));
         let reader = Reader(Some((target.clone(), token.clone().filter(|_| tcp))));
@@ -199,7 +199,7 @@ impl Backend {
             client: Some(client),
             uploader,
             reader,
-            device,
+            client_id,
             local: None,
             instead: None,
         }
@@ -228,10 +228,10 @@ impl Backend {
         self.reader.clone()
     }
 
-    /// The paired device this Mac is to the server (none: the server's own machine, as with
+    /// The paired client this Mac is to the server (none: the server's own machine, as with
     /// This Mac). What it sent is noted as from it, so only it opens the files from their paths.
-    pub fn device(&self) -> Option<String> {
-        self.device.clone()
+    pub fn client(&self) -> Option<String> {
+        self.client_id.clone()
     }
 
     /// Let go of it without waiting here: This Mac's server finishes its work under way, then
@@ -250,7 +250,7 @@ impl Backend {
             });
     }
 
-    /// Letting other devices in to This Mac's server (None on another server, or with none).
+    /// Letting other clients in to This Mac's server (None on another server, or with none).
     pub fn access(&self) -> Option<flotilla_server::Access> {
         self.local.as_ref().map(|l| l.access())
     }
@@ -321,8 +321,8 @@ pub fn note_moved(db: &Path, welcome: &flotilla_proto::wire::Welcome, url: Optio
     }
 }
 
-/// The port This Mac's server lets other devices in on (a dev build's beside a release's).
-pub fn devices_port() -> u16 {
+/// The port This Mac's server lets other clients in on (a dev build's beside a release's).
+pub fn clients_port() -> u16 {
     if flotilla_model::flavor::is_dev() {
         7778
     } else {
@@ -339,27 +339,27 @@ fn info(token: Option<flotilla_proto::Secret>) -> flotilla_client::Info {
     }
 }
 
-/// Forget a server this device was paired with: its token goes, and it's asked to revoke
-/// this device there ([`leave`]).
-pub fn forget(server: crate::device::SavedServer) {
-    let token = flotilla_client::tokens::device_token(&server.id)
+/// Forget a server this client was paired with: its token goes, and it's asked to revoke
+/// this client there ([`leave`]).
+pub fn forget(server: crate::client::SavedServer) {
+    let token = flotilla_client::tokens::client_token(&server.id)
         .ok()
         .flatten()
         .map(flotilla_proto::Secret);
     if !server.id.is_empty() {
-        let _ = flotilla_client::tokens::forget_device_token(&server.id);
+        let _ = flotilla_client::tokens::forget_client_token(&server.id);
     }
     leave(server, token);
 }
 
-/// Ask `server` to revoke this device's pairing there (so it stops alerting it), with
-/// `token` (any device paired there may), if it answers within four seconds. On a thread of
+/// Ask `server` to revoke this client's pairing there (so it stops alerting it), with
+/// `token` (any client paired there may), if it answers within four seconds. On a thread of
 /// its own: nothing waits for it. Over its socket this machine was never paired.
-pub fn leave(server: crate::device::SavedServer, token: Option<flotilla_proto::Secret>) {
+pub fn leave(server: crate::client::SavedServer, token: Option<flotilla_proto::Secret>) {
     let (Some(token), Ok(target)) = (token, flotilla_client::Target::parse(&server.url)) else {
         return;
     };
-    if server.device.is_empty() || !target.tcp() {
+    if server.client.is_empty() || !target.tcp() {
         return;
     }
     let _ = std::thread::Builder::new()
@@ -376,7 +376,7 @@ pub fn leave(server: crate::device::SavedServer, token: Option<flotilla_proto::S
                 });
             client.send(ClientMsg::Req {
                 id: 1,
-                req: flotilla_proto::Request::RevokeDevice(server.device),
+                req: flotilla_proto::Request::RevokeClient(server.client),
             });
             let _ = rx.recv_timeout(std::time::Duration::from_secs(4));
         });

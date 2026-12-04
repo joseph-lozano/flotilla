@@ -60,7 +60,7 @@ db() { sqlite3 $D/srv/flotilla.db "$1" }
 titled() { db "select id from threads where title like '$1%' order by created_at desc limit 1" }
 link() { FLOTILLA_DEV=1 $CLI pair --data-dir $D/srv --ttl ${1:-10m} | grep -o 'flotilla[-a-z]*://pair[^ ]*' }
 
-# One scripted run of the Mac app (Flotilla Dev, on the server device.json names) into $D/runs/<take>.
+# One scripted run of the Mac app (Flotilla Dev, on the server client.json names) into $D/runs/<take>.
 mac_run() {
   local take=$1 script=$2
   rm -rf "${D:?}/runs/${take:?}" && mkdir -p $D/runs/$take
@@ -116,7 +116,7 @@ case ${1:-} in
     mkdir -p $D/mac
     link > $D/link-mac
     FLOTILLA_OFFLINE=1 mac_run pair "wait:3000;step:connect-file:$D/link-mac;wait:1500;step:connect-submit;until:online,40;wait:3000"
-    python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['appearance']='light'; json.dump(d,open(p,'w'),indent=2)" $D/mac/device.json
+    python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['appearance']='light'; json.dump(d,open(p,'w'),indent=2)" $D/mac/client.json
     # The repo list refreshes once after it opens, dropping a pick made before: search, wait, pick.
     mac_run addproj "wait:3000;step:add-project;until:repos,90;step:search-repos:flotilla-playground;wait:30000;step:pick-repo:flotilla-playground;wait:10000;step:add-project-submit;wait:5000;until:setup-running,60;until:setup-done,900" ;;
   seed)

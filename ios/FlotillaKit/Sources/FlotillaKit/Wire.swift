@@ -18,7 +18,8 @@ public enum ViewKey: Sendable, Hashable, Comparable, CustomStringConvertible {
     case thread(String)
     case mentions(String)
     case project(String)
-    case devices
+    /// The clients paired with the server.
+    case clients
     /// What the agents spent; subscribing checks the VMs (at most every five minutes).
     case agentUsage
     /// Every scheduled prompt.
@@ -33,7 +34,9 @@ public enum ViewKey: Sendable, Hashable, Comparable, CustomStringConvertible {
         case .thread: "thread"
         case .mentions: "mentions"
         case .project: "project"
-        case .devices: "devices"
+        // The legacy wire name, kept for compatibility: apps and servers already in use
+        // subscribe with it (CONTEXT.md, Legacy names).
+        case .clients: "devices"
         case .agentUsage: "agent_usage"
         case .schedules: "schedules"
         }
@@ -54,7 +57,7 @@ public enum ViewKey: Sendable, Hashable, Comparable, CustomStringConvertible {
         case .thread: 3
         case .mentions: 4
         case .project: 5
-        case .devices: 6
+        case .clients: 6
         case .agentUsage: 7
         case .schedules: 8
         }
@@ -82,7 +85,7 @@ public enum ViewKey: Sendable, Hashable, Comparable, CustomStringConvertible {
         case ("sidebar", _): self = .sidebar
         case ("catalog", _): self = .catalog
         case ("settings", _): self = .settings
-        case ("devices", _): self = .devices
+        case ("devices", _): self = .clients  // the legacy wire name, kept for compatibility
         case ("agent_usage", _): self = .agentUsage
         case ("schedules", _): self = .schedules
         case ("thread", let k?): self = .thread(k)
@@ -204,8 +207,9 @@ public struct Welcome: Sendable, Hashable {
     /// The last request the server took from this session before it dropped.
     public let seen: ReqID?
     public let caps: [String]
-    /// The paired device this connection is.
-    public let device: String?
+    /// The paired client this connection is (`device` on the wire: the legacy name, kept for
+    /// compatibility).
+    public let client: String?
 }
 
 /// One change in a delta, on the view's JSON.
@@ -277,7 +281,8 @@ public enum Down: Sendable, Hashable {
             else { return nil }
             self = .welcome(Welcome(
                 proto: proto, server: ServerInfo(id: id, version: server["version"]?.string ?? ""), epoch: epoch, resumed: resumed,
-                seen: u64("seen"), caps: json["caps"]?.array?.compactMap(\.string) ?? [], device: json["device"]?.string
+                seen: u64("seen"), caps: json["caps"]?.array?.compactMap(\.string) ?? [],
+                client: json["device"]?.string  // "device": the legacy wire name, kept for compatibility
             ))
         case "res":
             guard let id = u64("id"), let result = json["result"].flatMap(Reply.result) else { return nil }
@@ -325,7 +330,7 @@ public enum Reply: Sendable, Hashable {
     case url(String)
     case prompt(String)
     case name(String)
-    /// A pairing code, made for this device to show (`devices.pair`).
+    /// A pairing code, made for this client to show (`clients.pair`).
     case code(PairingCode)
     /// What a search found (`search`); hits of a kind this phone doesn't know are left out.
     case hits([SearchHit])

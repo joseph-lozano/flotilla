@@ -1,6 +1,6 @@
 //! Public preview links (`flotilla_proto::public`): a port's link with no sign-in token, for
 //! an hour, a day, a week or until you make it private. Only you make one (agents are refused,
-//! `Request::agent_refusal`).
+//! `Request::assistant_refusal`).
 //!
 //! What boat does (seen live 2026-11-02, `design/public-links.md`):
 //! - `POST /sandboxes/{id}/host {"public": true}` answers the same URL with no token, and

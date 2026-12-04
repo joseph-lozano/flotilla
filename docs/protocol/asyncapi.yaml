@@ -6,7 +6,7 @@ info:
   title: Flotilla client protocol
   version: "1"
   description: |
-    Every Flotilla client (the desktop and iPhone apps, the CLI, the MCP server) talks to a
+    Every Flotilla client (the desktop and iPhone apps, the CLI, assistants through `flotilla mcp`) talks to a
     Flotilla server over one WebSocket. A frame is one JSON object, tagged by `t`: an Up from
     the client, a Down from the server. The client says `hello`, subscribes to views and sends
     requests; the server answers `welcome`, sends each view whole (`snap`) and then as it
@@ -20,19 +20,19 @@ info:
 defaultContentType: application/json
 
 servers:
-  device:
+  local:
     host: "127.0.0.1:{port}"
     protocol: ws
     description: |
       A Flotilla server's TCP listener (`flotilla serve`, or the desktop app with "Let other
-      devices connect" on). It listens on this machine only; reach it from elsewhere through
-      Tailscale or a TLS proxy. A paired device's token goes in the Authorization header.
+      clients connect" on). It listens on this machine only; reach it from elsewhere through
+      Tailscale or a TLS proxy. A paired client's token goes in the Authorization header.
     variables:
       port:
         default: "7777"
         description: The port the server was started on.
     security:
-      - $ref: "#/components/securitySchemes/deviceToken"
+      - $ref: "#/components/securitySchemes/clientToken"
 
 channels:
   socket:
@@ -40,7 +40,7 @@ channels:
     title: The client's WebSocket
     description: One per client. Frames are text, one JSON object each.
     servers:
-      - $ref: "#/servers/device"
+      - $ref: "#/servers/local"
     messages:
       up:
         $ref: "#/components/messages/up"
@@ -56,7 +56,7 @@ channels:
               description: The protocol version the client speaks ("1").
             Authorization:
               type: string
-              description: "Bearer fdt_… (a paired device's token)."
+              description: "Bearer fdt_… (a paired client's token)."
 
 operations:
   sendUp:
@@ -78,11 +78,11 @@ operations:
 
 components:
   securitySchemes:
-    deviceToken:
+    clientToken:
       type: http
       scheme: bearer
       description: |
-        A device's token, from `POST /v1/pair` (a one-time pairing code from a device already
+        A client's token, from `POST /v1/pair` (a one-time pairing code from a client already
         paired). The server's Unix socket takes this machine's own user without one.
   messages:
     up:

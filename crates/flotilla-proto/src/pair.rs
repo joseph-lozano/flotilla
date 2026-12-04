@@ -10,47 +10,56 @@ pub const CODE_LEN: usize = 12;
 pub const SCHEME: &str = "flotilla";
 pub const DEV_SCHEME: &str = "flotilla-dev";
 
-/// What a paired device may do, kept with its token on the server and checked there on every
-/// request, view and upload. A pairing code can carry one (`flotilla pair --agent`), and a
-/// device pairing can ask for one: it gets the narrower of the two.
+/// What a paired client may do, kept with its token on the server and checked there on every
+/// request, view and upload. A pairing code can carry one (`flotilla pair --assistant`), and a
+/// client pairing can ask for one: it gets the narrower of the two.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    /// Everything a device does: the Mac, Linux and iPhone apps.
+    /// Everything a client does: the Mac, Linux and iPhone apps.
     #[default]
     Full,
     /// An assistant through `flotilla mcp` (Claude Code, OpenClaw, Hermes): it reads and
     /// searches threads, sees projects and models, starts threads, sends, answers its agents'
     /// questions, interrupts, archives and opens previews. Nothing else: no deleting, merging,
-    /// settings, keys, projects or devices (but signing itself out), and no uploads. Its
+    /// settings, keys, projects or clients (but signing itself out), and no uploads. Its
     /// reading a thread doesn't mark it read.
-    Agent,
+    ///
+    /// On the wire it's still `agent`, its name before assistants were called that: a server
+    /// from before reads a hello's scope strictly, and so does an app's Clients list.
+    /// `assistant` is read too. Send `assistant` once servers and apps from before the rename
+    /// (0.1.0 and older) are gone.
+    #[serde(rename = "agent", alias = "assistant")]
+    Assistant,
 }
 
 impl Scope {
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::Full => "full",
-            Scope::Agent => "agent",
+            Scope::Assistant => "assistant",
         }
     }
 
-    /// As stored: anything but `agent` is a full device's (the column's default).
+    /// As stored: anything but `assistant` is a full client's (the column's default). `agent`,
+    /// its old name, is read too: migration 18 rewrote the stored ones, but a client from before
+    /// may still send it. Stop reading it once servers and apps from before the rename (0.1.0
+    /// and older) are gone.
     pub fn parse(s: &str) -> Scope {
-        if s == "agent" {
-            Scope::Agent
+        if s == "assistant" || s == "agent" {
+            Scope::Assistant
         } else {
             Scope::Full
         }
     }
 
-    /// The narrower of two: a code's and what the device asked for, say.
+    /// The narrower of two: a code's and what the client asked for, say.
     pub fn narrowest(self, other: Scope) -> Scope {
-        if self == Scope::Agent || other == Scope::Agent {
-            Scope::Agent
+        if self == Scope::Assistant || other == Scope::Assistant {
+            Scope::Assistant
         } else {
             Scope::Full
         }
@@ -301,13 +310,22 @@ mod tests {
 
     #[test]
     fn a_scope_is_the_narrower_of_two_and_reads_as_stored() {
-        assert_eq!(Scope::Full.narrowest(Scope::Agent), Scope::Agent);
-        assert_eq!(Scope::Agent.narrowest(Scope::Full), Scope::Agent);
+        assert_eq!(Scope::Full.narrowest(Scope::Assistant), Scope::Assistant);
+        assert_eq!(Scope::Assistant.narrowest(Scope::Full), Scope::Assistant);
         assert_eq!(Scope::Full.narrowest(Scope::Full), Scope::Full);
-        assert_eq!(Scope::parse("agent"), Scope::Agent);
+        assert_eq!(Scope::parse("assistant"), Scope::Assistant);
+        assert_eq!(Scope::parse("agent"), Scope::Assistant);
+        assert_eq!(Scope::Assistant.as_str(), "assistant");
         assert_eq!(Scope::parse("full"), Scope::Full);
         assert_eq!(Scope::parse(""), Scope::Full);
-        assert_eq!(serde_json::to_string(&Scope::Agent).unwrap(), "\"agent\"");
+        // The wire keeps the old name for now, and reads both.
+        assert_eq!(
+            serde_json::to_string(&Scope::Assistant).unwrap(),
+            "\"agent\""
+        );
+        for s in ["\"agent\"", "\"assistant\""] {
+            assert_eq!(serde_json::from_str::<Scope>(s).unwrap(), Scope::Assistant);
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@ public struct ClientInfo: Sendable {
 }
 
 /// A connection to a Flotilla server, kept up until stopped, as `flotilla_client::Client`
-/// keeps one: it sends the device's token on the upgrade, says hello with the views it holds,
+/// keeps one: it sends the client's token on the upgrade, says hello with the views it holds,
 /// keeps them up to date (`Replica`), sends again what didn't arrive after a drop, and skips
 /// what it already had. When the connection drops it says so, and reconnects with jittered
 /// backoff; `resume()` reconnects at once (the app coming back to the foreground).
@@ -81,7 +81,7 @@ public actor FlotillaClient {
         var tasks: [Task<Void, Never>] = []
     }
 
-    /// `server`: `http(s)://host[:port]`, as pairing gives it. `token`: the device's.
+    /// `server`: `http(s)://host[:port]`, as pairing gives it. `token`: the client's.
     public init(server: URL, token: String?, info: ClientInfo, transport: any Transport = URLSessionTransport(), timing: Timing = Timing(), session: String = UUID().uuidString.lowercased()) {
         var c = URLComponents(url: server, resolvingAgainstBaseURL: false) ?? URLComponents()
         c.scheme = c.scheme == "https" ? "wss" : "ws"
@@ -116,7 +116,7 @@ public actor FlotillaClient {
         sink.finish()
     }
 
-    /// The app went to the background: close the connection (so this device stops counting
+    /// The app went to the background: close the connection (so this client stops counting
     /// as viewing its open thread) and don't reconnect until `resume`.
     public func pause() {
         guard case .running = run else { return }
