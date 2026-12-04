@@ -9,7 +9,7 @@
 //!   kept in `blobs/` beside the database (`flotilla_core::blobs`), where the engine reads them.
 //!
 //! **Who gets in.** Over TCP, the WebSocket and blobs need a paired client's token
-//! (`Authorization: Bearer fdt_…`), on loopback too: `tailscale serve` forwards your tailnet's
+//! (`Authorization: Bearer fct_…`), on loopback too: `tailscale serve` forwards your tailnet's
 //! requests to 127.0.0.1. A client paired as an assistant (`flotilla_proto::Scope::Assistant`, for
 //! `flotilla mcp`) is held to what an assistant may do: the host refuses its other requests and
 //! views, and it may not upload. Over the Unix socket (in a directory only its owner can enter, the
@@ -1228,7 +1228,7 @@ async fn pair(
     let Ok(Json(req)) = body else {
         return refused(
             StatusCode::BAD_REQUEST,
-            "Send {code, device_name, platform}".into(),
+            "Send {code, client_name, platform}".into(),
         );
     };
     let ip = ip_of(&ext, &headers);
@@ -1996,11 +1996,11 @@ mod tests {
     fn a_bearer_token_is_read_from_its_header() {
         let mut h = HeaderMap::new();
         assert_eq!(bearer(&h), None);
-        h.insert(header::AUTHORIZATION, "Bearer fdt_abc".parse().unwrap());
-        assert_eq!(bearer(&h).as_deref(), Some("fdt_abc"));
-        h.insert(header::AUTHORIZATION, "bearer  fdt_abc ".parse().unwrap());
-        assert_eq!(bearer(&h).as_deref(), Some("fdt_abc"));
-        for bad in ["Basic abc", "Bearer", "Bearer ", "fdt_abc"] {
+        h.insert(header::AUTHORIZATION, "Bearer fct_abc".parse().unwrap());
+        assert_eq!(bearer(&h).as_deref(), Some("fct_abc"));
+        h.insert(header::AUTHORIZATION, "bearer  fct_abc ".parse().unwrap());
+        assert_eq!(bearer(&h).as_deref(), Some("fct_abc"));
+        for bad in ["Basic abc", "Bearer", "Bearer ", "fct_abc"] {
             h.insert(header::AUTHORIZATION, bad.parse().unwrap());
             assert_eq!(bearer(&h), None, "{bad}");
         }

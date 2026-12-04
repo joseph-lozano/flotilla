@@ -180,7 +180,7 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     for t in [
         None,
         Some(Secret(
-            "fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            "fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         )),
     ] {
         let e = flotilla_client::history(&tcp, t.as_ref(), "t1", 50).unwrap_err();

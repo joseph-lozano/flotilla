@@ -58,15 +58,14 @@ import Testing
         #expect(PairedServer.load(d).server == nil)
     }
 
-    /// A pairing an older app saved, with the legacy `"device"` key for its client id, still
-    /// reads (CONTEXT.md, Legacy names); and it's saved the same way.
-    @Test func `a pairing saved by an older app still reads`() throws {
+    /// A pairing is saved with its client id as `"client"`, and reads back.
+    @Test func `a pairing is saved with its client`() throws {
         let d = try #require(UserDefaults(suiteName: "flotilla-tests-\(UUID().uuidString)"))
-        d.set(Data(#"{"url":"https://box.tail1234.ts.net","id":"srv_1","device":"d1"}"#.utf8), forKey: "pairedServer")
+        d.set(Data(#"{"url":"https://box.tail1234.ts.net","id":"srv_1","client":"c1"}"#.utf8), forKey: "pairedServer")
         let server = try #require(PairedServer.load(d).server)
-        #expect(server == PairedServer(url: "https://box.tail1234.ts.net", id: "srv_1", client: "d1"))
+        #expect(server == PairedServer(url: "https://box.tail1234.ts.net", id: "srv_1", client: "c1"))
         let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(server)) as? [String: String]
-        #expect(saved?["device"] == "d1" && saved?["client"] == nil)
+        #expect(saved == ["url": "https://box.tail1234.ts.net", "id": "srv_1", "client": "c1"])
     }
 
     /// Before one server per phone, a phone kept a list: it keeps the one it was using, and

@@ -125,9 +125,7 @@ public enum Pairing {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 30
-        // "device_name": the legacy wire name, kept so a new app can still pair with an older
-        // server (CONTEXT.md, Legacy names).
-        let body: JSON = ["code": .string(code), "device_name": .string(clientName), "platform": .string(platform)]
+        let body: JSON = ["code": .string(code), "client_name": .string(clientName), "platform": .string(platform)]
         req.httpBody = Data(body.text.utf8)
         let data: Data
         let response: URLResponse
@@ -139,8 +137,7 @@ public enum Pairing {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard status == 200 else { throw Problem(text.isEmpty ? "The server said \(status)" : text) }
-        // "device": the legacy wire name for the client's id, kept for compatibility.
-        guard let json = try? JSON(parsing: data), let client = json["device"]?.string, let token = json["token"]?.string,
+        guard let json = try? JSON(parsing: data), let client = json["client"]?.string, let token = json["token"]?.string,
               let id = json["server"]?["id"]?.string
         else { throw Problem("\(server) didn't answer as a Flotilla server") }
         return Paired(client: client, token: token, server: ServerInfo(id: id, version: json["server"]?["version"]?.string ?? ""))

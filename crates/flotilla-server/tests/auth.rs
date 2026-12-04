@@ -141,7 +141,7 @@ fn a_code_pairs_once_and_one_that_doesnt_says_why() {
         "macos",
     )
     .unwrap();
-    assert!(p.token.0.starts_with("fdt_") && p.server.id.starts_with("srv_"));
+    assert!(p.token.0.starts_with("fct_") && p.server.id.starts_with("srv_"));
     assert!(!format!("{p:?}").contains(&p.token.0));
     let again = flotilla_client::pair(&s.url, &code, "Another", "macos").unwrap_err();
     assert!(again.contains("already used"), "{again}");
@@ -184,7 +184,7 @@ fn pair_from(s: &Running, from: &str, code: &str) -> (String, String) {
     use std::io::{Read, Write};
     let addr = s.url.trim_start_matches("http://");
     let body =
-        serde_json::json!({"code": code, "device_name": "x", "platform": "macos"}).to_string();
+        serde_json::json!({"code": code, "client_name": "x", "platform": "macos"}).to_string();
     let mut c = std::net::TcpStream::connect(addr).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     write!(c, "POST /v1/pair HTTP/1.1\r\nHost: {addr}\r\nX-Forwarded-For: {from}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
@@ -263,7 +263,7 @@ fn a_wrong_or_revoked_token_is_refused_for_good() {
     for token in [
         None,
         Some(Secret(
-            "fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            "fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         )),
         Some(Secret(format!("{}x", good.0))),
     ] {
@@ -515,7 +515,7 @@ fn after_an_unknown_request_the_connection_goes_on() {
 #[test]
 fn an_assistant_is_held_to_its_scope_by_the_server() {
     use flotilla_proto::{Scope, ViewKey};
-    let s = start("agent");
+    let s = start("assistant");
     let p = flotilla_client::pair_as(
         &s.url,
         &s.code(),

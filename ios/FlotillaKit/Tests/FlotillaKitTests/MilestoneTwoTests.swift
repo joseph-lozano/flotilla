@@ -132,10 +132,10 @@ import Testing
         guard case .settings(let unchecked) = try ServerView(key: .settings, data: JSON(parsing: #"{"doctor":null}"#)) else { return }
         #expect(unchecked.checks == nil)
         #expect(!s.stopsThreads && !unchecked.stopsThreads)
-        let clients = try ServerView(key: .clients, data: JSON(parsing: #"{"devices":[{"id":"0123456789abcdef","name":"My iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":true}]}"#))
+        let clients = try ServerView(key: .clients, data: JSON(parsing: #"{"clients":[{"id":"0123456789abcdef","name":"My iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":true}]}"#))
         guard case .clients(let d) = clients else { Issue.record("\(clients)"); return }
         #expect(d.map(\.name) == ["My iPhone"] && d[0].connected)
-        #expect(throws: ReadError.self) { try ServerView(key: .clients, data: JSON(parsing: #"{"devices":[{"name":"no id"}]}"#)) }
+        #expect(throws: ReadError.self) { try ServerView(key: .clients, data: JSON(parsing: #"{"clients":[{"name":"no id"}]}"#)) }
     }
 }
 
@@ -206,15 +206,15 @@ import Testing
     @Test func `uploads with the client's token and reads the blob's id`() async throws {
         Stub.seen = []
         Stub.answer = (200, #"{"id":"b_\#(String(repeating: "cd", count: 32))","size":5}"#)
-        let blob = try await Uploads.put(Data("hello".utf8), server: "http://127.0.0.1:7791", token: "fdt_x_y", session: session())
+        let blob = try await Uploads.put(Data("hello".utf8), server: "http://127.0.0.1:7791", token: "fct_x_y", session: session())
         #expect(blob.id.hasPrefix("b_cdcd") && blob.size == 5)
-        #expect(Stub.seen.count == 1 && Stub.seen[0].method == "PUT" && Stub.seen[0].auth == "Bearer fdt_x_y" && Stub.seen[0].body == 5)
+        #expect(Stub.seen.count == 1 && Stub.seen[0].method == "PUT" && Stub.seen[0].auth == "Bearer fct_x_y" && Stub.seen[0].body == 5)
     }
 
     @Test func `a refused token says pair again`() async {
         Stub.answer = (401, "This client isn't paired")
         await #expect(throws: Uploads.Problem("This client isn't paired with this server any more. Pair it again.", unpaired: true)) {
-            try await Uploads.put(Data("x".utf8), server: "http://127.0.0.1:7791", token: "fdt_x_y", session: session())
+            try await Uploads.put(Data("x".utf8), server: "http://127.0.0.1:7791", token: "fct_x_y", session: session())
         }
         await #expect(throws: Uploads.Problem.self) { try await Uploads.put(Data(), server: "http://127.0.0.1:7791", token: "t", session: session()) }
     }

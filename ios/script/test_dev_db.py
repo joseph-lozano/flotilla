@@ -41,13 +41,6 @@ class Scrub(unittest.TestCase):
         self.assertEqual(db.execute("SELECT count(*) FROM clients").fetchone()[0], 0)
         self.assertEqual(db.execute("SELECT count(*) FROM pairing_codes").fetchone()[0], 0)
 
-    def test_an_older_databases_paired_clients_dont_come_along(self):
-        # Before migration 18, the clients' table was `devices`.
-        db = made()
-        db.executescript("ALTER TABLE clients RENAME TO devices; INSERT INTO devices VALUES ('d2', 'Old laptop', '100.101.102.104');")
-        dev_db.scrub(db)
-        self.assertEqual(db.execute("SELECT count(*) FROM devices").fetchone()[0], 0)
-
     def test_a_name_left_anywhere_is_found(self):
         db = made()
         dev_db.scrub(db)

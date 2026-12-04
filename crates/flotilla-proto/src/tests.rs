@@ -1412,7 +1412,7 @@ fn every_wire_message_round_trips() {
     });
     back(Paired {
         client: s("0123456789abcdef"),
-        token: crate::Secret(s("fdt_0123456789abcdef_x")),
+        token: crate::Secret(s("fct_0123456789abcdef_x")),
         server: server.clone(),
     });
     // The shapes the plan sketches.
@@ -1589,13 +1589,13 @@ fn a_secret_never_shows_in_debug_output() {
     assert!(!format!("{code:?}").contains("ABCDEFGHJKMN"));
     let paired = crate::wire::Paired {
         client: s("d"),
-        token: Secret(s("fdt_secret")),
+        token: Secret(s("fct_secret")),
         server: crate::wire::ServerInfo {
             id: s("srv"),
             version: s("0"),
         },
     };
-    assert!(!format!("{paired:?}").contains("fdt_secret"));
+    assert!(!format!("{paired:?}").contains("fct_secret"));
     let req = crate::wire::PairRequest {
         code: Secret(s("ABCDEFGHJKMN")),
         client_name: s("Mac"),
@@ -1916,61 +1916,42 @@ fn optional_parts_that_are_off_leave_the_count_whole() {
     assert_eq!(serde_json::to_value(CheckOf::Mcp).unwrap(), json!("mcp"));
 }
 
-/// Clients were called devices, and assistants agents, until 0.1.0. A server still reads what
-/// those apps send, and still sends what they read (CONTEXT.md's legacy names); new apps send
-/// the new request names.
+/// One name per concept on the wire: clients and assistants (CONTEXT.md), and an assistant's
+/// old scope name, `agent`, isn't read.
 #[test]
-fn the_names_from_before_clients_still_read_and_the_ones_old_apps_read_are_still_sent() {
-    let req = |v: serde_json::Value| serde_json::from_value::<ClientMsg>(v).unwrap();
-    for (old, new) in [
+fn clients_and_assistants_have_one_name_on_the_wire() {
+    let req = |v: serde_json::Value| serde_json::from_value::<ClientMsg>(v);
+    for (sent, read) in [
         (
-            json!({"t": "req", "id": 1, "m": "devices.pair", "p": {"ttl_secs": null}}),
+            json!({"t": "req", "id": 1, "m": "clients.pair", "p": {"ttl_secs": null}}),
             Request::PairCode { ttl_secs: None },
         ),
         (
-            json!({"t": "req", "id": 1, "m": "devices.revoke", "p": "d1"}),
-            Request::RevokeClient(s("d1")),
+            json!({"t": "req", "id": 1, "m": "clients.revoke", "p": "c1"}),
+            Request::RevokeClient(s("c1")),
         ),
         (
-            json!({"t": "req", "id": 1, "m": "devices.rename", "p": {"device": "d1", "name": "Phone"}}),
+            json!({"t": "req", "id": 1, "m": "clients.rename", "p": {"client": "c1", "name": "Phone"}}),
             Request::RenameClient {
-                client: s("d1"),
+                client: s("c1"),
                 name: s("Phone"),
             },
         ),
     ] {
-        assert_eq!(
-            req(old),
-            ClientMsg::Req {
-                id: 1,
-                req: new.clone()
-            }
-        );
-        let sent = serde_json::to_value(ClientMsg::Req { id: 1, req: new }).unwrap();
-        assert!(
-            sent["m"].as_str().unwrap().starts_with("clients."),
-            "{sent}"
-        );
+        let msg = ClientMsg::Req { id: 1, req: read };
+        assert_eq!(req(sent.clone()).unwrap(), msg);
+        assert_eq!(serde_json::to_value(msg).unwrap(), sent);
     }
-    // The view, its list, the hello's scope and pairing keep their wire names both ways.
-    let sub = json!({"t": "sub", "view": "devices"});
-    assert_eq!(
-        req(sub.clone()),
-        ClientMsg::Sub {
-            view: ViewKey::Clients
-        }
-    );
-    assert_eq!(
-        serde_json::to_value(ClientMsg::Sub {
-            view: ViewKey::Clients
-        })
-        .unwrap(),
-        sub
-    );
-    assert_eq!(ViewKey::Clients.name(), "devices");
+    let sub = json!({"t": "sub", "view": "clients"});
+    let msg = ClientMsg::Sub {
+        view: ViewKey::Clients,
+    };
+    assert_eq!(req(sub.clone()).unwrap(), msg);
+    assert_eq!(serde_json::to_value(msg).unwrap(), sub);
+    assert_eq!(ViewKey::Clients.name(), "clients");
     let view = View::Clients(Clients {
         clients: vec![ClientRow {
-            id: s("d1"),
+            id: s("c1"),
             name: s("Claude Code"),
             platform: s("mcp"),
             paired_ms: 1,
@@ -1980,26 +1961,36 @@ fn the_names_from_before_clients_still_read_and_the_ones_old_apps_read_are_still
         }],
     });
     let data = view.data();
-    assert_eq!(data["devices"][0]["scope"], "agent", "{data}");
+    assert_eq!(data["clients"][0]["scope"], "assistant", "{data}");
     assert_eq!(View::from_data(&ViewKey::Clients, data).unwrap(), view);
-    let pair = json!({"code": "ABCDEFGHJKMN", "device_name": "Mac", "platform": "macos", "scope": "assistant"});
-    let read: wire::PairRequest = serde_json::from_value(pair).unwrap();
+    assert!(serde_json::from_value::<Scope>(json!("agent")).is_err());
+    let pair = json!({"code": "ABCDEFGHJKMN", "client_name": "Mac", "platform": "macos", "scope": "assistant"});
+    let read: wire::PairRequest = serde_json::from_value(pair.clone()).unwrap();
     assert_eq!(
         (read.client_name.as_str(), read.scope),
         ("Mac", Some(Scope::Assistant))
     );
-    let sent = serde_json::to_value(&read).unwrap();
-    assert_eq!(
-        (&sent["device_name"], &sent["scope"]),
-        (&json!("Mac"), &json!("agent"))
-    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), pair);
     let paired = wire::Paired {
-        client: s("d1"),
-        token: Secret(s("fdt_x")),
+        client: s("c1"),
+        token: Secret(s("fct_x")),
         server: wire::ServerInfo {
             id: s("srv"),
             version: s("0"),
         },
     };
-    assert_eq!(serde_json::to_value(&paired).unwrap()["device"], "d1");
+    let sent = serde_json::to_value(&paired).unwrap();
+    assert_eq!(sent["client"], "c1", "{sent}");
+    let welcome = wire::Welcome {
+        proto: PROTOCOL,
+        server: paired.server.clone(),
+        epoch: s("e1"),
+        resumed: false,
+        seen: None,
+        caps: vec![],
+        client: Some(s("c1")),
+        adopted: vec![],
+    };
+    let sent = serde_json::to_value(&welcome).unwrap();
+    assert_eq!(sent["client"], "c1", "{sent}");
 }

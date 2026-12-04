@@ -172,9 +172,8 @@ final class AppModel {
         UserDefaults.standard.string(forKey: clientNameKey)?.nilIfBlank ?? UIDevice.current.name
     }
 
-    /// Where `clientName` is kept in the defaults: `"deviceName"`, the legacy name, kept on
-    /// purpose so the name a phone already has stays (CONTEXT.md, Legacy names).
-    static let clientNameKey = "deviceName"
+    /// Where `clientName` is kept in the defaults.
+    static let clientNameKey = "clientName"
 
     /// A `flotilla://pair` link: fill in the form (pairing takes a tap, never a link alone).
     func open(url: URL) {
