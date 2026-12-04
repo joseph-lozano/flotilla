@@ -189,7 +189,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(keychain::set(service, "probe", "has \"quotes\"", "a boat API key").is_err());
-        assert!(keychain::set(service, "bad account", "fdt_x", "a client token").is_err());
+        assert!(keychain::set(service, "bad account", "fct_x", "a client token").is_err());
     }
 
     #[test]

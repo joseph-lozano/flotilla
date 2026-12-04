@@ -5,7 +5,7 @@
 //! WebSocket, pairing, uploads or history), so it alone can be published to the internet
 //! (Tailscale Funnel, exe.dev, a Cloudflare Tunnel) while the main API stays on the tailnet.
 //!
-//! **Who gets in.** An assistant's token (`Authorization: Bearer fdt_…`), checked on every
+//! **Who gets in.** An assistant's token (`Authorization: Bearer fct_…`), checked on every
 //! request: one made for it (`flotilla pair --assistant --token`), or one OAuth gives a client once
 //! you type a pairing code on the page it opens. A full assistant's token is refused here. Each
 //! assistant's sessions reach the server as that assistant through a pipe inside this process, with

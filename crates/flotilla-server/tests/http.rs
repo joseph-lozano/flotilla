@@ -128,7 +128,7 @@ fn blobs_the_descriptor_and_who_is_refused() {
     let e = flotilla_client::upload(
         &tcp,
         Some(&Secret(
-            "fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            "fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         )),
         b"hello",
     )
@@ -165,7 +165,7 @@ fn blobs_the_descriptor_and_who_is_refused() {
     // The WebSocket, from loopback too: no token, a wrong one, or another scheme is refused.
     for auth in [
         "",
-        "Authorization: Bearer fdt_nope\r\n",
+        "Authorization: Bearer fct_nope\r\n",
         &format!("Authorization: Basic {}\r\n", token.0),
     ] {
         let (status, body) = http(&addr, &upgrade("1", auth), b"");

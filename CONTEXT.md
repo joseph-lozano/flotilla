@@ -34,49 +34,9 @@ Outside words we keep because they're someone else's:
   VM, below). Not ours: don't use them for our own things.
 - Apple and OS APIs (`UIDevice`, `kSecAttrAccessible…ThisDeviceOnly`, `/dev/…`).
 
-## Legacy names kept on purpose
+## Old names
 
-Frozen for compatibility. Each has a comment where it's defined; remove the aliases once
-servers, apps and tokens older than the release that renamed devices to clients are gone.
-
-Wire aliases (the server still accepts these; nothing new sends them):
-
-- Requests `devices.pair`, `devices.revoke`, `devices.rename` (now `clients.*`), and
-  `clients.rename`'s old `device` field (now `client`). New apps send `clients.*`, which a
-  server of 0.1.0 doesn't know: update the server before the apps.
-- Scope `agent` (now `assistant`), as read from the wire and from the database.
-- CLI: `flotilla devices` (now `flotilla clients`) and `flotilla pair --agent` (now
-  `--assistant`), hidden.
-
-Wire names still sent, because clients and servers already in use read them:
-
-- The view key `devices` and its data's `devices` list (`ViewKey::Clients`, `Clients::clients`
-  in Rust): an older iPhone or Mac app subscribes with it and reads the view back by it.
-- `welcome.device` (`Welcome::client`): the client this connection is.
-- `POST /v1/pair`: the request's `device_name` (`PairRequest::client_name`) and the answer's
-  `device` (`Paired::client`), so a new app can still pair with an older server.
-- Scope `agent` on the wire (`Scope::Assistant`): an older server refuses a hello with a scope
-  it doesn't know, and an older app's Clients list would fail to read. The database stores
-  `assistant`.
-
-Stored names:
-
-- Token prefix `fdt_` ("Flotilla device token") on client tokens: tokens already issued keep
-  working, and one prefix keeps `util::redact` and the token checks simple.
-- Where a client keeps its tokens: the Keychain service `flotilla-device` (`flotilla-dev-device`
-  for dev builds), the same-named folder on Linux, and the iPhone's Keychain service
-  `com.useflotilla.flotilla.device-token`. Renaming them would sign every install out.
-- The lock beside the database, `flotilla.db.devices.lock`: an older `flotilla` and a newer
-  one revoking or rebuilding at once must take the same lock.
-- Database migrations 10 and 15 still say `devices` and `device_id`: migrations never change
-  once shipped. Migration 18 renames them to `clients` and `client_id`, and stored scopes
-  `agent` to `assistant`.
-- The desktop app's own file was `device.json`: read when there's no `client.json` yet, and
-  moved. Its old keys `device` and `let_devices_in` are read too. The iPhone keeps its saved
-  pairing's `"device"` key and its `deviceName` setting as they are.
-- An assistant's token on the machine that ran `flotilla connect`: the Keychain service
-  `flotilla-agent` (`flotilla-dev-agent`) and the `agent-<hex>` account or file name.
-- The push relay (`relay/`) never said device for a client: its "device token" is APNs's.
+Database migrations 10 and 15 keep their original text: shipped migrations never change.
 
 ## Mismatches still to fix
 

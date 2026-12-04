@@ -5,7 +5,7 @@
 //!   spent by one `UPDATE … RETURNING` that also checks it's unused, unrevoked and unexpired,
 //!   in the same transaction as the client it makes, so two tries with one code can't both
 //!   pair, and a failed pairing doesn't spend it.
-//! - **Client tokens** are `fdt_<client id>_<secret>`: the id says which row to read, and the
+//! - **Client tokens** are `fct_<client id>_<secret>`: the id says which row to read, and the
 //!   whole token's SHA-256 is compared with the row's in constant time. 256 random bits, so
 //!   the hash can't be worked back. A client unseen for 90 days lapses (each connection moves
 //!   that on); revoking one deletes its row.
@@ -159,9 +159,7 @@ pub fn hold(db: &std::path::Path) -> Result<std::fs::File> {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_else(|| "flotilla.db".into());
-    // `devices`: its name from before clients were called that, so an older `flotilla` and
-    // a newer one take the same lock.
-    name.push(".devices.lock");
+    name.push(".clients.lock");
     if let Some(dir) = db.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -819,8 +817,8 @@ mod tests {
         for bad in [
             "",
             "Bearer x",
-            "fdt_",
-            "fdt_0123456789abcdef_short",
+            "fct_",
+            "fct_0123456789abcdef_short",
             &p.token[..p.token.len() - 1],
         ] {
             assert_eq!(
