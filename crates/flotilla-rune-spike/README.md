@@ -22,13 +22,21 @@ Its Appearance control works (System, Light, Dark) and cross-fades the window's 
 ```sh
 cd crates/flotilla-rune-spike
 cargo test                                   # the dialog's rules, and a pick-then-add by clicks
-cargo run                                    # the window, over the stand-in server
-SPIKE_FAIL_REPOS=1 cargo run                 # the first repo list fails, to try Try again
+cargo run                                    # the window, on Flotilla Dev's server if it's running
+SPIKE_FAKE=1 cargo run                       # the window, over the stand-in server
+SPIKE_FAKE=1 SPIKE_FAIL_REPOS=1 cargo run    # the first repo list fails, to try Try again
+cargo test -- --ignored                      # reads Flotilla Dev's projects, gh and repos
 cargo run -- --list-scenes                   # checking-gh, loading, loaded, picked, adding, …
 cargo run -- --snap out.png --scene picked --settle --size 1180x780
 cargo run -- --snap out.png --scene acme-suggested --settle --size 1180x780 --scale 1
 cargo run -- --tree tree.json --scene loaded # element + accessibility tree
 ```
+
+With Flotilla Dev running, the window uses its server, through the socket beside its database
+(`~/Library/Application Support/Flotilla Dev/run/server.sock`), as the CLI does: your gh account,
+your repos, real suggestions, and its projects (taken in the list, and in Settings). Adding a
+project adds it to Flotilla Dev for real, and starts its setup. `FLOTILLA_SERVER=/path/to/server.sock`
+picks another server on this machine. Settings says which server the window is on.
 
 The stand-in server: gh signs in after 0.7 s; the list comes in two pages (0.5 s, 1.1 s), and
 opening the dialog again shows last time's list while a fresh one loads; suggestions take 0.65 s

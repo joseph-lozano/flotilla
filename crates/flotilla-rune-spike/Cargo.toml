@@ -8,6 +8,7 @@ license = "MIT"
 
 [dependencies]
 flotilla-proto = { path = "../flotilla-proto" }
+flotilla-client = { path = "../flotilla-client" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9c9dfaf88d2357f3486777fd1a0b7511bad79c9a", default-features = false }
 

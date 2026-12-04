@@ -1,5 +1,5 @@
 //! Spike: Flotilla's "Add a project" dialog (`flotilla-app/src/add_project.rs`) on Rune instead
-//! of GPUI, with the same states and rules, over a stand-in for Flotilla's server.
+//! of GPUI, with the same states and rules, on Flotilla Dev's server (`live`) or a stand-in.
 //!
 //! `cargo run` opens the window. Headless (debug builds):
 //! `cargo run -- --snap out.png --scene picked --settle` (`--list-scenes` for the rest).
@@ -7,6 +7,7 @@
 mod add_project;
 mod backdrop;
 mod fmt;
+mod live;
 mod server;
 mod theme;
 mod ui;
@@ -46,6 +47,10 @@ pub struct App {
     /// Requests waiting for `poll` to send them.
     pub outbox: Vec<Request>,
     pub server: Option<Sender<Request>>,
+    /// The real server's name (`live`), or None: the stand-in.
+    pub server_name: Option<String>,
+    /// The real server's connection: None until it says.
+    pub connection: Option<Result<(), String>>,
     /// Settings' branch prefix: here to type in, as the real one is.
     pub branch_prefix: TextEdit,
     /// Settings' Appearance: 0 follows the system, 1 light, 2 dark.
@@ -67,6 +72,8 @@ impl App {
             toasts: 0,
             outbox: Vec::new(),
             server: None,
+            server_name: None,
+            connection: None,
             branch_prefix: TextEdit::new(""),
             appearance: 0,
             scratch: TextEdit::new(""),
@@ -165,6 +172,13 @@ impl App {
                 Some(d) => d.failed(e),
                 None => self.show_toast("Couldn't add the project".into(), Some(e), false, tx),
             },
+            Reply::Projects(projects) => {
+                if let Some(d) = self.dialog.as_mut() {
+                    d.taken = projects.iter().map(|(p, _)| p.to_lowercase()).collect();
+                }
+                self.projects = projects;
+            }
+            Reply::Connection(c) => self.connection = Some(c),
         }
     }
 }
@@ -628,9 +642,22 @@ fn main() {
     app.on_ready(move |_| {
         // The real app's server sends replies down a channel; a thread hands each to the UI
         // thread with `AppHandle::update`, which re-runs `view`.
+        // Flotilla Dev's server when it's running (`live`), else the stand-in.
         let deliver = handle.clone();
-        let server = server::spawn(move |reply| deliver.update(move |s, tx| s.on_reply(reply, tx)));
-        handle.update(move |s, _| s.server = Some(server));
+        let on_reply = move |reply| deliver.update(move |s: &mut App, tx| s.on_reply(reply, tx));
+        let (name, server) = match live::pick() {
+            Some((name, target)) => (Some(name), live::spawn(target, on_reply)),
+            None => (None, server::spawn(on_reply)),
+        };
+        handle.update(move |s, _| {
+            if name.is_some() {
+                // Its projects come with its sidebar view.
+                s.projects.clear();
+                s.dialog_do(|d, _| d.taken.clear());
+            }
+            s.server = Some(server);
+            s.server_name = name;
+        });
     })
     .run();
 }

@@ -99,6 +99,24 @@ fn sidebar(k: &Kit, t: &Theme, inset: f32) -> El {
         .child(el().w_full().h(12.0))
 }
 
+/// Which server the spike is on, and whether it's reached it.
+fn server_note(s: &App, t: &Theme) -> El {
+    let (dot, label) = match (&s.server_name, &s.connection) {
+        (None, _) => (t.muted, "Stand-in server (fake data)".to_string()),
+        (Some(name), None) => (t.muted, format!("Connecting to {name}…")),
+        (Some(name), Some(Ok(()))) => (t.success, format!("Connected to {name}")),
+        (Some(name), Some(Err(e))) => (t.danger, format!("{name}: {e}")),
+    };
+    row()
+        .key("server")
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .child(el().w(7.0).h(7.0).radius(4.0).fill(dot))
+        .child(note(t, label).truncate())
+}
+
 fn settings(s: &App, k: &Kit, t: &Theme, now: i64) -> El {
     let projects: Vec<El> = s
         .projects
@@ -139,7 +157,19 @@ fn settings(s: &App, k: &Kit, t: &Theme, now: i64) -> El {
         .radius(12.0)
         .fill(t.popover)
         .border(1.0, t.border)
-        .child(text("Settings").font(theme::TITLE).color(t.foreground))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("Settings")
+                        .font(theme::TITLE)
+                        .color(t.foreground)
+                        .grow(1.0),
+                )
+                .child(server_note(s, t)),
+        )
         .child(
             row()
                 .w_full()

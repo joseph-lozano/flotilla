@@ -41,6 +41,10 @@ pub enum Reply {
         repo: RepoInfo,
         result: Result<(), String>,
     },
+    /// The real server's projects (`owner/name`, added at, Unix ms), each time they change.
+    Projects(Vec<(String, i64)>),
+    /// The real server's connection: up, or why not.
+    Connection(Result<(), String>),
 }
 
 pub const LOGIN: &str = "joseph-lozano";
