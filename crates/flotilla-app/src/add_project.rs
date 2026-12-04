@@ -150,6 +150,12 @@ impl AddProjectView {
 
     /// Last time's list, shown while a fresh one loads.
     pub fn set_cached(&mut self, repos: Vec<RepoInfo>, cx: &mut Context<Self>) {
+        // No list last time: the server says so with an empty one. Taken as a list, a first
+        // fetch that failed would read as a failed refresh of it ("No repos on this GitHub
+        // account", "Couldn't refresh") with no Try again.
+        if repos.is_empty() {
+            return;
+        }
         self.repos = Some(Ok(repos));
         self.cached = true;
         self.refreshing = true;
