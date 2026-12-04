@@ -228,6 +228,25 @@ impl ServerAgents {
         }
     }
 
+    /// Claude Code's own folder for agents on the server (`CLAUDE_CONFIG_DIR`): its settings,
+    /// skills, and each session's transcript under `projects/`.
+    pub fn claude_config_dir(&self) -> PathBuf {
+        self.dir.join("claude")
+    }
+
+    /// The folder a conversation's agent works in on the server (empty: the repo's in the
+    /// VM). Claude Code keeps its session under `projects/` by this path.
+    pub fn work_dir(&self, conversation_id: &str) -> PathBuf {
+        self.dir.join(conversation_id).join("work")
+    }
+
+    /// The Claude Code session a conversation runs in, once its first turn has started.
+    pub fn session_of(&self, conversation_id: &str) -> Option<String> {
+        let conv = self.conv(conversation_id).ok()?;
+        let c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        c.meta.session.clone()
+    }
+
     fn endpoint(&self) -> BoatResult<&mcp::Endpoint> {
         self.mcp
             .get_or_init(|| {
@@ -408,7 +427,7 @@ impl ServerAgents {
             mcp_token: &token,
             system_prompt: claude::system_prompt(&vm, &instructions),
             work: &c.path("work"),
-            config_dir: &self.dir.join("claude"),
+            config_dir: &self.claude_config_dir(),
             token: crate::secrets::claude_token().ok().flatten(),
         };
         let _ = std::fs::create_dir_all(launch.work);
