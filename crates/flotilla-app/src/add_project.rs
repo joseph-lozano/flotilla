@@ -59,6 +59,9 @@ pub struct AddProjectView {
     /// The picked repo has its own `.agents/setup`.
     agents_setup: bool,
     suggesting: bool,
+    /// What suggesting scripts came to, once it's done: the hint under "Setup scripts" says
+    /// "Suggested from the repo." only when something was.
+    suggested: Suggested,
     adding: bool,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -93,6 +96,7 @@ impl AddProjectView {
             scripts: Vec::new(),
             agents_setup: false,
             suggesting: false,
+            suggested: Suggested::Some,
             adding: false,
             error: None,
             _subscriptions: vec![sub],
@@ -130,9 +134,19 @@ impl AddProjectView {
     }
 
     /// Enter: in the search box, pick the first repo it shows (or, once that's picked, add
-    /// it); anywhere else, Add project, if it can.
+    /// it); in a script's field, Add project, if it can. A focused button or checkbox takes
+    /// its own Enter (the dialog's binding hears it first, so it's passed on): Cancel
+    /// cancels, rather than adding.
     pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.focus_handle(cx).is_focused(window) {
+        let in_search = self.search.focus_handle(cx).is_focused(window);
+        let in_script = self
+            .scripts
+            .iter()
+            .any(|r| r.input.focus_handle(cx).is_focused(window));
+        if !in_search && !in_script {
+            return cx.propagate();
+        }
+        if in_search {
             let first = self
                 .visible(cx)
                 .into_iter()
@@ -150,6 +164,12 @@ impl AddProjectView {
 
     /// Last time's list, shown while a fresh one loads.
     pub fn set_cached(&mut self, repos: Vec<RepoInfo>, cx: &mut Context<Self>) {
+        // No list last time: the server says so with an empty one. Taken as a list, a first
+        // fetch that failed would read as a failed refresh of it ("No repos on this GitHub
+        // account", "Couldn't refresh") with no Try again.
+        if repos.is_empty() {
+            return;
+        }
         self.repos = Some(Ok(repos));
         self.cached = true;
         self.refreshing = true;
@@ -182,6 +202,7 @@ impl AddProjectView {
                         self.scripts.clear();
                         self.agents_setup = false;
                         self.suggesting = false;
+                        self.suggested = Suggested::Some;
                     }
                     _ => {}
                 }
@@ -216,6 +237,11 @@ impl AddProjectView {
         match result {
             Ok(s) => {
                 self.agents_setup = s.agents_setup;
+                self.suggested = if s.scripts.is_empty() {
+                    Suggested::None
+                } else {
+                    Suggested::Some
+                };
                 self.scripts = s
                     .scripts
                     .into_iter()
@@ -223,7 +249,10 @@ impl AddProjectView {
                     .collect();
             }
             // Not worth blocking on: the user can type scripts.
-            Err(e) => self.error = Some(format!("Couldn't read the repo to suggest scripts: {e}")),
+            Err(e) => {
+                self.suggested = Suggested::Failed;
+                self.error = Some(format!("Couldn't read the repo to suggest scripts: {e}"));
+            }
         }
         cx.notify();
     }
@@ -242,6 +271,7 @@ impl AddProjectView {
         self.selected = None;
         self.scripts.clear();
         (self.agents_setup, self.suggesting, self.error) = (false, false, None);
+        self.suggested = Suggested::Some;
     }
 
     fn row(
@@ -400,6 +430,8 @@ impl Render for AddProjectView {
                                 .outline()
                                 .label("Check again")
                                 .loading(self.checking)
+                                // gpui-component spins only a button's icon.
+                                .when(self.checking, |b| b.icon(IconName::Loader))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.checking = true;
                                     cx.emit(AddProjectEvent::CheckGh);
@@ -563,7 +595,13 @@ impl Render for AddProjectView {
                 } else if self.agents_setup {
                     "Runs .agents/setup. Scripts here run first.".into()
                 } else {
-                    "Suggested from the repo.".into()
+                    match self.suggested {
+                        Suggested::Some => "Suggested from the repo.",
+                        Suggested::None => "None found in the repo.",
+                        // The error below says why.
+                        Suggested::Failed => "None suggested.",
+                    }
+                    .into()
                 }))
                 .children(rows)
                 .child(
@@ -587,6 +625,9 @@ impl Render for AddProjectView {
         v_flex()
             .gap_3()
             .w_full()
+            // The dialog's body clips at its top and bottom edges: room for the 3-point focus
+            // rings of the search field there and the buttons here.
+            .py(px(3.))
             .when(self.gh.signed_in(), |el| {
                 el.child(
                     Input::new(&self.search)
@@ -653,6 +694,7 @@ impl Render for AddProjectView {
                                 "Add project"
                             })
                             .loading(self.adding)
+                            .when(self.adding, |b| b.icon(IconName::Loader))
                             .disabled(
                                 self.selected.is_none()
                                     || self.adding
@@ -663,6 +705,17 @@ impl Render for AddProjectView {
                     ),
             )
     }
+}
+
+/// What suggesting setup scripts came to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Suggested {
+    /// Some scripts (or not done, or nothing picked).
+    Some,
+    /// The repo has none to suggest.
+    None,
+    /// The repo couldn't be read.
+    Failed,
 }
 
 fn same_repo(a: &RepoInfo, b: &RepoInfo) -> bool {

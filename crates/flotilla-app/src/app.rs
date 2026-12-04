@@ -4269,6 +4269,21 @@ impl FlotillaApp {
             }
             return;
         }
+        // The repo list or suggestions the server refused outright (no engine, say) come
+        // here, not as notes: Add project says so, rather than waiting on them for good.
+        if let Err(e) = &result
+            && let Some(view) = self.add_project.as_ref().and_then(|v| v.upgrade())
+        {
+            match &req {
+                Request::ListRepos => {
+                    view.update(cx, |v, cx| v.set_repos(Err(e.clone()), true, None, cx))
+                }
+                Request::Suggest(repo) => view.update(cx, |v, cx| {
+                    v.set_suggestions(&repo.full_name(), Err(e.clone()), window, cx)
+                }),
+                _ => {}
+            }
+        }
         if matches!(req, Request::PairCode { .. })
             && let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade())
         {
