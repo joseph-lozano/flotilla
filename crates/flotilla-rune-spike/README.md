@@ -3,16 +3,33 @@
 Could Flotilla's desktop app move from GPUI (through `gpui-kit` 0.8.1) to
 [Rune](https://github.com/anomalyco/rune), Anomaly's GPU-rendered Rust UI framework (the one
 OpenCode's new desktop client is built on)? This crate is a first look: the **Add a project**
-dialog (`flotilla-app/src/add_project.rs`) ported to Rune, with a fake server thread and the
-same states (loading, loaded, filtered, picked, failed).
+dialog (`flotilla-app/src/add_project.rs`) ported to Rune whole, over a stand-in for Flotilla's
+server that runs on its own threads.
+
+It does everything the GPUI dialog does: gh's states (checking, not signed in, Check again), last
+time's list while a fresh one loads ("Refreshing…", "Couldn't refresh"), pages as they arrive,
+filtering, taken repos, the pick surviving a fresh list, suggested setup scripts (add, edit,
+"From scratch only", remove), Enter to pick then add, Escape and Cancel, errors in place, and a
+toast once it's added. It also uses what Rune adds: the dialog and its scrim spring in and out,
+rows slide and fade as the filter changes and as a fresh list arrives, the pick's details and
+each script row grow open, busy buttons carry a spinner, and Up and Down move the pick from the
+search field, scrolling it into view.
 
 ```sh
 cd crates/flotilla-rune-spike
-cargo test                                   # a scripted pick-then-add, headless
-cargo run                                    # the window; repos arrive after 0.8 s
-cargo run -- --snap out.png --scene picked --settle --size 760x520
+cargo test                                   # the dialog's rules, and a pick-then-add by clicks
+cargo run                                    # the window, over the stand-in server
+SPIKE_FAIL_REPOS=1 cargo run                 # the first repo list fails, to try Try again
+cargo run -- --list-scenes                   # checking-gh, loading, loaded, picked, adding, …
+cargo run -- --snap out.png --scene picked --settle --size 1180x780
 cargo run -- --tree tree.json --scene loaded # element + accessibility tree
 ```
+
+The stand-in server: gh signs in after 0.7 s; the list comes in two pages (0.5 s, 1.1 s), and
+opening the dialog again shows last time's list while a fresh one loads; suggestions take 0.65 s
+(`zed-industries/zed`'s fail, `anomalyco/opencode` has `.agents/setup`); adding takes 1.1 s, and
+`acme/flotilla-website` fails to show the error in place. `--snap`, `--tree` and `--script` are in
+debug builds only (or with Rune's `tooling` feature).
 
 It's its own workspace, pinned to Rune `dev` @ `9c9dfaf`, for two reasons:
 
@@ -27,11 +44,27 @@ It's its own workspace, pinned to Rune `dev` @ `9c9dfaf`, for two reasons:
 ## What the port looks like
 
 GPUI's `Entity<AddProjectView>` + `Context` + `cx.listener` + `cx.emit` + `cx.notify` becomes a
-plain `struct State`, a `fn view(&State, &mut Cx<State>) -> El`, and handlers that take
-`&mut State`. Nothing needs notifying: `view` re-runs after any handler or `AppHandle::update`.
-The spike leaves out the setup-scripts half of the dialog, so its length isn't a fair comparison.
-Still, the `cx.listener` / `cx.new(InputState)` plumbing goes away, and the GPUI and Rune trees
-read about the same row for row.
+plain `struct AddProject` the app owns, a view function over it, and handlers that take
+`&mut App`. Nothing needs notifying: `view` re-runs after any handler or `AppHandle::update`.
+Where GPUI emits an `AddProjectEvent` for the app to turn into a request, the Rune version pushes
+the request onto an outbox that the app's `poll` sends. The state, its methods and its rules are
+the GPUI view's nearly line for line (`src/add_project.rs`: 743 lines before its tests, against
+GPUI's 683, which include 60 lines of snapshot hooks Rune doesn't need). Each script row's
+`Entity<InputState>` becomes a plain `TextEdit` in the state.
+
+What took thought:
+
+- **Dialog placement.** rune-kit's `Dialog` centres itself, so a dialog whose height changes
+  (filtering, the pick's details) moves at both edges. The spike builds its own layer from the
+  same parts (scrim, `modal`, `elevate`, the overlay spring) and puts it near the top, as GPUI's
+  dialogs are.
+- **Theme.** `Kit::from_palette` alone gave a pink light mode. `src/theme.rs` seeds it from
+  Flotilla Day and Night and then sets the tokens the dialog shows to the theme's own colours.
+  A full migration would map all of `flotilla-theme.json` this way.
+- **Focus.** `El::autofocus` names what a modal focuses when it opens; a row added later takes
+  focus through `Tx::focus`.
+- **Busy buttons.** rune-kit's `ButtonVariant::Loading` is a quiet skin without a spinner;
+  `Button::label_with` puts one in.
 
 The backend fits as it is. Today `backend.rs` pushes `ServerMsg`s into a `smol` channel that a
 `cx.spawn_in` loop drains. Under Rune a thread drains it and calls
@@ -57,7 +90,7 @@ The backend fits as it is. Today `backend.rs` pushes `ServerMsg`s into a `smol` 
 | `on_open_urls` (`flotilla://`), `instance.rs` | `App::on_open_url`, `rune::single_instance` | `instance.rs` might go |
 | `prompt_for_paths`, file drop on the composer | `native-file-dialog` / `Tx::open_files`, `El::on_drop_files` | |
 | QR `canvas` + `paint_quad`, usage ring `PathBuilder` | `ImageCache::rgba`, or `Shape` / `Path` | |
-| `flotilla-theme.json` (`ThemeSet`, Day / Night) | `Kit::from_palette` (used here) or a full `Kit` from the JSON | The palette mapping needs care. The picked row above wants a softer fill and darker text |
+| `flotilla-theme.json` (`ThemeSet`, Day / Night) | `Kit::from_palette` (used here) or a full `Kit` from the JSON | `src/theme.rs` maps the tokens this dialog uses |
 | `snapshot` feature: 971 lines + about 70 `cfg` hooks, x11rb / Metal capture | Built in: `--snap`, `--tree`, `--script`, `scenes`, `Runtime` for tests, all headless | **Biggest win**: no X server or Metal needed, and real UI tests become possible |
 
 ## Risks
@@ -71,7 +104,7 @@ The backend fits as it is. Today `backend.rs` pushes `ServerMsg`s into a `smol` 
   uses.
 - **Patched graph.** While GPUI and Rune share a workspace, GPUI runs on Rune's wgpu-hal.
 - **Not checked yet:** the markdown code-block action hook, how large threads perform under a
-  stick-to-bottom virtual list, macOS and Windows builds (only Linux was built here), and bundle
+  stick-to-bottom virtual list, Windows builds (Linux and macOS build and run), and bundle
   size.
 
 ## Rough size
