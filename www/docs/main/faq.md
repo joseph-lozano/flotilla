@@ -15,6 +15,8 @@ Idle VMs stop on their own, so a quiet thread uses no VM time. **Keep running** 
 
 With the server you use. On **This Mac**, that's your Mac: threads in `~/Library/Application Support/Flotilla`, and your boat.dev key and Claude token in the Keychain. On Linux, threads are in `~/.local/share/Flotilla` and the keys are in files there only you can read. On a server, all of it lives on the server, with the files you attach and the skills you add. Each client keeps only its own sign-in token.
 
+That folder holds the database, `flotilla.db`, and beside it `server-agents`: each thread's agent's conversation, which it carries on in, and Claude Code's records of it (usage, spend, subagents). Back them up, and move them, together. See [Where the server keeps its data](server.md#where-the-server-keeps-its-data).
+
 Your code lives in each thread's VM on boat.dev, and on GitHub once an agent pushes it. The agents run on the server, and your Claude sign-in never goes into a VM.
 
 ## Which agents can I use?

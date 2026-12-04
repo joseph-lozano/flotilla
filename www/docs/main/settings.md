@@ -69,4 +69,4 @@ Your boat.dev environments, with the default marked. Shown only when you have so
 
 ## Local data
 
-Called **Data on the server** when you use a paired server. Where the database is. **Rebuild from boat…** downloads every thread from boat.dev again, keeping the old database as a backup.
+Called **Data on the server** when you use a paired server. Where the database is. **Rebuild from boat…** lists your threads again from their VMs on boat.dev, each with its agent's history from the server's `server-agents` folder, and keeps the old database as a backup. Projects, settings, threads whose VM is gone and history from before 0.2.0 don't come back: they're only in that backup.

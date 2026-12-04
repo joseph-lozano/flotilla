@@ -467,3 +467,95 @@ fn a_vm_made_while_the_list_is_read_isnt_called_gone() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A conversation's folder as the server's agents leave it (`server-agents/<id>/`): a turn and
+/// its reply. `side`: an agent another one started in the thread's VM.
+fn agents_conversation(db: &std::path::Path, id: &str, thread: &str, side: bool, reply: &str) {
+    let dir = flotilla_core::server_agents::dir_beside(db).join(id);
+    std::fs::create_dir_all(dir.join("work")).unwrap();
+    std::fs::write(
+        dir.join("meta.json"),
+        json!({"vm": {"thread_id": thread, "sandbox_id": "bx_1", "repo": null},
+            "provider": "claude-code", "session": format!("s-{id}"), "side": side})
+        .to_string(),
+    )
+    .unwrap();
+    let p = format!("{id}.p1");
+    let events = [
+        json!({"id": p, "type": "prompt", "timestamp": 1000, "taskId": p, "conversationId": id,
+            "data": {"prompt": "Say hi", "status": "finished", "attachments": [], "is_reverted": false}}),
+        json!({"id": format!("{p}.r"), "type": "response", "timestamp": 1001, "taskId": p,
+            "conversationId": id, "data": {"content": reply, "is_reverted": false}}),
+    ];
+    let lines: String = events.iter().map(|e| format!("{e}\n")).collect();
+    std::fs::write(dir.join("events.jsonl"), lines).unwrap();
+}
+
+/// A rebuild lists the threads again from their VMs on boat, which don't say what conversation
+/// each had: each finds its own in the server's agents' folder, so its history comes back. Not
+/// an agent another started in its VM, nor a conversation Claude Code never started in, and not
+/// a thread whose VM is gone: its conversation stays in its folder.
+#[test]
+fn a_rebuild_brings_each_threads_history_back_from_the_agents_folder() {
+    let dir = std::env::temp_dir().join(format!("flotilla-rebuild-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("flotilla.db");
+    let (base, _account) = boat(vec![thread_vm("bx_1", "t-kept", Some("srv_box"), BOX_KEY)]);
+    {
+        let store = Store::open(&db).unwrap();
+        store.kv_set(SERVER_ID_KEY, "srv_box").unwrap();
+        store
+            .insert_thread(&Thread {
+                conversation_id: Some("server-1".into()),
+                ..thread("t-kept", Some("bx_1"))
+            })
+            .unwrap();
+        store
+            .insert_thread(&Thread {
+                conversation_id: Some("server-2".into()),
+                ..thread("t-gone", Some("bx_gone"))
+            })
+            .unwrap();
+    }
+    agents_conversation(&db, "server-1", "t-kept", false, "Hi from the server");
+    agents_conversation(&db, "server-1-side", "t-kept", true, "Hi from the side");
+    agents_conversation(&db, "server-2", "t-gone", false, "Gone");
+    // Written after: it would win if it counted.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let side = flotilla_core::server_agents::dir_beside(&db).join("server-1-side/events.jsonl");
+    std::fs::write(&side, std::fs::read_to_string(&side).unwrap()).unwrap();
+    // A first prompt that couldn't start Claude Code (the send failed): never the thread's.
+    agents_conversation(&db, "server-1-failed", "t-kept", false, "Couldn't start");
+    let failed = flotilla_core::server_agents::dir_beside(&db).join("server-1-failed/meta.json");
+    let meta = std::fs::read_to_string(&failed).unwrap();
+    std::fs::write(&failed, meta.replace("\"s-server-1-failed\"", "null")).unwrap();
+
+    let bak = Store::backup(&db).unwrap();
+    let boat_client =
+        BoatClient::with_base(BOX_KEY.into(), &base, &format!("{base}/provider-models")).unwrap();
+    let mut core = Core::new(boat_client, Store::open(&db).unwrap());
+    let r = core.full_sync().unwrap();
+    assert_eq!(r.created, ["t-kept"]);
+    assert!(r.synced.contains("t-kept"), "{:?}", r.errors);
+    let t = core.store.thread("t-kept").unwrap().unwrap();
+    assert_eq!(t.conversation_id.as_deref(), Some("server-1"));
+    let texts: Vec<String> = core
+        .store
+        .messages("t-kept")
+        .unwrap()
+        .into_iter()
+        .filter_map(|m| m.text)
+        .collect();
+    assert_eq!(texts, ["Say hi", "Hi from the server"]);
+    // Gone with its VM; its conversation, and the old database, are still there.
+    assert!(core.store.thread("t-gone").unwrap().is_none());
+    assert_eq!(
+        core.server_agents()
+            .by_thread()
+            .get("t-gone")
+            .map(String::as_str),
+        Some("server-2")
+    );
+    assert!(bak.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

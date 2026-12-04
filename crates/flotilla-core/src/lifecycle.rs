@@ -804,13 +804,15 @@ impl Core {
         }
     }
 
-    /// The thread's conversation, if its agent can carry on in it: one on the server. One on
-    /// boat (from before agents ran on the server) isn't carried over: the next prompt starts
-    /// a new conversation on the server, and the thread's history stays as it was.
+    /// The thread's conversation, if its agent can carry on in it: one on the server, whose
+    /// folder is here. One on boat (from before agents ran on the server) isn't carried over,
+    /// nor one whose folder is gone (a database restored or imported without `server-agents/`):
+    /// the next prompt starts a new conversation on the server, and the thread's history stays
+    /// as it was.
     fn conversation_here(&self, t: &Thread) -> Option<String> {
         t.conversation_id
             .clone()
-            .filter(|c| crate::server_agents::owns(c))
+            .filter(|c| crate::server_agents::owns(c) && self.server_agents().has(c))
     }
 
     fn thread(&self, id: &str) -> Result<Thread> {

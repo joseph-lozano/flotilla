@@ -166,7 +166,7 @@ Then press ⌘N and tell an agent what to do. [Getting started](https://usefloti
 ## FAQ
 
 **Where does my data live?**
-On your computer. Your boat.dev key and Claude token are in the Keychain (on Linux, in files only you can read), and your threads' history is in a local database. If you use a server, all of it lives on the server instead, with the files you attach and the skills you add.
+On your computer. Your boat.dev key and Claude token are in the Keychain (on Linux, in files only you can read), and your threads' history is in a local database, with each agent's conversation in the `server-agents` folder beside it (back them up together). If you use a server, all of it lives on the server instead, with the files you attach and the skills you add.
 
 **Can I use it from more than one Mac, or my iPhone?**
 Yes. The agents run on Flotilla's server, which is the app until you run one of your own. To keep them going with your laptop shut, and the rest too (hand-offs between agents, schedules, setup, notifications, your iPhone), run Flotilla's server on a machine that's always on, like a Linux box, and pair your clients with it. With [the `flotilla` command](#get-started) there:
