@@ -1,10 +1,10 @@
-//! Agents on the server: the thread's agent (Claude Code, for now) runs on the Flotilla
-//! server itself instead of in the thread's VM, and every tool it uses runs on a runner (the
+//! Agents on the server: every thread's agent (Claude Code; Codex and OpenCode come back in
+//! 0.2.x) runs on the Flotilla server itself, and every tool it uses runs on a runner (the
 //! thread's VM) through the server's MCP server ([`mcp`]).
 //!
-//! Experimental, and off unless `FLOTILLA_AGENTS_ON=server`: a thread's first prompt then
-//! starts its conversation here, and every later one follows it (a conversation's id says
-//! where it lives: [`owns`]). Threads whose conversation is on boat stay on boat.
+//! A conversation's id says it lives here ([`owns`]). A thread whose conversation was on boat,
+//! from before agents ran on the server, isn't carried over: its history stays as it was, and
+//! its next prompt starts a new conversation here.
 //!
 //! To the rest of Flotilla this looks like boat's agent API: prompts, steers and interrupts
 //! go in, and the same events come out ([`ServerAgents::events_page`]), so syncing, messages,
@@ -40,22 +40,28 @@ use std::time::{Duration, Instant};
 /// Every conversation and prompt made here has an id starting with this.
 pub const ID_PREFIX: &str = "server-";
 
-/// The environment variable that turns agents on the server on for new threads.
-pub const ENV: &str = "FLOTILLA_AGENTS_ON";
-
 /// Whether this conversation (or prompt) is one of ours.
 pub fn owns(id: &str) -> bool {
     id.starts_with(ID_PREFIX)
 }
 
-/// Whether new threads' agents run on the server (`FLOTILLA_AGENTS_ON=server`).
-pub fn enabled() -> bool {
-    std::env::var(ENV).is_ok_and(|v| v.trim().eq_ignore_ascii_case("server"))
-}
-
-/// The harnesses that can run on the server so far.
+/// The agents that can run on the server: Claude Code. (Codex and OpenCode come back in
+/// 0.2.x, on the server too.)
 pub fn supports(provider: &str) -> bool {
     provider == "claude-code"
+}
+
+/// boat's model catalog with only the agents that run on the server ([`supports`]).
+pub fn offered(catalog: &Value) -> Value {
+    match catalog.as_object() {
+        Some(o) => Value::Object(
+            o.iter()
+                .filter(|(k, _)| supports(k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        ),
+        None => catalog.clone(),
+    }
 }
 
 /// The one [`ServerAgents`] for the database at `db` (each database is one Flotilla).
@@ -419,9 +425,12 @@ impl ServerAgents {
         let mut stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        if let Some(w) = stdin.as_mut() {
-            writeln!(w, "{}", claude::user_line(req.prompt, req.attachments))
-                .map_err(|e| format!("couldn't send the prompt to the agent: {e}"))?;
+        // An agent that quit before reading it (a bad flag, no sign-in) fails its turn with
+        // its own words (see `follow`), not the send.
+        if let Some(w) = stdin.as_mut()
+            && writeln!(w, "{}", claude::user_line(req.prompt, req.attachments)).is_err()
+        {
+            stdin = None;
         }
         let child = Arc::new(Mutex::new(child));
         c.running = Some(Running {
@@ -622,6 +631,15 @@ impl ServerAgents {
 
     /// A prompt's status, as boat's `prompt_status` gives it.
     pub fn prompt_status(&self, prompt_id: &str) -> BoatResult<PromptRun> {
+        // A turn on boat left unsettled: nothing runs it now.
+        if !owns(prompt_id) {
+            return Ok(PromptRun {
+                status: "interrupted".into(),
+                done: true,
+                conversation_id: None,
+                error: None,
+            });
+        }
         let conv_id = prompt_id.split('.').next().unwrap_or(prompt_id);
         let conv = self.conv(conv_id)?;
         let c = conv.lock().unwrap_or_else(|e| e.into_inner());
@@ -647,6 +665,15 @@ impl ServerAgents {
         limit: u32,
         if_none_match: Option<&str>,
     ) -> BoatResult<EventsPage> {
+        // One left on boat: its history is kept already, and nothing new comes to it.
+        if !owns(conversation_id) {
+            return Ok(EventsPage::Page {
+                events: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+                etag: None,
+            });
+        }
         let conv = self.conv(conversation_id)?;
         let c = conv.lock().unwrap_or_else(|e| e.into_inner());
         let after = cursor.and_then(decode_cursor);
@@ -727,8 +754,7 @@ fn ending(conv: &Mutex<Conv>) -> BoatResult<MutexGuard<'_, Conv>> {
     }
 }
 
-/// boat's agent calls for a sync, sent to boat or to the server's agents by the id they're
-/// about (see [`owns`]).
+/// What a sync asks boat's agent API, answered by the server's agents.
 pub struct Route<'a> {
     pub boat: &'a BoatClient,
     pub server: Arc<ServerAgents>,
@@ -737,36 +763,34 @@ pub struct Route<'a> {
 impl crate::sync::PollApi for Route<'_> {
     fn events_page(
         &self,
-        sandbox_id: &str,
+        _sandbox_id: &str,
         conversation_id: &str,
         cursor: Option<&str>,
         limit: u32,
         if_none_match: Option<&str>,
     ) -> BoatResult<EventsPage> {
-        if owns(conversation_id) {
-            self.server
-                .events_page(conversation_id, cursor, limit, if_none_match)
-        } else {
-            self.boat
-                .events_page(sandbox_id, conversation_id, cursor, limit, if_none_match)
-        }
+        self.server
+            .events_page(conversation_id, cursor, limit, if_none_match)
     }
 
-    fn prompt_status(&self, sandbox_id: &str, prompt_id: &str) -> BoatResult<PromptRun> {
-        if owns(prompt_id) {
-            self.server.prompt_status(prompt_id)
-        } else {
-            self.boat.prompt_status(sandbox_id, prompt_id)
-        }
+    fn prompt_status(&self, _sandbox_id: &str, prompt_id: &str) -> BoatResult<PromptRun> {
+        self.server.prompt_status(prompt_id)
     }
 
+    /// boat's look through a VM's other conversations for a failed turn's reply: the server's
+    /// agents say why a turn failed in the turn itself.
     fn recent_events_page(
         &self,
-        sandbox_id: &str,
-        cursor: Option<&str>,
-        limit: u32,
+        _sandbox_id: &str,
+        _cursor: Option<&str>,
+        _limit: u32,
     ) -> BoatResult<EventsPage> {
-        self.boat.recent_events_page(sandbox_id, cursor, limit)
+        Ok(EventsPage::Page {
+            events: Vec::new(),
+            next_cursor: None,
+            has_more: false,
+            etag: None,
+        })
     }
 
     fn after_turn(&self, store: &crate::store::Store, thread_id: &str) -> crate::Result<()> {

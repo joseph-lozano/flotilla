@@ -737,14 +737,18 @@ impl Core {
     pub fn catalog(&self) -> Result<Catalog> {
         match self.boat.provider_models() {
             Ok(v) => {
+                // Only the agents that run on the server, so every reader of the kept copy
+                // offers only those.
+                let v = crate::server_agents::offered(&v);
                 let c = Catalog::from_value(&v).map_err(Error::Invalid)?;
                 self.store.kv_set("catalog", &v.to_string())?;
                 Ok(c)
             }
             Err(e) => match self.store.kv_get("catalog")? {
-                Some(cached) => {
-                    Catalog::from_value(&serde_json::from_str(&cached)?).map_err(Error::Invalid)
-                }
+                Some(cached) => Catalog::from_value(&crate::server_agents::offered(
+                    &serde_json::from_str(&cached)?,
+                ))
+                .map_err(Error::Invalid),
                 None => Err(e.into()),
             },
         }
@@ -798,12 +802,22 @@ impl Core {
 
     /// Whether this thread's agent runs on the server: its conversation does, or (for its
     /// first prompt) agents on the server are on and its harness can run there.
-    fn agent_on_server(&self, t: &Thread) -> bool {
-        let wanted = match t.conversation_id.as_deref() {
-            Some(c) => crate::server_agents::owns(c),
-            None => crate::server_agents::enabled() && crate::server_agents::supports(&t.provider),
-        };
-        wanted && self.store.path().is_some()
+    fn agent_on_server(&self, _t: &Thread) -> bool {
+        // Every agent runs on the server; only a database kept in memory (tests) has no
+        // server agents, and talks to boat's agent API.
+        self.store.path().is_some()
+    }
+
+    /// The thread's conversation, if its agent can carry on in it: one on the server. One on
+    /// boat (from before agents ran on the server) isn't carried over: the next prompt starts
+    /// a new conversation on the server, and the thread's history stays as it was.
+    fn conversation_here(&self, t: &Thread) -> Option<String> {
+        let c = t.conversation_id.clone()?;
+        if self.store.path().is_none() || crate::server_agents::owns(&c) {
+            Some(c)
+        } else {
+            None
+        }
     }
 
     fn thread(&self, id: &str) -> Result<Thread> {
@@ -2025,7 +2039,8 @@ impl Core {
         if scheduled && !self.store.unsettled_turns(thread_id)?.is_empty() {
             return Err(Error::Invalid(SCHEDULED_BUSY.into()));
         }
-        let resp = match send(t.conversation_id.as_deref()) {
+        let here = self.conversation_here(&t);
+        let resp = match send(here.as_deref()) {
             Err(e) if e.is("sandbox_not_promptable") || e.is("sandbox_not_ready") => {
                 // It may be stopping because the user stopped (or archived) it just now.
                 may(&self.store)?;
@@ -2033,12 +2048,12 @@ impl Core {
                 self.ensure_up(thread_id, by)?;
                 may(&self.store)?;
                 put_away(&self.store)?;
-                send(t.conversation_id.as_deref())?
+                send(here.as_deref())?
             }
             r => r?,
         };
         t = self.thread(thread_id)?;
-        if t.conversation_id.is_none() {
+        if t.conversation_id.as_deref() != Some(resp.conversation_id.as_str()) {
             t.conversation_id = Some(resp.conversation_id.clone());
         }
         t.state = ThreadState::Running;
@@ -2079,7 +2094,7 @@ impl Core {
     ) -> Result<Sent> {
         let t = self.thread(thread_id)?;
         let sandbox_id = Self::sandbox_id(&t)?;
-        let Some(conv) = t.conversation_id.clone() else {
+        let Some(conv) = self.conversation_here(&t) else {
             return self
                 .prompt_with(thread_id, text, &[], true, local, By::of(unasked))
                 .map(Sent::Prompt);
@@ -2125,10 +2140,10 @@ impl Core {
     /// The stop button: interrupt this thread's conversation only.
     pub fn interrupt(&mut self, thread_id: &str) -> Result<()> {
         let t = self.thread(thread_id)?;
-        let conv = t
-            .conversation_id
-            .clone()
-            .ok_or_else(|| Error::Invalid("The agent hasn't started yet".into()))?;
+        // One left on boat runs nothing now.
+        let Some(conv) = self.conversation_here(&t) else {
+            return Ok(());
+        };
         match self
             .server_agents()
             .filter(|_| crate::server_agents::owns(&conv))
@@ -3195,10 +3210,19 @@ mod tests {
             core.store.kv_delete(&stopped_by_user_key(&t.id)).unwrap();
             core.retry_thread(&t.id).unwrap();
             let calls = calls.lock().unwrap()[made.len()..].to_vec();
+            // The prompt went to the agent on the server, in a new conversation there.
             assert!(
-                calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume")
-                    && calls.iter().any(|c| c == "POST /sandboxes/bx_t/prompt"),
+                calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume"),
                 "{name}: {calls:?}"
+            );
+            assert!(
+                core.store
+                    .thread(&t.id)
+                    .unwrap()
+                    .unwrap()
+                    .conversation_id
+                    .is_some_and(|c| crate::server_agents::owns(&c)),
+                "{name}"
             );
             assert_eq!(core.store.start_error(&t.id).unwrap(), None);
             let _ = std::fs::remove_dir_all(db.parent().unwrap());
@@ -3281,15 +3305,25 @@ mod tests {
                 core.store.kv_delete(&stopped_by_user_key(&t.id)).unwrap();
                 core.retry_thread(&t.id).unwrap();
                 let calls = log.lock().unwrap()[calls.len()..].to_vec();
+                // The prompt went to the agent on the server, in a new conversation there.
                 assert!(
-                    calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume")
-                        && calls.iter().any(|c| c == "POST /sandboxes/bx_t/prompt"),
+                    calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume"),
                     "{calls:?}"
+                );
+                assert!(
+                    core.store
+                        .thread(&t.id)
+                        .unwrap()
+                        .unwrap()
+                        .conversation_id
+                        .is_some_and(|c| crate::server_agents::owns(&c))
                 );
                 assert_eq!(core.store.start_error(&t.id).unwrap(), None);
                 assert!(!core.store.is_archived(&t.id).unwrap());
+                // Making the VM and waking it; the prompt goes to the agent on the server, not
+                // to boat.
                 let in_turn = in_turn.lock().unwrap().clone();
-                assert_eq!(in_turn.len(), 3, "{in_turn:?}");
+                assert_eq!(in_turn.len(), 2, "{in_turn:?}");
                 assert!(in_turn.iter().all(|(_, held)| *held), "{in_turn:?}");
                 assert!(turns.try_lock().is_ok(), "let go after");
             }
@@ -3347,12 +3381,14 @@ mod tests {
         );
         core.store.set_archived(&t.id, false).unwrap();
         core.retry_thread(&t.id).unwrap();
+        // The prompt went to the agent on the server, in a new conversation there.
         assert!(
-            calls
-                .lock()
+            core.store
+                .thread(&t.id)
                 .unwrap()
-                .iter()
-                .any(|c| c == "POST /sandboxes/bx_t/prompt")
+                .unwrap()
+                .conversation_id
+                .is_some_and(|c| crate::server_agents::owns(&c))
         );
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
 
@@ -3428,10 +3464,19 @@ mod tests {
             core.store.set_archived(&t.id, false).unwrap();
             core.retry_thread(&t.id).unwrap();
             let calls = calls.lock().unwrap().clone();
+            // The prompt went to the agent on the server, in a new conversation there.
             assert!(
-                calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume")
-                    && calls.iter().any(|c| c == "POST /sandboxes/bx_t/prompt"),
+                calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume"),
                 "{name}: {calls:?}"
+            );
+            assert!(
+                core.store
+                    .thread(&t.id)
+                    .unwrap()
+                    .unwrap()
+                    .conversation_id
+                    .is_some_and(|c| crate::server_agents::owns(&c)),
+                "{name}"
             );
             assert_eq!(core.store.start_error(&t.id).unwrap(), None);
             let _ = std::fs::remove_dir_all(db.parent().unwrap());

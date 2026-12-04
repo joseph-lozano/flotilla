@@ -254,3 +254,17 @@ fn no_running_turn_to_steer_or_unknown_conversation() {
             .is("conversation_not_found")
     );
 }
+
+#[test]
+fn only_the_agents_that_run_on_the_server_are_offered() {
+    let catalog = json!({
+        "claude-code": {"models": [{"id": "sonnet"}]},
+        "codex": {"models": [{"id": "gpt-6.1-sol"}]},
+        "opencode": {"models": [{"id": "claude-sonnet-5"}]},
+    });
+    let offered = offered(&catalog);
+    assert_eq!(
+        offered.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["claude-code"]
+    );
+}
