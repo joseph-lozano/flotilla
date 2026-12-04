@@ -24,3 +24,8 @@ serde_json.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 qrcode = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+# Tests never run Claude Code: agents on the server run a stand-in
+# (`flotilla_core::server_agents`'s `testing` seam).
+flotilla-core = { workspace = true, features = ["testing"] }

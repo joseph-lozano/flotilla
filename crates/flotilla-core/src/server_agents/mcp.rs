@@ -1,7 +1,7 @@
 //! The `flotilla` MCP server the server's agents use: every tool they have. It listens on
 //! localhost only, over MCP's streamable HTTP (each request a POST, each answer plain JSON),
-//! and each turn gets its own token ([`Endpoint::open`]), which says the thread it's for: a
-//! call is that thread's, whatever it asks, and only while its turn runs.
+//! and each turn gets its own token ([`Endpoint::open`]), which says the thread and the turn it's
+//! for ([`Session`]): a call is that thread's, whatever it asks, and only while its turn runs.
 
 use super::ThreadVm;
 use super::tools::Tools;
@@ -18,16 +18,27 @@ const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 /// The most a request may hold.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
+/// What a token is for: one turn of one thread's agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Session {
+    pub vm: ThreadVm,
+    /// The turn running (its prompt id): what the agent asks for in it counts toward it.
+    pub turn: String,
+    /// The agent may hand work on and ask the user: not an agent another one started in the
+    /// thread's VM (`crate::side`), which does its task itself.
+    pub hand_offs: bool,
+}
+
 pub struct Endpoint {
     addr: SocketAddr,
-    sessions: Arc<Mutex<HashMap<String, ThreadVm>>>,
+    sessions: Arc<Mutex<HashMap<String, Session>>>,
 }
 
 impl Endpoint {
     pub fn start(tools: Tools) -> std::io::Result<Endpoint> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
-        let sessions: Arc<Mutex<HashMap<String, ThreadVm>>> = Arc::default();
+        let sessions: Arc<Mutex<HashMap<String, Session>>> = Arc::default();
         let tools = Arc::new(tools);
         let s = sessions.clone();
         std::thread::Builder::new()
@@ -48,7 +59,7 @@ impl Endpoint {
     }
 
     /// A token for one turn of one thread.
-    pub fn open(&self, vm: ThreadVm) -> String {
+    pub fn open(&self, session: Session) -> String {
         let token = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -57,7 +68,7 @@ impl Endpoint {
         self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(token.clone(), vm);
+            .insert(token.clone(), session);
         token
     }
 
@@ -130,7 +141,7 @@ fn respond(w: &mut TcpStream, status: &str, body: Option<&Value>) -> std::io::Re
     w.flush()
 }
 
-fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, ThreadVm>>, tools: &Tools) {
+fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, Session>>, tools: &Tools) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
     let Ok(mut w) = stream.try_clone() else {
         return;
@@ -187,7 +198,7 @@ fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, ThreadVm>>, tools: 
 }
 
 /// The answer to one JSON-RPC message, or `None` for a notification.
-fn answer(m: &Value, vm: &ThreadVm, tools: &Tools) -> Option<Value> {
+pub(super) fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Value> {
     let id = m.get("id")?.clone();
     let method = m.get("method").and_then(Value::as_str).unwrap_or("");
     let params = m.get("params").cloned().unwrap_or(Value::Null);
@@ -201,15 +212,23 @@ fn answer(m: &Value, vm: &ThreadVm, tools: &Tools) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "flotilla", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Tools for this Flotilla thread. vm_* tools run in the thread's VM, where the repo is.",
+                "instructions": if session.hand_offs {
+                    "Tools for this Flotilla thread. vm_* tools run in the thread's VM, where the repo is. agent, delegate, message and cancel hand work to other agents; ask asks the user."
+                } else {
+                    "Tools for this Flotilla thread. vm_* tools run in the thread's VM, where the repo is."
+                },
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": super::tools::list()})),
+        "tools/list" => Ok(json!({"tools": super::tools::list(session.hand_offs)})),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let out = tools.call(vm, name, &args);
+            // Claude Code names the call on every one: an ask stands in for it in the thread.
+            let call = params
+                .pointer("/_meta/claudecode~1toolUseId")
+                .and_then(Value::as_str);
+            let out = tools.call(session, name, &args, call);
             Ok(json!({
                 "content": [{"type": "text", "text": out.text}],
                 "isError": out.is_error,

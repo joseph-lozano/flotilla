@@ -7,11 +7,12 @@
 //! keeps it whole, so `lineage.sh` reads it there with the thread's subagents ([`parse`]), and
 //! [`crate::normalize`] puts it in the thread as an ask message in place of that text.
 //!
-//! So every agent is told to ask with `flotilla ask`, the `flotilla` command in the VM (Codex
-//! too: it seldom uses its own tool unasked, and that question shows only once its record is
-//! read; it's still read when Codex does): a request line its VM signed, like a hand-off's
-//! (`crate::orchestrate`), checked here ([`checked`]) and kept with Codex's. Its ask message
-//! stands in for the call that asked.
+//! So every agent is told to ask with Flotilla's own: the `ask` tool of the `flotilla` MCP
+//! server, for an agent on the server (`crate::server_agents`; before, `flotilla ask`, the
+//! `flotilla` command in the VM, which Codex was told to use too: it seldom uses its own tool
+//! unasked, and that question shows only once its record is read; it's still read when Codex
+//! does). It makes a request, like a hand-off's (`crate::orchestrate`), checked here
+//! ([`checked`]) and kept with Codex's. Its ask message stands in for the call that asked.
 //!
 //! An answer goes to the agent as your next message (a steer while a turn runs), which is how
 //! the tool expects it back. What was read is kept per thread ([`store`]); answers are kept
@@ -29,10 +30,11 @@ pub use flotilla_proto::ask::{ANSWERED, KIND, PASSED, WAITING, reply_text, tidy}
 
 /// Codex's tool, as the thread names it.
 pub const CODEX_TOOL: &str = "request_user_input_async";
-/// The `flotilla` command's, as the thread names it.
+/// Flotilla's own (the `ask` tool, or the `flotilla ask` command before it), as the thread
+/// names it.
 pub const FLOTILLA_TOOL: &str = "flotilla ask";
 
-// What one `flotilla ask` may hold (`flotilla.sh` checks the same, to say so at once).
+// What one ask may hold (the `ask` tool checks as it's called, and `flotilla.sh` the same).
 pub const MAX_QUESTIONS: usize = 3;
 pub const MIN_OPTIONS: usize = 2;
 pub const MAX_OPTIONS: usize = 4;

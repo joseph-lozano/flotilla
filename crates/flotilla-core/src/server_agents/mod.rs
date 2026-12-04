@@ -17,6 +17,12 @@
 //! (`CLAUDE_CONFIG_DIR`, so no one's hooks or plugins), and its working folder is empty.
 //! Its only way to touch files or run commands is the `flotilla` MCP server, which runs each
 //! call in the thread's VM.
+//!
+//! The same MCP server hands work on and asks the user: its `agent`, `delegate`, `message`,
+//! `cancel` and `ask` tools each make a request ([`Requested`]), kept here for the engine to
+//! carry out ([`ServerAgents::take_requests`], `crate::orchestrate`), and answer at once. An
+//! agent another one started in the thread's VM (`crate::side`, [`ServerAgents::prompt_side`])
+//! is a conversation here too, on the same VM, without them: it does its task itself.
 
 mod claude;
 mod mcp;
@@ -28,6 +34,7 @@ use crate::boat::{
 };
 use crate::error::{ApiError, BoatError};
 use crate::event::{RawEvent, decode_cursor, encode_cursor, is_terminal_status};
+use crate::orchestrate::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -93,6 +100,50 @@ struct Meta {
     provider: String,
     /// Claude Code's own session id, to resume it on the next turn.
     session: Option<String>,
+    /// An agent another one started in the thread's VM (`crate::side`): it doesn't hand work
+    /// on or ask the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    side: bool,
+}
+
+/// A request an agent made with its tools: a hand-off, or a question for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Requested {
+    /// The thread whose agent made it.
+    pub thread_id: String,
+    pub request: Request,
+    /// The turn it was made in (its prompt id): the agents started in one turn answer
+    /// together, and a turn starts or asks only so much.
+    pub turn: String,
+    /// The tool call that made it (Claude Code's id for it), which a question stands in for.
+    pub call: Option<String>,
+    /// When it was made (ms).
+    pub at: i64,
+}
+
+/// What a new request wakes: given the thread it's for.
+type OnRequest = Box<dyn Fn(&str) + Send + Sync>;
+
+/// The requests made and not yet taken, and who to tell of a new one.
+#[derive(Default)]
+pub struct Requests {
+    made: Mutex<Vec<Requested>>,
+    on_request: Mutex<Option<OnRequest>>,
+}
+
+impl Requests {
+    pub fn push(&self, r: Requested) {
+        let thread = r.thread_id.clone();
+        self.made.lock().unwrap_or_else(|e| e.into_inner()).push(r);
+        if let Some(tell) = self
+            .on_request
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            tell(&thread);
+        }
+    }
 }
 
 /// A turn whose agent is running now.
@@ -197,6 +248,7 @@ pub struct ServerAgents {
     boat: BoatClient,
     convs: Mutex<HashMap<String, Arc<Mutex<Conv>>>>,
     mcp: OnceLock<std::result::Result<mcp::Endpoint, String>>,
+    requests: Arc<Requests>,
 }
 
 type BoatResult<T> = std::result::Result<T, BoatError>;
@@ -225,7 +277,29 @@ impl ServerAgents {
             boat,
             convs: Mutex::new(HashMap::new()),
             mcp: OnceLock::new(),
+            requests: Arc::default(),
         }
+    }
+
+    /// The requests the agents made with their tools since this was last asked, oldest first.
+    /// Each is taken once: the engine carries it out.
+    pub fn take_requests(&self) -> Vec<Requested> {
+        std::mem::take(&mut *self.requests.made.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Keep a request to be taken, as an agent's tool call does.
+    pub fn request(&self, r: Requested) {
+        self.requests.push(r);
+    }
+
+    /// Run `tell` (given the thread) on each new request, so it's carried out at once rather
+    /// than on the next poll. Replaces the one before.
+    pub fn on_request(&self, tell: impl Fn(&str) + Send + Sync + 'static) {
+        *self
+            .requests
+            .on_request
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(tell));
     }
 
     /// Claude Code's own folder for agents on the server (`CLAUDE_CONFIG_DIR`): its settings,
@@ -250,7 +324,8 @@ impl ServerAgents {
     fn endpoint(&self) -> BoatResult<&mcp::Endpoint> {
         self.mcp
             .get_or_init(|| {
-                let tools = tools::Tools::new(self.boat.clone(), self.db.clone());
+                let tools =
+                    tools::Tools::new(self.boat.clone(), self.db.clone(), self.requests.clone());
                 mcp::Endpoint::start(tools).map_err(|e| e.to_string())
             })
             .as_ref()
@@ -326,7 +401,7 @@ impl ServerAgents {
         Ok(conv)
     }
 
-    fn new_conv(&self, vm: ThreadVm, provider: &str) -> BoatResult<Arc<Mutex<Conv>>> {
+    fn new_conv(&self, vm: ThreadVm, provider: &str, side: bool) -> BoatResult<Arc<Mutex<Conv>>> {
         let id = format!("{ID_PREFIX}{}", uuid::Uuid::new_v4());
         let dir = self.dir.join(&id);
         std::fs::create_dir_all(dir.join("work"))
@@ -338,6 +413,7 @@ impl ServerAgents {
                 vm,
                 provider: provider.to_string(),
                 session: None,
+                side,
             },
             events: Vec::new(),
             index: HashMap::new(),
@@ -359,6 +435,29 @@ impl ServerAgents {
         vm: ThreadVm,
         req: &PromptRequest,
     ) -> BoatResult<PromptResponse> {
+        self.prompt_as(vm, req, false)
+    }
+
+    /// Start an agent another one asked for in the thread's VM (`crate::side`): a new
+    /// conversation for `vm`, whose tools run in the same VM, without the tools that hand work
+    /// on or ask the user. Its follow-ups go to [`ServerAgents::prompt`], in its conversation.
+    pub fn prompt_side(
+        self: &Arc<Self>,
+        vm: ThreadVm,
+        req: &PromptRequest,
+    ) -> BoatResult<PromptResponse> {
+        self.prompt_as(vm, &PromptRequest {
+            conversation_id: None,
+            ..*req
+        }, true)
+    }
+
+    fn prompt_as(
+        self: &Arc<Self>,
+        vm: ThreadVm,
+        req: &PromptRequest,
+        side: bool,
+    ) -> BoatResult<PromptResponse> {
         if !supports(req.provider) {
             return Err(err(
                 400,
@@ -368,7 +467,7 @@ impl ServerAgents {
         }
         let conv = match req.conversation_id {
             Some(id) => self.conv(id)?,
-            None => self.new_conv(vm, req.provider)?,
+            None => self.new_conv(vm, req.provider, side)?,
         };
         let mut c = ending(&conv)?;
         let prompt_id = format!("{}.{}", c.id, uuid::Uuid::new_v4().simple());
@@ -417,7 +516,12 @@ impl ServerAgents {
     ) -> std::result::Result<(), String> {
         let endpoint = self.endpoint().map_err(|e| e.to_string())?;
         let vm = c.meta.vm.clone();
-        let token = endpoint.open(vm.clone());
+        let hand_offs = !c.meta.side;
+        let token = endpoint.open(mcp::Session {
+            vm: vm.clone(),
+            turn: prompt_id.to_string(),
+            hand_offs,
+        });
         let instructions = tools::repo_instructions(&self.boat, &vm);
         let launch = claude::Launch {
             model: req.model,
@@ -425,7 +529,7 @@ impl ServerAgents {
             session: c.meta.session.as_deref(),
             mcp_url: endpoint.url(),
             mcp_token: &token,
-            system_prompt: claude::system_prompt(&vm, &instructions),
+            system_prompt: claude::system_prompt(&vm, hand_offs, &instructions),
             work: &c.path("work"),
             config_dir: &self.claude_config_dir(),
             token: crate::secrets::claude_token().ok().flatten(),

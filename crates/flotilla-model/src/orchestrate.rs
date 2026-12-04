@@ -1,15 +1,16 @@
-//! Agents handing work to other agents, or asking the user: the request lines the `flotilla`
-//! command in a thread's VM prints, and the messages that carry a hand-off's task and answer,
+//! Agents handing work to other agents, or asking the user: the requests their tools make
+//! (`flotilla_core::server_agents`), and the messages that carry a hand-off's task and answer,
 //! written and read back (`flotilla_core::orchestrate` carries the requests out).
 
 use flotilla_proto::Message;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Longest child answer passed on to its parent.
 const MAX_ANSWER: usize = 20_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// What an agent asked for, with an id of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Request {
     Delegate {
@@ -42,7 +43,7 @@ pub enum Request {
         id: String,
         to: String,
     },
-    /// A question for the user (`flotilla ask`): its card in the thread, answered as Codex's
+    /// A question for the user (the `ask` tool): its card in the thread, answered as Codex's
     /// own ask tool is (`flotilla_core::asks`).
     Ask {
         id: String,
@@ -62,115 +63,48 @@ impl Request {
     }
 }
 
-/// How long a request line's signature is: 64 lowercase hex digits, a tag that proves its id and
-/// a seal over its JSON (see `flotilla_core::orchestrate::check`).
-pub const SIG_LEN: usize = 64;
-
-/// A request line seen in a thread's tool output, `FLOTILLA <id> <sig> <json>`: the request,
-/// or (cut short on the way) only its id, to read from the VM's copy. Either carries the
-/// signature the `flotilla` command in the thread's VM made (`None`: a line from before
-/// requests were signed, which nothing carries out). Nothing here says the line is genuine:
-/// any text that reaches a tool's output can look like one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Seen {
-    /// `json`: the request exactly as signed.
-    Whole {
-        request: Request,
-        json: String,
-        sig: Option<String>,
-    },
-    Cut {
-        id: String,
-        sig: Option<String>,
-    },
-}
-
-impl Seen {
-    pub fn id(&self) -> &str {
-        match self {
-            Seen::Whole { request, .. } => request.id(),
-            Seen::Cut { id, .. } => id,
-        }
-    }
-
-    pub fn sig(&self) -> Option<&str> {
-        match self {
-            Seen::Whole { sig, .. } | Seen::Cut { sig, .. } => sig.as_deref(),
-        }
+/// What the `agent` and `delegate` tools answer (`op`, the tool's name) for request `id`.
+pub fn started_text(op: &str, id: &str) -> String {
+    if op == "agent" {
+        format!(
+            "Started {id} in this VM. It answers with the other agents you start this turn, in one message starting with [flotilla] once all of them have, and you get a new turn then. Start any others now; don't wait or poll: do other work, or end your turn. Tell the user what you handed off, not its id."
+        )
+    } else {
+        format!(
+            "Delegated as {id}: it runs in a VM of its own. When it finishes, Flotilla puts its answer here as a new message starting with [flotilla], and you get a new turn then. Don't wait or poll: do other work, or end your turn now with one line on what you handed off (not its id)."
+        )
     }
 }
 
-/// The request lines in a thread's finished tool calls, in order.
-pub fn requests(messages: &[Message]) -> Vec<Seen> {
-    let mut out = Vec::new();
-    for m in messages.iter().filter(|m| m.kind == "tool" && !m.pending) {
-        let Some(result) = &m.tool_result_json else {
-            continue;
-        };
-        let mut texts = Vec::new();
-        match serde_json::from_str::<Value>(result) {
-            Ok(v) => strings(&v, &mut texts),
-            Err(_) => texts.push(result.clone()),
-        }
-        for text in texts {
-            for line in text.lines() {
-                if let Some(seen) = parse_line(line)
-                    && !out.contains(&seen)
-                {
-                    out.push(seen);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn strings(v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::String(s) => {
-            // A tool's output is sometimes JSON inside a string.
-            match serde_json::from_str::<Value>(s) {
-                Ok(inner @ (Value::Object(_) | Value::Array(_))) => strings(&inner, out),
-                _ => out.push(s.clone()),
-            }
-        }
-        Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
-        Value::Object(o) => o.values().for_each(|x| strings(x, out)),
-        _ => {}
-    }
-}
-
-fn is_sig(s: &str) -> bool {
-    s.len() == SIG_LEN
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// One line, as the command prints it or as its copy in the VM holds it.
-pub fn parse_line(line: &str) -> Option<Seen> {
-    let rest = line.trim_start().strip_prefix("FLOTILLA ")?;
-    let (id, rest) = rest.split_once(' ')?;
-    if id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+/// The agent a finished `agent` or `delegate` tool call started, read back from what it
+/// answered ([`started_text`]): the request's id (the child thread's, or the agent's in the
+/// VM), and the task it was given.
+pub fn started(m: &Message) -> Option<(String, String)> {
+    if m.kind != "tool"
+        || m.pending
+        || m.is_error
+        || !matches!(m.tool_name.as_deref(), Some("agent" | "delegate"))
+    {
         return None;
     }
-    let (sig, json) = match rest.split_once(' ') {
-        Some((sig, json)) if is_sig(sig) => (Some(sig.to_string()), json.trim()),
-        _ => (None, rest.trim()),
+    let result: Value = serde_json::from_str(m.tool_result_json.as_deref()?).ok()?;
+    let said = match &result {
+        Value::String(s) => s.as_str(),
+        r => r.get("output").and_then(Value::as_str)?,
     };
-    match serde_json::from_str::<Request>(json) {
-        Ok(r) if r.id() == id => Some(Seen::Whole {
-            request: r,
-            json: json.to_string(),
-            sig,
-        }),
-        Ok(_) => None,
-        // Only what starts as the command's JSON does is a request cut short.
-        Err(_) if json.starts_with("{\"op\":") => Some(Seen::Cut {
-            id: id.to_string(),
-            sig,
-        }),
-        Err(_) => None,
-    }
+    let id = said
+        .strip_prefix("Delegated as ")
+        .and_then(|r| r.split_once(':'))
+        .or_else(|| said.strip_prefix("Started ")?.split_once(' '))
+        .map(|(id, _)| id)
+        .filter(|id| !id.is_empty())?;
+    let task = m
+        .tool_input_json
+        .as_deref()
+        .and_then(|i| serde_json::from_str::<Value>(i).ok())
+        .and_then(|i| i.get("task").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    Some((id.to_string(), task))
 }
 
 /// What Flotilla's own messages to an agent start with: a child's answer, a start that failed,
@@ -246,8 +180,9 @@ pub fn parse_couldnt_start(text: &str) -> Option<(&str, &str, &str)> {
     Some((title, id, error.trim()))
 }
 
-/// What a thread is told when a request of its was cut short in boat's events and its copy in
-/// the VM couldn't be read either.
+/// What a thread was told when a request of its (a line the `flotilla` command printed, before
+/// requests came through the agent's tools) was cut short in boat's events and its copy in the
+/// VM couldn't be read either: still read back, in threads from then.
 pub fn unreadable_text(id: &str) -> String {
     format!(
         "[flotilla] Couldn't read your request {id}: it was cut short, and its copy in the VM couldn't be read. Make it again."
@@ -287,107 +222,49 @@ pub fn child_title(title: &str, task: &str) -> String {
 mod tests {
     use super::*;
 
-    fn tool(result: &str) -> Message {
+    /// A finished call of the `flotilla` MCP server's tool `name`, as the thread keeps it.
+    fn tool(name: &str, input: Value, said: &str) -> Message {
         Message {
             kind: "tool".into(),
-            tool_result_json: Some(result.into()),
+            tool_name: Some(name.into()),
+            tool_input_json: Some(input.to_string()),
+            tool_result_json: Some(
+                serde_json::json!({"type": "generic_tool", "pending": false, "toolName": name, "output": said, "error": false})
+                    .to_string(),
+            ),
             ..Default::default()
         }
     }
 
     const ID: &str = "7c11d703-6d90-4aba-a93a-a86fd03a90f7";
 
-    const SIG: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
     #[test]
-    fn finds_requests_in_any_harness_output() {
-        let json = format!(
-            r#"{{"op":"delegate","id":"{ID}","agent":"codex","model":"","title":"Add tests","task":"Write tests.\nReport."}}"#
-        );
-        let line = format!("FLOTILLA {ID} {SIG} {json}");
-        // Claude Code: the output as a string; Codex: inside an object; OpenCode: JSON in a string.
-        let claude =
-            serde_json::to_string(&Value::String(format!("{line}\nDelegated as {ID}"))).unwrap();
-        let codex = serde_json::json!({"output": format!("{line}\n"), "exit_code": 0}).to_string();
-        let opencode = serde_json::to_string(&Value::String(
-            serde_json::json!({"output": line}).to_string(),
-        ))
-        .unwrap();
-        for r in [claude, codex, opencode] {
-            let found = requests(&[tool(&r)]);
-            assert_eq!(found.len(), 1, "{r}");
-            let Seen::Whole {
-                request:
-                    Request::Delegate {
-                        agent, title, task, ..
-                    },
-                json: signed,
-                sig,
-            } = &found[0]
-            else {
-                panic!("{found:?}")
+    fn the_agent_a_call_started_reads_back() {
+        let input = serde_json::json!({"task": "Write tests.\nReport.", "title": "Add tests"});
+        for op in ["agent", "delegate"] {
+            let m = tool(op, input.clone(), &started_text(op, ID));
+            assert_eq!(
+                started(&m),
+                Some((ID.to_string(), "Write tests.\nReport.".to_string())),
+                "{op}"
+            );
+            // Not one that's still running, failed, or isn't a hand-off.
+            let mut pending = m.clone();
+            pending.pending = true;
+            let mut failed = m.clone();
+            failed.is_error = true;
+            let other = Message {
+                tool_name: Some("vm_bash".into()),
+                ..m.clone()
             };
-            assert_eq!(
-                (agent.as_str(), title.as_str(), task.as_str()),
-                ("codex", "Add tests", "Write tests.\nReport.")
-            );
-            // What's checked is the JSON exactly as printed, and the signature beside it.
-            assert_eq!(
-                (signed.as_str(), sig.as_deref()),
-                (json.as_str(), Some(SIG))
-            );
+            for m in [pending, failed, other] {
+                assert_eq!(started(&m), None);
+            }
         }
-        // The same request twice (the result and a later read of it) counts once.
-        let both = requests(&[
-            tool(&serde_json::to_string(&Value::String(line.clone())).unwrap()),
-            tool(&serde_json::to_string(&Value::String(line)).unwrap()),
-        ]);
-        assert_eq!(both.len(), 1);
-        // A line from before requests were signed still reads (for its card), unsigned.
-        let old = format!("FLOTILLA {ID} {json}");
-        assert!(matches!(
-            &requests(&[tool(&serde_json::to_string(&Value::String(old)).unwrap())])[..],
-            [Seen::Whole { sig: None, .. }]
-        ));
-    }
-
-    #[test]
-    fn cut_lines_and_lookalikes() {
-        let cut = format!(
-            r#""FLOTILLA {ID} {SIG} {{\"op\":\"delegate\",\"id\":\"{ID}\",\"task\":\"Write te""#
-        );
         assert_eq!(
-            requests(&[tool(&cut)]),
-            [Seen::Cut {
-                id: ID.into(),
-                sig: Some(SIG.into())
-            }]
+            started(&tool("delegate", input, "task is required")),
+            None
         );
-        let old_cut =
-            format!(r#""FLOTILLA {ID} {{\"op\":\"delegate\",\"id\":\"{ID}\",\"task\":\"Write te""#);
-        assert_eq!(
-            requests(&[tool(&old_cut)]),
-            [Seen::Cut {
-                id: ID.into(),
-                sig: None
-            }]
-        );
-        // Not a request: no id, an id that doesn't match, a pending call, a tail that isn't
-        // the command's JSON (a log line), a signature cut short.
-        assert!(requests(&[tool(r#""FLOTILLA hello world""#)]).is_empty());
-        let other = format!(
-            r#""FLOTILLA {ID} {SIG} {{\"op\":\"cancel\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"to\":\"x\"}}""#
-        );
-        assert!(requests(&[tool(&other)]).is_empty());
-        let mut pending = tool(&format!(
-            r#""FLOTILLA {ID} {SIG} {{\"op\":\"cancel\",\"id\":\"{ID}\",\"to\":\"x\"}}""#
-        ));
-        pending.pending = true;
-        assert!(requests(&[pending]).is_empty());
-        assert!(
-            requests(&[tool(&format!(r#""FLOTILLA {ID} {SIG} started the build""#))]).is_empty()
-        );
-        assert!(requests(&[tool(&format!(r#""FLOTILLA {ID} {}""#, &SIG[..20]))]).is_empty());
     }
 
     #[test]

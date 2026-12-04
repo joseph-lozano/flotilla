@@ -160,7 +160,7 @@ fn events_page_like_boat_and_survive_a_restart() {
         sandbox_id: "bx_1".into(),
         repo: Some("flotilla".into()),
     };
-    let conv = a.new_conv(vm, "claude-code").unwrap();
+    let conv = a.new_conv(vm, "claude-code", false).unwrap();
     let conv_id = {
         let mut c = conv.lock().unwrap();
         for i in 0..5 {
@@ -218,7 +218,7 @@ fn events_page_like_boat_and_survive_a_restart() {
 fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let conv = a.new_conv(ThreadVm::default(), "claude-code").unwrap();
+    let conv = a.new_conv(ThreadVm::default(), "claude-code", false).unwrap();
     let (conv_id, prompt_id) = {
         let mut c = conv.lock().unwrap();
         let ts = c.stamp();
@@ -240,7 +240,7 @@ fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
 fn no_running_turn_to_steer_or_unknown_conversation() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let conv = a.new_conv(ThreadVm::default(), "claude-code").unwrap();
+    let conv = a.new_conv(ThreadVm::default(), "claude-code", false).unwrap();
     let id = conv.lock().unwrap().id.clone();
     assert!(a.steer(&id, "and also").unwrap_err().is("no_running_turn"));
     assert!(
@@ -267,4 +267,254 @@ fn only_the_agents_that_run_on_the_server_are_offered() {
         offered.as_object().unwrap().keys().collect::<Vec<_>>(),
         ["claude-code"]
     );
+}
+
+/// What an agent's turn may call, for a thread: its tools, and the requests they keep.
+fn session(hand_offs: bool) -> mcp::Session {
+    mcp::Session {
+        vm: ThreadVm {
+            thread_id: "t1".into(),
+            sandbox_id: "bx_1".into(),
+            repo: None,
+        },
+        turn: "server-c.p1".into(),
+        hand_offs,
+    }
+}
+
+/// A `tools/call` as Claude Code sends it, naming its tool call in `_meta`.
+fn call(
+    tools: &tools::Tools,
+    session: &mcp::Session,
+    name: &str,
+    args: Value,
+    use_id: &str,
+) -> (String, bool) {
+    let m = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+        "name": name, "arguments": args, "_meta": {"claudecode/toolUseId": use_id}}});
+    let a = mcp::answer(&m, session, tools).unwrap();
+    (
+        a.pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string(),
+        a.pointer("/result/isError").and_then(Value::as_bool) == Some(true),
+    )
+}
+
+fn with_tools() -> (Tmp, Arc<ServerAgents>, tools::Tools) {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let t = tools::Tools::new(a.boat.clone(), a.db.clone(), a.requests.clone());
+    (dir, a, t)
+}
+
+/// Each hand-off tool, and `ask`, keeps the request it makes (with an id of its own), for the
+/// thread and the turn its token is for, with the call that made it, and answers at once with
+/// what the `flotilla` command printed.
+#[test]
+fn hand_off_tools_make_requests() {
+    use crate::orchestrate::Request;
+    let (_dir, a, tools) = with_tools();
+    let s = session(true);
+    let (said, err) = call(
+        &tools,
+        &s,
+        "delegate",
+        json!({"task": "Add tests\n", "title": "Tests", "agent": "claude-code", "model": "opus"}),
+        "toolu_1",
+    );
+    assert!(!err, "{said}");
+    let (said_agent, _) = call(&tools, &s, "agent", json!({"task": "Review it"}), "toolu_2");
+    let (said_message, _) = call(
+        &tools,
+        &s,
+        "message",
+        json!({"to": "c1", "text": "and the docs"}),
+        "toolu_3",
+    );
+    let (said_cancel, _) = call(&tools, &s, "cancel", json!({"to": "c1"}), "toolu_4");
+    let (said_ask, err) = call(
+        &tools,
+        &s,
+        "ask",
+        json!({"questions": [{"header": "Name", "question": "Which name?",
+            "options": ["alpha  (recommended)", {"label": "beta", "description": "the\nsecond"}],
+            "multiSelect": true}]}),
+        "toolu_5",
+    );
+    assert!(!err, "{said_ask}");
+    let made = a.take_requests();
+    assert_eq!(made.len(), 5);
+    assert!(a.take_requests().is_empty(), "taken once");
+    for (r, call) in made.iter().zip(["toolu_1", "toolu_2", "toolu_3", "toolu_4", "toolu_5"]) {
+        assert_eq!(
+            (r.thread_id.as_str(), r.turn.as_str(), r.call.as_deref()),
+            ("t1", "server-c.p1", Some(call))
+        );
+        assert!(uuid::Uuid::parse_str(r.request.id()).is_ok());
+        assert!(r.at > 0);
+    }
+    let Request::Delegate {
+        id,
+        agent,
+        model,
+        title,
+        task,
+    } = &made[0].request
+    else {
+        panic!("{:?}", made[0])
+    };
+    assert_eq!(
+        (agent.as_str(), model.as_str(), title.as_str(), task.as_str()),
+        ("claude-code", "opus", "Tests", "Add tests")
+    );
+    assert_eq!(said, crate::orchestrate::started_text("delegate", id));
+    assert!(said.contains("new message starting with [flotilla]"));
+    let Request::Agent { id, agent, task, .. } = &made[1].request else {
+        panic!("{:?}", made[1])
+    };
+    assert_eq!((agent.as_str(), task.as_str()), ("", "Review it"));
+    assert_eq!(said_agent, crate::orchestrate::started_text("agent", id));
+    assert!(matches!(&made[2].request,
+        Request::Message { to, text, .. } if to == "c1" && text == "and the docs"));
+    assert!(said_message.starts_with("Sent to c1."));
+    assert!(matches!(&made[3].request, Request::Cancel { to, .. } if to == "c1"));
+    assert_eq!(said_cancel, "Stopping c1.");
+    let Request::Ask { questions, .. } = &made[4].request else {
+        panic!("{:?}", made[4])
+    };
+    assert_eq!(questions.len(), 1);
+    let q = &questions[0];
+    assert_eq!(
+        (q.header.as_deref(), q.question.as_str(), q.multi),
+        (Some("Name"), "Which name?", true)
+    );
+    assert_eq!(
+        q.options
+            .iter()
+            .map(|o| (o.label.as_str(), o.description.as_deref()))
+            .collect::<Vec<_>>(),
+        [("alpha (recommended)", None), ("beta", Some("the second"))]
+    );
+    assert!(said_ask.contains("End your turn now"));
+}
+
+/// What a request can't be made with is said to the agent at once, and nothing is kept: no
+/// task, an agent that can't run here, questions past the limits.
+#[test]
+fn a_request_that_doesnt_hold_is_refused_at_once() {
+    let (_dir, a, tools) = with_tools();
+    let s = session(true);
+    for (name, args, why) in [
+        ("delegate", json!({"task": "  "}), "task is required"),
+        (
+            "agent",
+            json!({"task": "Review", "agent": "codex"}),
+            "codex can't run on this server yet",
+        ),
+        ("message", json!({"to": "c1"}), "to and text are required"),
+        ("cancel", json!({}), "to is required"),
+        (
+            "ask",
+            json!({"questions": [{"question": "Only one?", "options": ["a"]}]}),
+            "needs 2 to 4 options, not 1",
+        ),
+        ("ask", json!({}), "questions is required"),
+    ] {
+        let (said, err) = call(&tools, &s, name, args, "toolu_1");
+        assert!(err && said.contains(why), "{name}: {said}");
+    }
+    assert!(a.take_requests().is_empty());
+}
+
+/// An agent another one started in the thread's VM does its task itself: it isn't given the
+/// hand-off tools or `ask`, and can't call them.
+#[test]
+fn an_agent_in_the_vm_has_no_hand_off_tools() {
+    let (_dir, a, tools) = with_tools();
+    let names = |hand_offs: bool| -> Vec<String> {
+        let m = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        mcp::answer(&m, &session(hand_offs), &tools).unwrap()["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let all = names(true);
+    for t in ["agent", "delegate", "message", "cancel", "ask", "vm_bash"] {
+        assert!(all.iter().any(|n| n == t), "{t}: {all:?}");
+    }
+    let side = names(false);
+    assert!(side.iter().any(|n| n == "vm_bash"));
+    for t in ["agent", "delegate", "message", "cancel", "ask"] {
+        assert!(!side.iter().any(|n| n == t), "{t}: {side:?}");
+        let (said, err) = call(&tools, &session(false), t, json!({"task": "x"}), "toolu_1");
+        assert!(err && said.contains("no tool called"), "{said}");
+    }
+    assert!(a.take_requests().is_empty());
+}
+
+/// Each request made wakes whoever asked to know (the engine), with its thread.
+#[test]
+fn a_request_wakes_the_engine() {
+    let (_dir, a, tools) = with_tools();
+    let woken = Arc::new(Mutex::new(Vec::new()));
+    let w = woken.clone();
+    a.on_request(move |t| w.lock().unwrap().push(t.to_string()));
+    call(&tools, &session(true), "cancel", json!({"to": "c1"}), "toolu_1");
+    assert_eq!(*woken.lock().unwrap(), ["t1"]);
+}
+
+/// A turn on the server with the stand-in for Claude Code tests run: it answers, and ends.
+/// An agent started in the VM gets a conversation of its own, kept as one.
+fn wait_done(a: &ServerAgents, prompt_id: &str) -> String {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let run = a.prompt_status(prompt_id).unwrap();
+        if run.done || Instant::now() > until {
+            return run.status;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn tests_run_a_stand_in_for_claude_code() {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: None,
+    };
+    let req = PromptRequest {
+        provider: "claude-code",
+        model: "haiku",
+        reasoning_effort: None,
+        fast: false,
+        conversation_id: None,
+        prompt: "Say \"hi\"",
+        attachments: &[],
+    };
+    let main = a.prompt(vm.clone(), &req).unwrap();
+    let side = a.prompt_side(vm, &req).unwrap();
+    assert_ne!(main.conversation_id, side.conversation_id);
+    for r in [&main, &side] {
+        assert_eq!(wait_done(&a, &r.prompt_id), "finished");
+        let EventsPage::Page { events, .. } =
+            a.events_page(&r.conversation_id, None, 50, None).unwrap()
+        else {
+            panic!("a page")
+        };
+        assert!(
+            events
+                .iter()
+                .any(|e| e.data["content"] == "Answered: Say \"hi\""),
+            "{events:?}"
+        );
+    }
+    let side_of = |id: &str| a.conv(id).unwrap().lock().unwrap().meta.side;
+    assert!(!side_of(&main.conversation_id) && side_of(&side.conversation_id));
 }

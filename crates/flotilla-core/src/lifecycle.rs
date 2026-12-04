@@ -279,7 +279,6 @@ pub fn begin_thread(
         thread.branch = Some(store.claim_branch(&id, p, |taken| unique_branch(&base, "", taken))?);
     }
     store.mark_viewed(&id)?;
-    crate::orchestrate::seen_from_start(store, &id)?;
     if let Some(parent) = &req.parent {
         crate::orchestrate::set_parent(store, &id, parent)?;
     }
@@ -798,6 +797,19 @@ impl Core {
         self.store
             .path()
             .map(|db| crate::server_agents::shared(db, &self.boat))
+    }
+
+    /// The thread and its VM (`sandbox_id`), as an agent on the server works in it.
+    pub fn thread_vm(&self, t: &Thread, sandbox_id: &str) -> crate::server_agents::ThreadVm {
+        crate::server_agents::ThreadVm {
+            thread_id: t.id.clone(),
+            sandbox_id: sandbox_id.to_string(),
+            repo: t
+                .repo_project_id
+                .as_deref()
+                .and_then(|p| self.store.project(p).ok().flatten())
+                .map(|p| p.dir().to_string()),
+        }
     }
 
     /// Whether this thread's agent runs on the server: its conversation does, or (for its
@@ -1988,15 +2000,7 @@ impl Core {
         };
         let sandbox_id = Self::sandbox_id(&t)?;
         let server = on_server.then(|| self.server_agents()).flatten();
-        let vm = crate::server_agents::ThreadVm {
-            thread_id: thread_id.to_string(),
-            sandbox_id: sandbox_id.clone(),
-            repo: t
-                .repo_project_id
-                .as_deref()
-                .and_then(|p| self.store.project(p).ok().flatten())
-                .map(|p| p.dir().to_string()),
-        };
+        let vm = self.thread_vm(&t, &sandbox_id);
         // Without them the agent would run missing your instructions and skills: the prompt
         // waits for them (one more try, for a VM still settling after it came up).
         if provision
@@ -2737,24 +2741,6 @@ mod tests {
         };
         let (t, _) = begin_thread(&store, &catalog, &req).unwrap();
         assert_eq!(t.branch.as_deref(), Some("release/2.0"));
-        // A thread started here: its agent's requests count however long Flotilla was closed.
-        assert_eq!(
-            crate::orchestrate::requests_since(&store, &t.id, Some(500)),
-            Some(0)
-        );
-        // One this database first saw later (rebuilt): only requests after the history it found.
-        assert_eq!(
-            crate::orchestrate::requests_since(&store, "seen-later", None),
-            None
-        );
-        assert_eq!(
-            crate::orchestrate::requests_since(&store, "seen-later", Some(500)),
-            Some(501)
-        );
-        assert_eq!(
-            crate::orchestrate::requests_since(&store, "seen-later", Some(900)),
-            Some(501)
-        );
         assert_eq!(base_branch(&store, &t.id, "main"), "next");
         // The first prompt shows its files while it's sending.
         assert_eq!(store.messages(&t.id).unwrap()[0].attachments, ["ci.log"]);

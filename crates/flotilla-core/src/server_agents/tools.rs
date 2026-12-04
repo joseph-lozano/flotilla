@@ -1,9 +1,13 @@
 //! The `flotilla` MCP server's tools. The `vm_*` tools run in the thread's VM, from its repo
 //! folder, through boat's exec API (for now: a runner in the VM will take this over), and
-//! `read_thread` reads another thread from the server's database.
+//! `read_thread` reads another thread from the server's database. The hand-off tools
+//! (`agent`, `delegate`, `message`, `cancel`) and `ask` only make a request, which the engine
+//! carries out ([`super::Requested`], `crate::orchestrate`); each answers at once.
 
-use super::ThreadVm;
+use super::mcp::Session;
+use super::{Requested, Requests, ThreadVm};
 use crate::boat::BoatClient;
+use crate::orchestrate::Request;
 use crate::setup::sh_quote;
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -68,8 +72,61 @@ fn n(args: &Value, k: &str) -> Option<u64> {
     args.get(k).and_then(Value::as_u64)
 }
 
-/// The tools, as `tools/list` gives them.
-pub fn list() -> Value {
+/// The tools, as `tools/list` gives them: with the hand-off tools and `ask`, or without.
+pub fn list(hand_offs: bool) -> Value {
+    let mut tools = vm_tools();
+    if hand_offs && let (Some(all), Value::Array(more)) = (tools.as_array_mut(), hand_off_tools())
+    {
+        all.extend(more);
+    }
+    tools
+}
+
+/// What `agent` and `delegate` take.
+fn start_schema() -> Value {
+    json!({"type": "object", "properties": {
+        "task": {"type": "string", "description": "The whole task: what to do, and what to report back. The other agent sees only this, so make it stand alone."},
+        "title": {"type": "string", "description": "A short title"},
+        "agent": {"type": "string", "description": "The agent to run: claude-code (the only one on this server for now). Default: yours."},
+        "model": {"type": "string", "description": "Its model's id. Default: yours (for your agent), else that agent's default."}},
+      "required": ["task"]})
+}
+
+fn hand_off_tools() -> Value {
+    let option = json!({"anyOf": [
+        {"type": "string"},
+        {"type": "object", "properties": {
+            "label": {"type": "string"},
+            "description": {"type": "string"}},
+         "required": ["label"]}]});
+    json!([
+        {"name": "agent", "description": "Start another agent in this same VM, working on these same files: a second opinion or review from another model, or parallel work that doesn't need ports, a database or a branch of its own. It returns at once with the agent's id; the agents you start in one turn answer together, in one message starting with [flotilla], once all of them have. Start several with one call each.",
+         "inputSchema": start_schema()},
+        {"name": "delegate", "description": "Start an agent in a VM of its own, with its own copy of the repo on its own branch: work that needs its own ports, database or checkout, or that runs long. It returns at once with the agent's id; its answer comes as a new message starting with [flotilla]. Ask it to commit and push its branch when you need its changes.",
+         "inputSchema": start_schema()},
+        {"name": "message", "description": "Send an agent you started (with agent or delegate) a follow-up. Its answer comes as a new message starting with [flotilla].",
+         "inputSchema": {"type": "object", "properties": {
+            "to": {"type": "string", "description": "The agent's id, as agent or delegate gave it"},
+            "text": {"type": "string"}},
+          "required": ["to", "text"]}},
+        {"name": "cancel", "description": "Stop an agent you started (with agent or delegate).",
+         "inputSchema": {"type": "object", "properties": {
+            "to": {"type": "string", "description": "The agent's id, as agent or delegate gave it"}},
+          "required": ["to"]}},
+        {"name": "ask", "description": "Ask the user to choose or confirm something before you go on: they get your question with its options in this thread, and on their phone. 1 to 3 questions, each with 2 to 4 options, the one you recommend first, and no \"Other\" (they can always write their own). Then end your turn, without asking it again in your reply: their answer comes as your next message.",
+         "inputSchema": {"type": "object", "properties": {
+            "questions": {"type": "array", "minItems": 1, "maxItems": crate::asks::MAX_QUESTIONS, "items": {
+                "type": "object", "properties": {
+                    "question": {"type": "string"},
+                    "header": {"type": "string", "description": "A short label above it"},
+                    "options": {"type": "array", "items": option},
+                    "multi": {"type": "boolean", "description": "The user may pick several"}},
+                "required": ["question", "options"]}}},
+          "required": ["questions"]}},
+    ])
+}
+
+fn vm_tools() -> Value {
     json!([
         {"name": "vm_bash", "description": "Run a shell command in the thread's VM, from the repo folder (bash -lc). Long builds and tests are fine: set timeout_seconds (up to 600). For a dev server or anything that keeps running, set background: true; its output goes to a log file you can read later.",
          "inputSchema": {"type": "object", "properties": {
@@ -115,14 +172,17 @@ pub fn list() -> Value {
 pub struct Tools {
     boat: BoatClient,
     db: PathBuf,
+    requests: std::sync::Arc<Requests>,
 }
 
 impl Tools {
-    pub fn new(boat: BoatClient, db: PathBuf) -> Tools {
-        Tools { boat, db }
+    pub fn new(boat: BoatClient, db: PathBuf, requests: std::sync::Arc<Requests>) -> Tools {
+        Tools { boat, db, requests }
     }
 
-    pub fn call(&self, vm: &ThreadVm, name: &str, args: &Value) -> Output {
+    /// Run tool `name` for `session`; `call` is the agent's id for the call, if it gave one.
+    pub fn call(&self, session: &Session, name: &str, args: &Value, call: Option<&str>) -> Output {
+        let vm = &session.vm;
         match name {
             "vm_bash" => self.bash(vm, args),
             "vm_read" => self.read(vm, args),
@@ -131,6 +191,21 @@ impl Tools {
             "vm_grep" => self.grep(vm, args),
             "vm_glob" => self.glob(vm, args),
             "read_thread" => self.read_thread(args),
+            "agent" | "delegate" | "message" | "cancel" | "ask" if session.hand_offs => {
+                match request(name, args) {
+                    Ok((request, said)) => {
+                        self.requests.push(Requested {
+                            thread_id: vm.thread_id.clone(),
+                            request,
+                            turn: session.turn.clone(),
+                            call: call.map(str::to_string),
+                            at: crate::util::now_ms(),
+                        });
+                        ok(said)
+                    }
+                    Err(why) => fail(why),
+                }
+            }
             other => fail(format!("There's no tool called {other}")),
         }
     }
@@ -428,6 +503,131 @@ impl Tools {
         }
         ok(clip(&out))
     }
+}
+
+/// The request a hand-off tool or `ask` makes (with a new id), and what the tool answers; or why
+/// not, for the agent to put right.
+pub fn request(name: &str, args: &Value) -> Result<(Request, String), String> {
+    use crate::orchestrate as orch;
+    let id = uuid::Uuid::new_v4().to_string();
+    let text = |k: &str| s(args, k).map(str::trim).unwrap_or("").to_string();
+    match name {
+        "agent" | "delegate" => {
+            let task = s(args, "task").unwrap_or("").trim_end().to_string();
+            if task.trim().is_empty() {
+                return Err("task is required: the whole task, for an agent that sees only it".into());
+            }
+            let agent = text("agent");
+            if !agent.is_empty() && !super::supports(&agent) {
+                return Err(format!(
+                    "{agent} can't run on this server yet: only claude-code can (leave agent out for your own)"
+                ));
+            }
+            let (model, title) = (text("model"), text("title"));
+            let said = orch::started_text(name, &id);
+            let request = if name == "agent" {
+                Request::Agent { id, agent, model, title, task }
+            } else {
+                Request::Delegate { id, agent, model, title, task }
+            };
+            Ok((request, said))
+        }
+        "message" => {
+            let (to, body) = (text("to"), s(args, "text").unwrap_or("").to_string());
+            if to.is_empty() || body.trim().is_empty() {
+                return Err("to and text are required".into());
+            }
+            let said = format!(
+                "Sent to {to}. Its answer will arrive here as a new message starting with [flotilla]."
+            );
+            Ok((Request::Message { id, to, text: body }, said))
+        }
+        "cancel" => {
+            let to = text("to");
+            if to.is_empty() {
+                return Err("to is required: the id of the agent to stop".into());
+            }
+            let said = format!("Stopping {to}.");
+            Ok((Request::Cancel { id, to }, said))
+        }
+        "ask" => {
+            let questions = crate::asks::checked(questions(args)?)?;
+            Ok((Request::Ask { id, questions }, ASKED.to_string()))
+        }
+        other => Err(format!("There's no tool called {other}")),
+    }
+}
+
+/// What `ask` answers.
+const ASKED: &str = "Asked: the user sees your question and its options in this conversation, and on their phone. End your turn now. Don't repeat or reword the question or its options in your reply (they'd see it twice): a few words at most, like \"Waiting for your answer.\" Don't answer it yourself or go on as if they had: their answer comes as your next message.";
+
+/// `ask`'s questions, as its schema has them or close to it (as Claude Code's and Codex's own
+/// ask tools take them): checked after (`crate::asks::checked`).
+fn questions(args: &Value) -> Result<Vec<flotilla_proto::ask::Question>, String> {
+    use flotilla_proto::ask::{Choice, Question};
+    let one_line = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let given = match args.get("questions") {
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
+        Some(v) => v.clone(),
+        None if args.get("question").is_some() => json!([args]),
+        None => Value::Null,
+    };
+    let Value::Array(given) = given else {
+        return Err("questions is required: a list of 1 to 3 questions".into());
+    };
+    Ok(given
+        .iter()
+        .map(|q| match q {
+            Value::String(text) => Question {
+                header: None,
+                question: text.trim().to_string(),
+                options: Vec::new(),
+                multi: false,
+            },
+            q => {
+                let first = |keys: &[&str]| keys.iter().find_map(|k| q.get(*k));
+                let options = q
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|os| {
+                        os.iter()
+                            .map(|o| match o {
+                                Value::String(label) => Choice {
+                                    label: one_line(Some(&json!(label))),
+                                    description: None,
+                                },
+                                o => Choice {
+                                    label: one_line(
+                                        ["label", "title", "value"].iter().find_map(|k| o.get(*k)),
+                                    ),
+                                    description: Some(one_line(o.get("description")))
+                                        .filter(|d| !d.is_empty()),
+                                },
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Question {
+                    header: Some(one_line(q.get("header"))).filter(|h| !h.is_empty()),
+                    question: first(&["question", "title", "text"])
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
+                    options,
+                    multi: first(&["multi", "multiSelect", "multi_select", "multiple"])
+                        .and_then(Value::as_bool)
+                        == Some(true),
+                }
+            }
+        })
+        .collect())
 }
 
 /// The repo's own instructions for agents (`AGENTS.md`, `CLAUDE.md`), read from the VM.

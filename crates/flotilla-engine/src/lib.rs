@@ -26,19 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-/// A request line seen in a thread's tool output, to carry out: the thread, its id, what the
-/// check made of it, the turn it counts toward (`batch`), and the call that printed it.
-struct Todo {
-    thread: String,
-    rid: String,
-    checked: flotilla_core::orchestrate::Checked,
-    batch: String,
-    turn: Option<String>,
-    at: Option<i64>,
-    call: Option<String>,
-}
-
-/// The call that printed a request: its turn (boat's task id), when (boat's time), its id.
+/// The tool call that made a request: its turn (the prompt's id), when, its id.
 #[derive(Default)]
 struct Called {
     turn: Option<String>,
@@ -87,12 +75,6 @@ const SIDE_EVERY: Duration = Duration::from_secs(3);
 const SIDE_PAGES: usize = 10;
 /// A batch's answers whose send failed are sent again after this.
 const SIDE_RETRY: Duration = Duration::from_secs(30);
-/// Requests cut short read back from their VMs' copies at most this many at once (each one
-/// an exec), and for at most this long each: the rest wait for the next poll.
-const COPY_READS: usize = 3;
-const COPY_READ_SECS: u32 = 10;
-/// Request lines a thread's VM didn't sign are noted in the log once each, up to this many.
-const FORGED_NOTED: usize = 1000;
 /// A kept message that didn't reach its thread is sent again after this, then twice as long
 /// each time, up to the most.
 const TELL_RETRY: Duration = Duration::from_secs(30);
@@ -954,10 +936,6 @@ struct Poller {
     side_reported: HashMap<(String, String), Instant>,
     /// An agent's read that ran past `SIDE_PAGES`, to go on from.
     side_pages: HashMap<String, flotilla_core::side::Reading>,
-    /// Threads with requests still to read back from their VMs (past `COPY_READS`).
-    orchestrate_again: std::collections::HashSet<String>,
-    /// Request lines a thread's VM didn't sign, noted in the log: (thread, request id).
-    forged: std::collections::HashSet<(String, String)>,
     /// The kept message (its id) last sent to each thread (`send_held`), how many times, and
     /// when: one that didn't go is tried again later and later.
     tell_tried: HashMap<String, (String, u32, Instant)>,
@@ -996,8 +974,6 @@ impl Poller {
             side_read: HashMap::new(),
             side_pages: HashMap::new(),
             side_reported: HashMap::new(),
-            orchestrate_again: Default::default(),
-            forged: Default::default(),
             tell_tried: HashMap::new(),
         }
     }
@@ -1052,6 +1028,14 @@ impl Poller {
     fn run(mut self, rx: mpsc::Receiver<Cmd>) {
         if let Some(core) = self.core() {
             let _ = flotilla_core::orchestrate::forget_unowned_requests(&core.store);
+            // An agent's request (a hand-off, a question) is carried out at once, not on the
+            // next tick: the poll of its thread takes it.
+            if let Some(server) = core.server_agents() {
+                let poke = self.actions.poke.clone();
+                server.on_request(move |thread| {
+                    let _ = poke.send(Cmd::PollNow(thread.to_string()));
+                });
+            }
         }
         self.refresh_catalog();
         self.full_sync();
@@ -1225,12 +1209,7 @@ impl Poller {
                 }
             }
         }
-        for id in std::mem::take(&mut self.orchestrate_again) {
-            if !grew.contains(&id) {
-                grew.push(id);
-            }
-        }
-        changes.merge(self.orchestrate(&grew));
+        changes.merge(self.orchestrate());
         for id in finished {
             self.turn_finished(id);
         }
@@ -1302,10 +1281,10 @@ impl Poller {
             Ok(report) => {
                 self.status.error = report.errors.first().cloned();
                 self.emit(Event::Status(self.status.clone()));
-                // What it read may hold hand-off requests, or a child's answer. (A full sync
+                // Requests the agents made meanwhile, and a child's answer it read. (A full sync
                 // changes everything anyway.)
                 let synced: Vec<String> = report.synced.iter().cloned().collect();
-                self.orchestrate(&synced);
+                self.orchestrate();
                 for id in report.finished {
                     self.turn_finished(id);
                 }
@@ -1354,141 +1333,43 @@ impl Poller {
         let _ = self.summaries.send(SumJob::Reply(id));
     }
 
-    /// Carry out the hand-off requests (`flotilla delegate`, `agent`, `message`, `cancel`) in
-    /// the tool output of threads whose messages just changed: only those the thread's VM signed
-    /// (see `flotilla_core::orchestrate`), each once, within the limits on what one thread may
-    /// start. One from a while ago (a rebuilt database reading old turns) is left alone. Returns
-    /// the threads it added; what else it starts says so itself.
-    fn orchestrate(&mut self, ids: &[String]) -> Changes {
-        use flotilla_core::orchestrate::{self as orch, Checked};
-        let Some(core) = self.core() else {
-            return Changes::default();
-        };
-        let store = &core.store;
-        let mut todo: Vec<Todo> = Vec::new();
-        let mut forged = Vec::new();
-        for id in ids {
-            let Ok(messages) = store.messages(id) else {
-                continue;
-            };
-            let Some(since) =
-                orch::requests_since(store, id, messages.iter().filter_map(|m| m.timestamp).max())
-            else {
-                continue;
-            };
-            let key = orch::key(store, id);
-            // Each with the turn it came in: the agents started in one turn answer together. A
-            // message boat gave no turn counts toward the one before it (else the thread's own),
-            // so a turn's limits hold however boat reports it.
-            let mut turn: Option<String> = None;
-            for m in messages.iter() {
-                if m.task_id.is_some() {
-                    turn = m.task_id.clone();
-                }
-                if m.timestamp.is_some_and(|t| t < since) {
-                    continue;
-                }
-                for seen in orch::requests(std::slice::from_ref(m)) {
-                    let rid = seen.id().to_string();
-                    let checked = orch::check(key.as_deref(), &seen);
-                    if checked == Checked::Forged {
-                        forged.push((id.clone(), rid, seen.sig().is_some()));
-                        continue;
-                    }
-                    if orch::handled(store, id, &rid).ok().flatten().is_some()
-                        || store.thread(&rid).ok().flatten().is_some()
-                        || todo.iter().any(|t| t.thread == *id && t.rid == rid)
-                    {
-                        continue;
-                    }
-                    let batch = turn.clone().unwrap_or_else(|| id.clone());
-                    todo.push(Todo {
-                        thread: id.clone(),
-                        rid,
-                        checked,
-                        batch,
-                        turn: m.task_id.clone(),
-                        at: m.timestamp,
-                        call: m.tool_id.clone(),
-                    });
-                }
-            }
-        }
-        // Not the thread's own: never carried out, and noted once (an unsigned line, as every
-        // request was before they were signed, only when asked to log).
-        for (thread, rid, signed) in forged {
-            if self.forged.len() < FORGED_NOTED
-                && self.forged.insert((thread.clone(), rid.clone()))
-                && (signed || std::env::var_os("FLOTILLA_LOG").is_some())
-            {
-                eprintln!(
-                    "[orchestrate] {thread}: ignored a hand-off line its VM didn't sign ({rid})"
-                );
-            }
-        }
+    /// Carry out the requests the agents on the server made with their tools (`delegate`,
+    /// `agent`, `message`, `cancel`, `ask`; see `flotilla_core::server_agents`), whatever thread
+    /// they're for: each once, within the limits on what one thread and one turn may start.
+    /// Returns the threads it added; what else it starts says so itself.
+    fn orchestrate(&mut self) -> Changes {
+        use flotilla_core::orchestrate::{self as orch, Request};
         let mut added = Changes::default();
-        let mut reads = 0;
-        for Todo {
-            thread: parent,
-            rid,
-            checked,
-            batch,
-            turn,
-            at,
-            call,
-        } in todo
-        {
+        let Some(server) = self.core().and_then(|c| c.server_agents()) else {
+            return added;
+        };
+        for r in server.take_requests() {
             let Some(core) = self.core() else {
                 return added;
             };
             let store = &core.store;
-            let request = match checked {
-                Checked::Genuine(r) => Some(r),
-                // Cut short in boat's events: read the copy the command kept in the VM, a few at
-                // a time.
-                Checked::ReadCopy(_) if reads >= COPY_READS => {
-                    self.orchestrate_again.insert(parent);
-                    continue;
-                }
-                Checked::ReadCopy(_) => {
-                    reads += 1;
-                    let key = orch::key(store, &parent);
-                    store
-                        .thread(&parent)
-                        .ok()
-                        .flatten()
-                        .and_then(|t| t.sandbox_id)
-                        .zip(key)
-                        .and_then(|(sb, key)| {
-                            let out = core
-                                .boat
-                                .exec(&sb, &orch::read_copy_command(&rid), None, COPY_READ_SECS)
-                                .ok()?;
-                            orch::from_copy(&key, &rid, &out.stdout)
-                        })
-                }
-                Checked::Forged => None,
-            };
-            let outcome = match request {
-                // Its asker would wait for good: say so (as often as its turn may be told), so
-                // it can ask again.
-                None => {
-                    let tell =
-                        orch::this_turn(store, &parent, &batch).map_or_else(|r| r.tell, |()| true);
-                    if tell {
-                        self.tell(&parent, orch::unreadable_text(&rid));
-                    }
-                    "unreadable".to_string()
-                }
-                Some(orch::Request::Ask { id, questions }) => self.ask_user(
+            let (parent, rid) = (r.thread_id, r.request.id().to_string());
+            if orch::handled(store, &parent, &rid).ok().flatten().is_some()
+                || store.thread(&rid).ok().flatten().is_some()
+            {
+                continue;
+            }
+            // The agents started in one turn answer together, and a turn starts so many.
+            let batch = r.turn;
+            let outcome = match r.request {
+                Request::Ask { id, questions } => self.ask_user(
                     &parent,
                     &batch,
                     &id,
                     questions,
-                    Called { turn, at, call },
+                    Called {
+                        turn: Some(batch.clone()),
+                        at: Some(r.at),
+                        call: r.call,
+                    },
                     &mut added,
                 ),
-                Some(r) => self.carry_out(&parent, &batch, r, &mut added),
+                request => self.carry_out(&parent, &batch, request, &mut added),
             };
             if std::env::var_os("FLOTILLA_LOG").is_some() {
                 eprintln!("[orchestrate] {parent}: {rid} → {outcome}");
@@ -1639,7 +1520,7 @@ impl Poller {
                 self.side_follow_up(parent, &to, &text, batch)
             }
             Request::Cancel { to, .. } if side_of(store, parent, &to).is_some() => {
-                // One that has answered has nothing to stop. Off the poll loop: boat may take
+                // One that has answered has nothing to stop. Off the poll loop: it may take
                 // its time.
                 let side = side_of(store, parent, &to).filter(|s| s.running());
                 let sandbox = store
@@ -1647,13 +1528,11 @@ impl Poller {
                     .ok()
                     .flatten()
                     .and_then(|t| t.sandbox_id);
-                if let (Some(s), Some(sb)) = (side.and_then(|s| s.conversation), sandbox) {
-                    let boat = core.boat.clone();
+                if let (Some(conv), Some(sb)) = (side.and_then(|s| s.conversation), sandbox) {
+                    let (boat, server) = (core.boat.clone(), core.server_agents());
                     let _ = std::thread::Builder::new()
                         .name("flotilla-cancel".into())
-                        .spawn(move || {
-                            let _ = boat.interrupt(&sb, &s);
-                        });
+                        .spawn(move || interrupt_side(&boat, server.as_deref(), &sb, &conv));
                 }
                 "cancelled".to_string()
             }
@@ -1691,7 +1570,7 @@ impl Poller {
         }
     }
 
-    /// A question for the user from `parent`'s agent (`flotilla ask`), made in turn `batch` by
+    /// A question for the user from `parent`'s agent (its `ask` tool), made in turn `batch` by
     /// the call `called`: kept with the questions Codex asks (`flotilla_core::asks`), so it
     /// shows, counts as news and is answered the same way. One that doesn't check, or past what
     /// one turn may ask, is left unasked. Returns what became of it.
@@ -1944,6 +1823,10 @@ impl Poller {
         } else {
             agent.to_string()
         };
+        // Every agent runs on the server, and only these can.
+        if !flotilla_core::server_agents::supports(&provider) {
+            return Err(format!("{provider} can't run on the server yet"));
+        }
         if !model.is_empty() {
             return Ok((provider, model.to_string()));
         }
@@ -1971,8 +1854,8 @@ impl Poller {
         Ok((provider, model))
     }
 
-    /// Start an agent a `flotilla agent` asked for: another conversation in the asking thread's
-    /// VM. Returns what became of the request.
+    /// Start an agent an `agent` request asked for: another conversation on the server, its
+    /// tools in the asking thread's VM. Returns what became of the request.
     #[allow(clippy::too_many_arguments)]
     fn start_side(
         &mut self,
@@ -2019,13 +1902,13 @@ impl Poller {
             ended_ms: None,
             reported: false,
         };
-        let sent = match (&picked, &p.sandbox_id) {
-            (Err(e), _) => Err(e.clone()),
-            (_, None) => Err("the thread has no VM".to_string()),
-            (Ok((provider, model)), Some(sb)) => core
-                .boat
-                .prompt(
-                    sb,
+        let sent = match (&picked, &p.sandbox_id, core.server_agents()) {
+            (Err(e), _, _) => Err(e.clone()),
+            (_, None, _) => Err("the thread has no VM".to_string()),
+            (_, _, None) => Err("agents can't run on this server".to_string()),
+            (Ok((provider, model)), Some(sb), Some(server)) => server
+                .prompt_side(
+                    core.thread_vm(&p, sb),
                     &flotilla_core::boat::PromptRequest {
                         provider,
                         model,
@@ -2063,25 +1946,26 @@ impl Poller {
             return "failed".into();
         };
         let store = &core.store;
-        let (Some(mut s), Some(sb)) = (
-            side_of(store, parent, id),
-            store
-                .thread(parent)
-                .ok()
-                .flatten()
-                .and_then(|t| t.sandbox_id),
-        ) else {
+        let (Some(mut s), Some(t)) = (side_of(store, parent, id), store.thread(parent).ok().flatten())
+        else {
             return "refused".into();
         };
-        let Some(conv) = s.conversation.clone() else {
+        let (Some(conv), Some(sb)) = (s.conversation.clone(), t.sandbox_id.clone()) else {
             return "refused".into();
         };
         // Its last answer goes back first: a follow-up now would take its place.
         if s.running() || !s.reported {
             return "refused: it hasn't answered yet".into();
         }
-        let sent = core.boat.prompt(
-            &sb,
+        // One started in the VM before agents ran on the server can't carry on.
+        let Some(server) = core
+            .server_agents()
+            .filter(|_| flotilla_core::server_agents::owns(&conv))
+        else {
+            return "refused: it ran before agents ran on the server".into();
+        };
+        let sent = server.prompt(
+            core.thread_vm(&t, &sb),
             &flotilla_core::boat::PromptRequest {
                 provider: &s.provider,
                 model: &s.model,
@@ -2137,6 +2021,9 @@ impl Poller {
                 Some(_) => None,
             };
             if let Some((status, why)) = ended {
+                if let Some(conv) = &s.conversation {
+                    stop_side_on_server(core.server_agents().as_deref(), conv);
+                }
                 s.status = status.into();
                 s.error = Some(why.into());
                 s.ended_ms = Some(now);
@@ -2146,15 +2033,20 @@ impl Poller {
                 changes.add_thread(&thread);
                 continue;
             }
-            // Its VM stopped: what boat kept of its conversation is all there is. What it
-            // answered there is its answer; still at work there (or boat can't say), it was cut
-            // off. (Stopping: read on until it's stopped.)
+            // Its VM stopped: what it answered by then is its answer; still at work (or with
+            // nothing to say), it was cut off, as its tools can't run. (Stopping: read on until
+            // it's stopped.)
             let stopped = t.as_ref().is_some_and(|t| t.state == ThreadState::Stopped);
             let before = s.clone();
+            let server = core.server_agents();
             let read = match (s.conversation.clone(), t.and_then(|t| t.sandbox_id)) {
                 (Some(conv), Some(sb)) => {
-                    flotilla_core::side::read_events(&mut reading, SIDE_PAGES, |c| {
-                        core.boat.events_page(&sb, &conv, c, 200, None)
+                    flotilla_core::side::read_events(&mut reading, SIDE_PAGES, |c| match &server {
+                        // One started in the VM before agents ran on the server: boat's.
+                        Some(server) if flotilla_core::server_agents::owns(&conv) => {
+                            server.events_page(&conv, c, 200, None)
+                        }
+                        _ => core.boat.events_page(&sb, &conv, c, 200, None),
                     })
                 }
                 _ if stopped => Ok(Some(Vec::new())),
@@ -2169,6 +2061,9 @@ impl Poller {
                 }
             }
             if stopped && s.running() {
+                if let Some(conv) = &s.conversation {
+                    stop_side_on_server(server.as_deref(), conv);
+                }
                 (s.status, s.error, s.latest, s.ended_ms) = (
                     "interrupted".into(),
                     Some("the VM stopped".into()),
@@ -4497,6 +4392,31 @@ impl ServicesWorker {
 }
 
 /// One of `thread`'s agents in its VM, by request id.
+/// Stop an agent in a thread's VM: on the server, or (started before agents ran there) boat's.
+fn interrupt_side(
+    boat: &BoatClient,
+    server: Option<&flotilla_core::server_agents::ServerAgents>,
+    sandbox: &str,
+    conv: &str,
+) {
+    match server {
+        Some(server) if flotilla_core::server_agents::owns(conv) => {
+            let _ = server.interrupt(conv);
+        }
+        _ => {
+            let _ = boat.interrupt(sandbox, conv);
+        }
+    }
+}
+
+/// An agent on the server whose thread's VM stopped or went: its tools can't run, so it stops
+/// too. (One on boat stopped with its VM.)
+fn stop_side_on_server(server: Option<&flotilla_core::server_agents::ServerAgents>, conv: &str) {
+    if let Some(server) = server.filter(|_| flotilla_core::server_agents::owns(conv)) {
+        let _ = server.interrupt(conv);
+    }
+}
+
 fn side_of(store: &Store, thread: &str, id: &str) -> Option<flotilla_core::side::Side> {
     flotilla_core::side::of(store, thread)
         .into_iter()
