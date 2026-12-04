@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// A schedule as a client sets it. `schedule.put` makes one, or replaces the one with its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ScheduleSpec {
     /// A UUID the client made: put again, it replaces the same one (a resend is harmless).
     pub id: String,
@@ -19,6 +20,7 @@ pub struct ScheduleSpec {
 
 /// Where each run's prompt goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
     /// A new thread each run, started as New thread starts one.
@@ -38,6 +40,7 @@ impl Target {
 
 /// What a new thread starts with: what New thread takes, less the prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Fresh {
     /// boat environment name or id (a project's own, for a project thread).
     pub environment: String,
@@ -55,6 +58,7 @@ pub struct Fresh {
 /// When it runs, in the schedule's zone, at most once a day (a one-off aside). Times of day
 /// are minutes after midnight; days are ISO weekdays, 1 (Monday) to 7 (Sunday).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum When {
     /// Once, at this moment (ms since the epoch).
@@ -92,6 +96,7 @@ impl When {
 
 /// A schedule as the server keeps it: what was set, and how its runs are going.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Schedule {
     pub id: String,
     pub prompt: String,
@@ -140,6 +145,7 @@ impl Schedule {
 
 /// One run, or one that didn't happen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Run {
     /// When it ran, or was due.
     pub at_ms: i64,
@@ -152,6 +158,7 @@ pub struct Run {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RunOutcome {
     /// Sent to its thread, or a thread started with it.
@@ -169,6 +176,7 @@ fn outcome_or_failed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RunOutcom
 
 /// Every schedule: those due soonest first, then paused ones, then one-offs done.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Schedules {
     pub schedules: Vec<Schedule>,
 }

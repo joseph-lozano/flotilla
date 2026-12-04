@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ThreadState {
     /// The row exists but the sandbox doesn't yet.
@@ -53,6 +54,7 @@ impl ThreadState {
 
 /// A boat environment (what a sandbox starts with). Threads with No project use the default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Environment {
     pub id: String,
     pub name: String,
@@ -61,6 +63,7 @@ pub struct Environment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Thread {
     pub id: String,
     pub environment_id: Option<String>,
@@ -99,6 +102,7 @@ impl Thread {
 /// A prompt or steer as it was typed and sent, with its files. Kept only by Flotilla (boat
 /// may rewrite a steered turn's prompt).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct SentPrompt {
     pub id: String,
     pub kind: String,
@@ -112,6 +116,7 @@ pub struct SentPrompt {
 
 /// Sidebar grouping: what the thread needs from the user right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Activity {
     /// A turn ended (or the thread errored) since it was last shown, or it was marked unread.
@@ -127,6 +132,7 @@ pub enum Activity {
 
 /// A thread's row in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ThreadSummary {
     pub thread: Thread,
     #[serde(deserialize_with = "crate::views::activity_or_idle")]
@@ -155,6 +161,7 @@ pub struct ThreadSummary {
 /// One row of a thread as shown: a prompt, steer, reply, tool call or notice, derived from
 /// boat's events and what was sent. Ordered by `seq`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Message {
     pub seq: i64,
     pub task_id: Option<String>,
@@ -197,6 +204,7 @@ pub struct Message {
 /// One event from `GET /sandboxes/{id}/events`, with its raw JSON kept verbatim. Streaming
 /// partials reach the client as these.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct RawEvent {
     pub id: String,
     pub kind: String,
@@ -320,6 +328,7 @@ impl RawEvent {
 /// A file to send with a prompt. The client uploads its bytes (`PUT /v1/blobs`) and the
 /// prompt is sent from that copy on the server: the server never reads a path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Attached {
     /// Where it is on the client that sent it: only that client opens it from here.
     pub path: PathBuf,
@@ -337,6 +346,7 @@ pub struct Attached {
 
 /// What a file holds, for the icon it shows with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Image,
@@ -386,6 +396,7 @@ impl Kind {
 
 /// How a starting thread is getting on, for its start card.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct StartStages {
     pub done: Vec<String>,
     pub current: Option<String>,
@@ -393,6 +404,7 @@ pub struct StartStages {
 
 /// A new thread to start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct NewThread {
     /// boat environment name or id (a project's own, for a project thread).
     pub environment: String,
@@ -428,6 +440,7 @@ pub struct NewThread {
 
 /// An existing branch to start a project thread on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct OnBranch {
     pub name: String,
     /// The branch it merges into: its pull request's base, else the default branch.
@@ -436,6 +449,7 @@ pub struct OnBranch {
 
 /// How a message went to boat: a new turn, or a steer of the running one (boat's id).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub enum Sent {
     Prompt(String),
     Steer(String),
@@ -443,6 +457,7 @@ pub enum Sent {
 
 /// A thread's subagents as its harness recorded them in the VM.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Lineage {
     #[serde(default)]
     pub subagents: Vec<Subagent>,
@@ -450,6 +465,7 @@ pub struct Lineage {
 
 /// One subagent, as its harness recorded it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Subagent {
     pub id: String,
     /// The call that started it, as boat shows it: Claude Code's Agent call, OpenCode's task
@@ -492,6 +508,7 @@ pub struct Subagent {
 /// What a composer offers after `/`, `$` or `@`: the skills and commands found in a thread's
 /// VM, and its repo's files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Mentions {
     /// Skills and commands found in the VM, each for one harness.
     #[serde(default)]
@@ -505,6 +522,7 @@ pub struct Mentions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Entry {
     /// `skill` or `command`.
     pub kind: String,
@@ -535,6 +553,7 @@ impl Entry {
 /// A preview link: `url` is a path on the service's preview (starting with `/`) or an
 /// absolute http(s) URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Link {
     pub title: String,
     pub url: String,
@@ -542,6 +561,7 @@ pub struct Link {
 
 /// One service in a thread's VM.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ServiceRun {
     pub name: String,
     pub port: u16,
@@ -576,6 +596,7 @@ impl ServiceRun {
 
 /// A thread's services, as last seen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ThreadServices {
     /// The VM they were started on: after a fork or a rebuild, none of them are running.
     pub sandbox: String,
@@ -588,6 +609,7 @@ pub struct ThreadServices {
 
 /// The last run of a hook (`.agents/resume`, `.agents/archive`) in a thread's VM.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct HookRun {
     pub sandbox: String,
     pub pid: i64,
@@ -608,6 +630,7 @@ pub struct HookRun {
 /// A setup script that failed while a thread started. The thread started anyway; its header
 /// says so.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ScriptFailure {
     /// The script, e.g. `npm install` or `.agents/setup`.
     pub label: String,
@@ -630,6 +653,7 @@ impl ScriptFailure {
 
 /// A skill: a folder with a SKILL.md, on the client that reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Skill {
     /// Its folder's name, which every harness can call it by.
     pub name: String,
@@ -640,6 +664,7 @@ pub struct Skill {
 /// A skill every agent gets: its folder, packed (a gzipped tar) on the client that added it
 /// and kept on the server, which copies it into each VM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct UserSkill {
     pub name: String,
     pub description: String,
@@ -658,6 +683,7 @@ pub struct UserSkill {
 /// What the sidebar shows of the account's limits: `(used, limit)` pairs, read leniently
 /// from boat's `/limits` (a field boat leaves out is just not shown).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Usage {
     /// VMs running, of how many may run at once.
     pub vms: Option<(i64, i64)>,
@@ -688,6 +714,7 @@ pub struct Usage {
 
 /// boat's extra starts: whether they're on, and this billing month's so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ExtraStarts {
     pub on: bool,
     /// Extra starts this month.

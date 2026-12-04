@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 /// How syncing with boat is going.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct SyncStatus {
     pub error: Option<String>,
     pub syncing: bool,
@@ -20,6 +21,7 @@ pub struct SyncStatus {
 
 /// Whether the engine (boat polling, actions, GitHub) is running.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EngineState {
     Running,
@@ -32,6 +34,7 @@ pub enum EngineState {
 /// The sidebar, and what the window around it needs: every thread's row, who handed whom
 /// work, the projects and environments, and how syncing, GitHub and the account are doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Sidebar {
     /// Every thread, newest activity first.
     pub threads: Vec<ThreadSummary>,
@@ -56,6 +59,7 @@ pub struct Sidebar {
 /// One thread: everything its page shows. `thread` is None when there's no such thread (it
 /// was deleted, or a `thread.new` hasn't written it yet).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ThreadDetail {
     pub id: String,
     pub thread: Option<Thread>,
@@ -100,6 +104,7 @@ pub struct ThreadDetail {
 
 /// A project thread's project, and where its branch stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ThreadProject {
     pub project: Project,
     /// How many commits its base is behind the default branch (for the base it has now).
@@ -111,6 +116,7 @@ pub struct ThreadProject {
 /// A thread another handed work to, or an agent it started in its own VM, as the card in the
 /// one that started it shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ChildCard {
     /// The child thread's id, or the agent's request id.
     pub id: String,
@@ -133,6 +139,7 @@ pub struct ChildCard {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChildState {
     Starting,
@@ -155,6 +162,7 @@ impl ChildState {
 
 /// One project: its settings page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ProjectDetail {
     pub id: String,
     /// None once it's removed.
@@ -168,6 +176,7 @@ pub struct ProjectDetail {
 
 /// Your settings, kept where the engine runs and the same on every client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Settings {
     /// Defaults for new threads, once chosen.
     pub defaults: Option<ThreadSettings>,
@@ -201,6 +210,7 @@ pub struct Settings {
 /// What `flotilla doctor` found where the engine runs. It checks at startup, now and then, and
 /// when asked (`doctor.run`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Doctor {
     /// The checks this version knows: one a newer server added is left out.
     #[serde(deserialize_with = "known_checks")]
@@ -238,6 +248,7 @@ impl Doctor {
 /// One check: how it went, what was found, and the commands that fix it, to run where the
 /// engine runs, in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Diagnosis {
     pub check: CheckOf,
     #[serde(deserialize_with = "health_or_warn")]
@@ -247,6 +258,7 @@ pub struct Diagnosis {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckOf {
     BoatKey,
@@ -288,6 +300,7 @@ impl CheckOf {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
     Ok,
@@ -300,6 +313,7 @@ pub enum Health {
 
 /// A project and its latest setup run, for Settings' list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ProjectRow {
     pub project: Project,
     pub last_run: Option<SetupRun>,
@@ -307,6 +321,7 @@ pub struct ProjectRow {
 
 /// How the last summary went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SummaryStatus {
     /// None has run yet.
@@ -319,12 +334,14 @@ pub enum SummaryStatus {
 /// The clients paired with the server, for Settings → Clients. Which of them is this one, a
 /// client knows from its own pairing (and `welcome.client`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Clients {
     /// Most recently seen first.
     pub clients: Vec<ClientRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ClientRow {
     pub id: String,
     pub name: String,
