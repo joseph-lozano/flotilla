@@ -54,6 +54,9 @@ struct FakeBoat {
     page_limit: Option<u32>,
     prompt_status_calls: RefCell<usize>,
     after_turns: RefCell<Vec<String>>,
+    /// Events boat filed in other conversations: only a sandbox-wide read sees them.
+    stray: RefCell<Vec<Value>>,
+    recent_calls: RefCell<usize>,
 }
 
 impl FakeBoat {
@@ -141,6 +144,30 @@ impl PollApi for FakeBoat {
                 retry_after_seconds: None,
             }))),
         }
+    }
+
+    fn recent_events_page(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: u32,
+    ) -> Result<EventsPage, BoatError> {
+        *self.recent_calls.borrow_mut() += 1;
+        let mut all = self.sorted();
+        all.extend(
+            self.stray
+                .borrow()
+                .iter()
+                .cloned()
+                .map(RawEvent::from_value),
+        );
+        all.sort_by(|a, b| (b.timestamp, &b.id).cmp(&(a.timestamp, &a.id)));
+        Ok(EventsPage::Page {
+            events: all,
+            next_cursor: None,
+            has_more: false,
+            etag: None,
+        })
     }
 
     fn after_turn(&self, _: &Store, thread_id: &str) -> flotilla_core::Result<()> {
@@ -1403,4 +1430,60 @@ fn an_answer_whose_message_never_went_lets_its_question_wait_again() {
         .find(|m| m.kind == asks::KIND)
         .unwrap();
     assert_eq!(ask.status.as_deref(), Some(asks::WAITING));
+}
+
+#[test]
+fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notice() {
+    let fake = FakeBoat::default();
+    let store = store_with_thread();
+    // Sent, then failed at once: boat has nothing in the thread's conversation, and says why
+    // in another one.
+    store
+        .insert_sent_prompt(THREAD, "t1", "prompt", "hello?")
+        .unwrap();
+    store.insert_turn(THREAD, "t1", "queued").unwrap();
+    fake.runs
+        .borrow_mut()
+        .insert("t1".into(), ("failed".into(), true));
+    fake.stray.borrow_mut().push(json!({
+        "id": "r1", "type": "response", "timestamp": flotilla_core::util::now_ms(),
+        "taskId": "t1", "conversationId": "elsewhere",
+        "data": {"content": "Your Claude subscription session has expired. Please re-authenticate Claude Code in Ascii settings and try again.", "model": null},
+    }));
+    // Someone else's reply in another conversation stays out.
+    fake.stray.borrow_mut().push(json!({
+        "id": "r2", "type": "response", "timestamp": flotilla_core::util::now_ms(),
+        "taskId": "side", "conversationId": "elsewhere", "data": {"content": "not ours", "model": "m"},
+    }));
+    let mut live = LiveState::default();
+    // Shown on the first poll that sees it failed, not after the grace.
+    let out = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
+    assert_eq!(out.settled_turns, vec!["t1".to_string()]);
+    assert!(!out.active);
+    let msgs = store.messages(THREAD).unwrap();
+    // What you sent stays, above why it failed, and boat got it.
+    let kinds: Vec<&str> = msgs.iter().map(|m| m.kind.as_str()).collect();
+    assert_eq!(kinds, ["prompt", "notice"]);
+    assert_eq!(msgs[0].text.as_deref(), Some("hello?"));
+    assert_eq!(msgs[0].status.as_deref(), Some("delivered"));
+    let notice = msgs.iter().find(|m| m.kind == "notice").expect("a notice");
+    assert_eq!(
+        notice.status.as_deref(),
+        Some(flotilla_core::normalize::SIGNIN_NOTICE)
+    );
+    assert!(notice.is_error);
+    assert!(notice.text.as_deref().unwrap().contains("re-authenticate"));
+    assert!(!msgs.iter().any(|m| m.text.as_deref() == Some("not ours")));
+    // The cursor stays on the thread's own conversation.
+    assert_eq!(store.cursor_event(THREAD).unwrap(), None);
+    // Looked for once, as the turn settled; a full read of the conversation keeps it.
+    poll_thread(&fake, &store, THREAD, &mut live).unwrap();
+    assert_eq!(*fake.recent_calls.borrow(), 1);
+    assert!(
+        store
+            .messages(THREAD)
+            .unwrap()
+            .iter()
+            .any(|m| m.kind == "notice")
+    );
 }
