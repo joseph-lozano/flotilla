@@ -52,6 +52,9 @@ pub fn mcp_config(url: &str, token: &str) -> String {
         "type": "http",
         "url": url,
         "headers": {"Authorization": format!("Bearer {token}")},
+        // A build or test run in the VM can be quiet for minutes: Claude Code would give up
+        // on a call that's said nothing for 5.
+        "timeout": 900_000,
     }}})
     .to_string()
 }
@@ -152,8 +155,10 @@ pub fn command(l: &Launch) -> Command {
     }
     c.env("CLAUDE_CONFIG_DIR", l.config_dir)
         .env("DISABLE_AUTOUPDATER", "1")
-        // A tool call in the VM can take minutes (a build, a test run).
-        .env("MCP_TOOL_TIMEOUT", "900000");
+        // A tool call in the VM can take minutes (a build, a test run), and waits for its
+        // answer: not moved to the background after 2.
+        .env("MCP_TOOL_TIMEOUT", "900000")
+        .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0");
     if let Some(t) = &l.token {
         c.env("CLAUDE_CODE_OAUTH_TOKEN", t);
     }
@@ -467,4 +472,21 @@ impl Turn {
         }
         out
     }
+}
+
+/// Claude Code's own settings for agents on the server (`settings.json` in its folder), kept
+/// as they must be: a skill's `` !`command` `` never runs (the repo's skills come from the VM,
+/// which the agent controls; without `Bash` it's refused anyway, and this keeps it so).
+pub fn ensure_settings(config_dir: &Path) {
+    let path = config_dir.join("settings.json");
+    let mut settings: serde_json::Map<String, Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if settings.get("disableSkillShellExecution") == Some(&Value::Bool(true)) {
+        return;
+    }
+    settings.insert("disableSkillShellExecution".into(), Value::Bool(true));
+    let _ = std::fs::create_dir_all(config_dir);
+    let _ = std::fs::write(&path, Value::Object(settings).to_string());
 }

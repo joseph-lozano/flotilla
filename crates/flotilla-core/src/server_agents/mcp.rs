@@ -220,7 +220,15 @@ pub(super) fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Valu
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": super::tools::list(session.hand_offs)})),
+        "tools/list" => {
+            // Every tool loaded up front, not behind Claude Code's tool search: they're the
+            // only tools it has.
+            let mut tools = super::tools::list(session.hand_offs);
+            for t in tools.as_array_mut().into_iter().flatten() {
+                t["_meta"] = json!({"anthropic/alwaysLoad": true});
+            }
+            Ok(json!({"tools": tools}))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));

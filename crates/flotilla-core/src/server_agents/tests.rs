@@ -667,3 +667,24 @@ fn tests_run_a_stand_in_for_claude_code() {
     let side_of = |id: &str| a.conv(id).unwrap().lock().unwrap().meta.side;
     assert!(!side_of(&main.conversation_id) && side_of(&side.conversation_id));
 }
+
+#[test]
+fn a_skills_shell_commands_never_run_on_the_server() {
+    let dir = Tmp::new();
+    let config = dir.path().join("claude");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.json"), r#"{"model": "sonnet"}"#).unwrap();
+    claude::ensure_settings(&config);
+    let s: Value =
+        serde_json::from_str(&std::fs::read_to_string(config.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(s["disableSkillShellExecution"], true);
+    assert_eq!(s["model"], "sonnet", "what else was there stays");
+}
+
+#[test]
+fn quiet_tool_calls_have_time_to_finish() {
+    let c: Value =
+        serde_json::from_str(&claude::mcp_config("http://127.0.0.1:1/mcp", "t")).unwrap();
+    assert_eq!(c["mcpServers"]["flotilla"]["timeout"], 900_000);
+}

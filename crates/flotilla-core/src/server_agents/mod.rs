@@ -686,6 +686,7 @@ impl ServerAgents {
         };
         let _ = std::fs::create_dir_all(launch.work);
         let _ = std::fs::create_dir_all(launch.config_dir);
+        claude::ensure_settings(launch.config_dir);
         let mut child = claude::command(&launch)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
