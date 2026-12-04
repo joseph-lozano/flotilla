@@ -4810,6 +4810,21 @@ fn render_row(
                 })
                 .child(Icon::new(IconName::Info).xsmall())
                 .child(m.text.clone().unwrap_or_default())
+                .when(
+                    m.status.as_deref() == Some(flotilla_model::normalize::SIGNIN_NOTICE),
+                    |el| {
+                        el.child(
+                            Button::new(SharedString::from(format!("signin-{ident}")))
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::ExternalLink)
+                                .label("Sign in on boat.dev")
+                                .on_click(|_, _, cx| {
+                                    cx.open_url(flotilla_model::normalize::BOAT_AGENTS_URL)
+                                }),
+                        )
+                    },
+                )
                 .into_any_element(),
         },
     };

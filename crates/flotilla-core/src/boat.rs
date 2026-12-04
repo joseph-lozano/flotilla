@@ -969,10 +969,33 @@ impl BoatClient {
         if let Some(c) = cursor {
             q.push_str(&format!("&cursor={}", enc(c)));
         }
+        self.events_query(&q, if_none_match)
+    }
+
+    /// A page of a sandbox's events across every conversation, newest first. boat files some
+    /// replies outside the prompt's conversation (an agent's expired sign-in), so a failed
+    /// turn's reply is looked for here by its `taskId`.
+    pub fn recent_events_page(
+        &self,
+        sandbox_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> BoatResult<EventsPage> {
+        let mut q = format!(
+            "/sandboxes/{}/events?sort=desc&limit={limit}",
+            enc(sandbox_id)
+        );
+        if let Some(c) = cursor {
+            q.push_str(&format!("&cursor={}", enc(c)));
+        }
+        self.events_query(&q, None)
+    }
+
+    fn events_query(&self, q: &str, if_none_match: Option<&str>) -> BoatResult<EventsPage> {
         let headers: Vec<(&str, &str)> = if_none_match
             .map(|t| vec![("If-None-Match", t)])
             .unwrap_or_default();
-        let resp = self.send(Method::GET, &q, None, &headers)?;
+        let resp = self.send(Method::GET, q, None, &headers)?;
         if resp.status == 304 {
             return Ok(EventsPage::NotModified);
         }

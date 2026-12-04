@@ -2880,6 +2880,17 @@ impl Store {
         })
     }
 
+    /// Settle these events (by key) now, whatever their turns.
+    pub fn settle_events(&self, thread_id: &str, events: &[RawEvent]) -> Result<()> {
+        let mut st = self
+            .conn
+            .prepare("UPDATE events SET settled=1 WHERE thread_id=?1 AND key=?2")?;
+        for e in events {
+            st.execute(params![thread_id, e.key()])?;
+        }
+        Ok(())
+    }
+
     pub fn settle_all_events(&self, thread_id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE events SET settled=1 WHERE thread_id=?1 AND settled=0",
@@ -2908,8 +2919,14 @@ impl Store {
         let mut cursor = None;
         for row in rows {
             let (ts, id, raw) = row?;
-            if RawEvent::from_json(&raw)?.has_pending_tool() {
+            let event = RawEvent::from_json(&raw)?;
+            if event.has_pending_tool() {
                 break;
+            }
+            // The cursor pages the thread's conversation, so it can't name a reply boat filed in
+            // another (`sync::STRAY`).
+            if event.raw.get(crate::sync::STRAY).is_some() {
+                continue;
             }
             if !id.starts_with("qp-") {
                 cursor = Some((ts, id));
@@ -2956,6 +2973,30 @@ impl Store {
             .into_iter()
             .filter(|t| !t.settled)
             .collect())
+    }
+
+    /// Of `prompt_ids`, the thread's turns that failed with no reply stored.
+    pub fn failed_without_reply(
+        &self,
+        thread_id: &str,
+        prompt_ids: &[String],
+    ) -> Result<Vec<Turn>> {
+        if prompt_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut st = self.conn.prepare(
+            "SELECT 1 FROM events WHERE thread_id=?1 AND task_id=?2 AND type='response' LIMIT 1",
+        )?;
+        let mut out = Vec::new();
+        for t in self.turns(thread_id)? {
+            if t.status == "failed"
+                && prompt_ids.contains(&t.prompt_id)
+                && !st.exists(params![thread_id, t.prompt_id])?
+            {
+                out.push(t);
+            }
+        }
+        Ok(out)
     }
 
     pub fn update_turn(&self, t: &Turn) -> Result<()> {

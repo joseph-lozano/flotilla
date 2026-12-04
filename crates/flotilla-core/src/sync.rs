@@ -16,6 +16,11 @@ const PAGE_LIMIT: u32 = 200;
 const MAX_PAGES: usize = 500;
 /// Settle a turn anyway once `done` has been true this long without a terminal prompt event.
 const DONE_GRACE_SECONDS: i64 = 10;
+/// How many pages of a sandbox's newest events to look through for a failed turn's reply.
+const REPLY_PAGES: usize = 5;
+/// Set on a failed turn's reply found outside the thread's conversation ([`stray_replies`]),
+/// so the cursor never names it.
+pub const STRAY: &str = "flotillaStray";
 
 /// The boat calls a poll makes. [`BoatClient`] is the real one; tests replay M0 captures.
 pub trait PollApi {
@@ -28,6 +33,13 @@ pub trait PollApi {
         if_none_match: Option<&str>,
     ) -> Result<EventsPage, BoatError>;
     fn prompt_status(&self, sandbox_id: &str, prompt_id: &str) -> Result<PromptRun, BoatError>;
+    /// A page of the sandbox's events in every conversation, newest first.
+    fn recent_events_page(
+        &self,
+        sandbox_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<EventsPage, BoatError>;
     /// Runs when a turn this process saw running has settled and the VM is up.
     fn after_turn(&self, store: &Store, thread_id: &str) -> Result<()>;
 }
@@ -53,6 +65,15 @@ impl PollApi for BoatClient {
 
     fn prompt_status(&self, sandbox_id: &str, prompt_id: &str) -> Result<PromptRun, BoatError> {
         BoatClient::prompt_status(self, sandbox_id, prompt_id)
+    }
+
+    fn recent_events_page(
+        &self,
+        sandbox_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<EventsPage, BoatError> {
+        BoatClient::recent_events_page(self, sandbox_id, cursor, limit)
     }
 
     fn after_turn(&self, store: &Store, thread_id: &str) -> Result<()> {
@@ -288,6 +309,26 @@ pub fn poll_thread(
         store.update_turn(&turn)?;
     }
 
+    // A turn that failed with nothing said: boat can file why (an agent's expired sign-in)
+    // outside the thread's conversation. Find it by the turn's id, once, as the turn settles.
+    let silent: Vec<(String, String)> = store
+        .failed_without_reply(thread_id, &out.settled_turns)?
+        .into_iter()
+        .map(|t| (t.prompt_id, t.created_at))
+        .collect();
+    if !silent.is_empty() {
+        match stray_replies(boat, &sandbox_id, &silent) {
+            Ok(found) if !found.is_empty() => {
+                store.apply_events(thread_id, &found, false)?;
+                // Settled now: a later full read of the conversation won't have them.
+                store.settle_events(thread_id, &found)?;
+                out.changed = true;
+            }
+            Ok(_) => {}
+            Err(e) => out.warnings.push(format!("failed turn's reply: {e}")),
+        }
+    }
+
     // 3. Rebuild messages if anything changed.
     if out.changed || statuses_changed {
         store.rebuild_messages(thread_id)?;
@@ -333,6 +374,55 @@ pub fn poll_thread(
     ss.synced_at = Some(now_iso());
     store.set_sync_state(thread_id, &ss)?;
     Ok(out)
+}
+
+/// The replies to `turns` (prompt id, created at) among the sandbox's newest events, whatever
+/// conversation boat filed them in. Stops at the oldest turn's start, or after a few pages.
+fn stray_replies(
+    boat: &(impl PollApi + ?Sized),
+    sandbox_id: &str,
+    turns: &[(String, String)],
+) -> Result<Vec<RawEvent>, BoatError> {
+    let ids: HashSet<&str> = turns.iter().map(|(id, _)| id.as_str()).collect();
+    // A minute's slack: boat's clock and ours.
+    let since = turns
+        .iter()
+        .filter_map(|(_, at)| parse_iso(at))
+        .min()
+        .map(|t| t.timestamp_millis() - 60_000);
+    let mut found = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..REPLY_PAGES {
+        let EventsPage::Page {
+            events,
+            has_more,
+            next_cursor,
+            ..
+        } = boat.recent_events_page(sandbox_id, cursor.as_deref(), PAGE_LIMIT)?
+        else {
+            break;
+        };
+        let past = events
+            .last()
+            .zip(since)
+            .is_some_and(|(e, since)| e.timestamp < since);
+        found.extend(events.into_iter().filter(|e| {
+            e.kind == "response"
+                && !e.is_partial()
+                && e.task_id.as_deref().is_some_and(|t| ids.contains(t))
+        }));
+        match next_cursor {
+            Some(n) if has_more && !past => cursor = Some(n),
+            _ => break,
+        }
+    }
+    for e in &mut found {
+        if let Some(o) = e.raw.as_object_mut() {
+            o.insert(STRAY.into(), serde_json::Value::Bool(true));
+        }
+    }
+    found.sort_by(|a, b| (a.timestamp, &a.id).cmp(&(b.timestamp, &b.id)));
+    Ok(found)
 }
 
 #[derive(Debug, Default, Clone)]
