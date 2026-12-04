@@ -46,6 +46,10 @@ pub struct AddProject {
     /// The picked repo has its own `.agents/setup`.
     pub agents_setup: bool,
     pub suggesting: bool,
+    /// What suggesting scripts came to, once it's done: the hint under "Setup scripts" says
+    /// "Suggested from the repo." only when something was (GPUI's says it whatever happened;
+    /// fixed there in #23).
+    pub suggested: Suggested,
     pub adding: bool,
     pub error: Option<String>,
 }
@@ -67,6 +71,7 @@ impl AddProject {
             next_script: 0,
             agents_setup: false,
             suggesting: false,
+            suggested: Suggested::Some,
             adding: false,
             error: None,
         }
@@ -203,13 +208,21 @@ impl AddProject {
         match result {
             Ok(s) => {
                 self.agents_setup = s.agents_setup;
+                self.suggested = if s.scripts.is_empty() {
+                    Suggested::None
+                } else {
+                    Suggested::Some
+                };
                 self.scripts.clear();
                 for s in s.scripts {
                     self.push_script(&s.command, s.fresh_only);
                 }
             }
             // Not worth blocking on: the user can type scripts.
-            Err(e) => self.error = Some(format!("Couldn't read the repo to suggest scripts: {e}")),
+            Err(e) => {
+                self.suggested = Suggested::Failed;
+                self.error = Some(format!("Couldn't read the repo to suggest scripts: {e}"));
+            }
         }
     }
 
@@ -226,6 +239,7 @@ impl AddProject {
         self.selected = None;
         self.scripts.clear();
         (self.agents_setup, self.suggesting, self.error) = (false, false, None);
+        self.suggested = Suggested::Some;
     }
 
     fn push_script(&mut self, command: &str, fresh_only: bool) -> u64 {
@@ -335,6 +349,17 @@ impl AddProject {
             Some(Err(_)) => false,
         }
     }
+}
+
+/// What suggesting setup scripts came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suggested {
+    /// Some scripts (or not done, or nothing picked).
+    Some,
+    /// The repo has none to suggest.
+    None,
+    /// The repo couldn't be read.
+    Failed,
 }
 
 fn same_repo(a: &RepoInfo, b: &RepoInfo) -> bool {
@@ -625,7 +650,13 @@ fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
     } else if d.agents_setup {
         note(t, "Runs .agents/setup. Scripts here run first.").key("hint-agents")
     } else {
-        note(t, "Suggested from the repo.").key("hint")
+        let hint = match d.suggested {
+            Suggested::Some => "Suggested from the repo.",
+            Suggested::None => "None found in the repo.",
+            // The error below says why.
+            Suggested::Failed => "None suggested.",
+        };
+        note(t, hint).key("hint")
     };
     let rows = d.scripts.iter().map(|r| {
         let id = r.id;
@@ -805,6 +836,7 @@ mod tests {
         assert!(d.scripts.is_empty() && d.suggesting);
         d.set_suggestions("zed-industries/zed", Err("HTTP 404".into()));
         assert!(!d.suggesting);
+        assert_eq!(d.suggested, Suggested::Failed);
         assert!(d.error.as_deref().is_some_and(|e| e.ends_with("HTTP 404")));
     }
 
