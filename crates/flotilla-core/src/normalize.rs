@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 /// Bump to make every database drop and rebuild its `messages` table on next open.
-pub const MESSAGES_VERSION: u32 = 10;
+pub const MESSAGES_VERSION: u32 = 11;
 
 pub use flotilla_model::normalize::{NOT_SENT, PROMPT_NOT_KEPT, SIGNIN_NOTICE};
 
@@ -187,16 +187,27 @@ pub fn normalize_with(
         groups[idx].items.push(Item::Event(e));
     }
     for s in sent.iter().filter(|s| s.kind == "prompt") {
-        if let std::collections::hash_map::Entry::Vacant(e) = by_task.entry(Some(s.id.clone())) {
-            let ts = iso_to_ms(&s.sent_at).unwrap_or(i64::MAX);
-            e.insert(groups.len());
-            groups.push(Group {
-                task_id: Some(s.id.clone()),
-                prompt: None,
-                local_prompt: Some(s),
-                items: vec![],
-                start: ts,
-            });
+        let ts = iso_to_ms(&s.sent_at).unwrap_or(i64::MAX);
+        match by_task.entry(Some(s.id.clone())) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(groups.len());
+                groups.push(Group {
+                    task_id: Some(s.id.clone()),
+                    prompt: None,
+                    local_prompt: Some(s),
+                    items: vec![],
+                    start: ts,
+                });
+            }
+            // Replies with no prompt event: boat failed it at once and said why outside the
+            // thread's conversation (`sync::stray_replies`). The prompt is the one sent here.
+            std::collections::hash_map::Entry::Occupied(e) => {
+                let g = &mut groups[*e.get()];
+                if g.prompt.is_none() && g.local_prompt.is_none() {
+                    g.local_prompt = Some(s);
+                    g.start = g.start.min(ts);
+                }
+            }
         }
     }
 
@@ -393,7 +404,12 @@ pub fn normalize_with(
                 kind: "prompt".into(),
                 task_id: Some(s.id.clone()),
                 text: Some(s.text.clone()),
-                status: Some(placeholder_status(s).into()),
+                // boat answered it, so it got it.
+                status: Some(if g.items.is_empty() {
+                    placeholder_status(s).into()
+                } else {
+                    DELIVERED.into()
+                }),
                 event_key: Some(s.id.clone()),
                 timestamp: Some(g.start),
                 attachments: s.attachments.iter().map(|a| a.name.clone()).collect(),
@@ -493,6 +509,9 @@ fn mark_answers(out: &mut [Message], asks: &[Ask]) {
         }
     }
 }
+
+/// The status of a prompt boat answered but has no prompt event for.
+const DELIVERED: &str = "delivered";
 
 /// A message this Mac sent that boat hasn't shown yet: "sending", or "not sent" once a restart
 /// found boat never got it.

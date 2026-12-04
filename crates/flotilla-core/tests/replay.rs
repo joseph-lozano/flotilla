@@ -1438,6 +1438,9 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
     let store = store_with_thread();
     // Sent, then failed at once: boat has nothing in the thread's conversation, and says why
     // in another one.
+    store
+        .insert_sent_prompt(THREAD, "t1", "prompt", "hello?")
+        .unwrap();
     store.insert_turn(THREAD, "t1", "queued").unwrap();
     fake.runs
         .borrow_mut()
@@ -1458,6 +1461,11 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
     assert_eq!(out.settled_turns, vec!["t1".to_string()]);
     assert!(!out.active);
     let msgs = store.messages(THREAD).unwrap();
+    // What you sent stays, above why it failed, and boat got it.
+    let kinds: Vec<&str> = msgs.iter().map(|m| m.kind.as_str()).collect();
+    assert_eq!(kinds, ["prompt", "notice"]);
+    assert_eq!(msgs[0].text.as_deref(), Some("hello?"));
+    assert_eq!(msgs[0].status.as_deref(), Some("delivered"));
     let notice = msgs.iter().find(|m| m.kind == "notice").expect("a notice");
     assert_eq!(
         notice.status.as_deref(),
