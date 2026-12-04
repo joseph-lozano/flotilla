@@ -1,5 +1,7 @@
 # Agents
 
+Use the terms in [CONTEXT.md](CONTEXT.md), in code and in what users see.
+
 ## Pull request descriptions
 
 When you open a pull request or update its description, follow [`.github/pull_request_template.md`](.github/pull_request_template.md). `gh pr create --body` doesn't apply it, so write the body from it yourself.

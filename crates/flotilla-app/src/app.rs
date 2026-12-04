@@ -3,7 +3,7 @@
 
 use crate::add_project::{AddProjectEvent, AddProjectView};
 use crate::backend::Backend;
-use crate::device::{Device, SavedServer};
+use crate::client::{ClientState, SavedServer};
 use crate::drafts::Drafts;
 use crate::new_thread::{NewThreadEvent, NewThreadPage};
 use crate::project_view::{ProjectEvent, ProjectView};
@@ -108,9 +108,9 @@ pub struct UndoNotice {
     open: Option<String>,
 }
 
-/// This Mac letting other devices connect to its own server.
+/// This Mac letting other clients connect to its own server.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub enum DevicesIn {
+pub enum ClientsIn {
     #[default]
     Off,
     Opening,
@@ -171,16 +171,16 @@ struct LaterForm {
 pub struct FlotillaApp {
     /// Where requests and subscriptions go: This Mac's own server, or one it's paired with.
     backend: Backend,
-    /// This Mac's database (its own engine's), beside which `device.json` is kept.
+    /// This Mac's database (its own engine's), beside which `client.json` is kept.
     db: PathBuf,
     /// The server this Mac uses, if not its own engine, and what its things are kept under in
-    /// `device.json` and `drafts`.
+    /// `client.json` and `drafts`.
     server: Option<SavedServer>,
     server_key: String,
-    /// This Mac letting other devices in: under way, or where they reach it (or why not).
-    devices_in: DevicesIn,
+    /// This Mac letting other clients in: under way, or where they reach it (or why not).
+    clients_in: ClientsIn,
     /// Letting them in (or no longer) is under way, and what was done last (over Tailscale or
-    /// not; None: closed). One at a time, until it's what `device.json` wants.
+    /// not; None: closed). One at a time, until it's what `client.json` wants.
     access_busy: bool,
     access_done: Option<bool>,
     /// This backend's life: what an earlier one finishes is dropped.
@@ -199,8 +199,8 @@ pub struct FlotillaApp {
     forgot: bool,
     /// Asking the server on this machine which it is, to use it (the refusal's Connect to it).
     joining: bool,
-    /// That server's paired devices, as it last sent them.
-    devices: Option<flotilla_proto::Devices>,
+    /// That server's paired clients, as it last sent them.
+    clients: Option<flotilla_proto::Clients>,
     /// Every scheduled prompt, as the server last sent them.
     pub(crate) schedules: Vec<flotilla_proto::Schedule>,
     /// The open Scheduled dialog, and the open Send later form (and what it came from).
@@ -217,9 +217,9 @@ pub struct FlotillaApp {
     /// The setup page's Check again (or key) is waiting on checks newer than the ones shown
     /// then (their time).
     setup_checking: Option<i64>,
-    /// This device's own settings and layout, and the file they're kept in.
-    device: Device,
-    device_path: PathBuf,
+    /// This client's own settings and layout, and the file they're kept in.
+    client: ClientState,
+    client_path: PathBuf,
     next_req: ReqId,
     /// Requests sent and not yet answered, for when their answers come.
     pending: HashMap<ReqId, Request>,
@@ -302,12 +302,12 @@ pub struct FlotillaApp {
     /// Collapsed sidebar groups. Archived starts collapsed.
     pub collapsed: HashSet<Activity>,
     /// The sidebar's filter: projects (by id, and `NO_PROJECT`) whose threads are hidden.
-    /// Empty shows everything, including projects added later. Kept on this device.
+    /// Empty shows everything, including projects added later. Kept on this client.
     pub hidden_projects: std::collections::BTreeSet<String>,
     /// The filter's menu is open.
     pub filter_open: bool,
     /// The sidebar's width (dragged between SIDEBAR_MIN and SIDEBAR_MAX) and whether it's
-    /// hidden down to its rail (⌃⌘S). Kept on this device.
+    /// hidden down to its rail (⌃⌘S). Kept on this client.
     pub sidebar_width: f32,
     pub sidebar_hidden: bool,
     /// A drag of the sidebar's edge: where the pointer and the width started.
@@ -369,15 +369,15 @@ impl FlotillaApp {
         app
     }
 
-    /// The app on this Mac's own engine, or on the server `device.json` says to use, with what
+    /// The app on this Mac's own engine, or on the server `client.json` says to use, with what
     /// was being written for each server.
     fn build(db: PathBuf, mut drafts: Drafts, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let device_path = Device::path_for(&db);
-        let device = Device::load(&device_path);
-        let appearance = Appearance::parse(&device.appearance);
+        let client_path = ClientState::path_for(&db);
+        let client = ClientState::load(&client_path);
+        let appearance = Appearance::parse(&client.appearance);
         apply_appearance(appearance, window, cx);
         let (to_ui, from_host) = smol::channel::unbounded::<ServerMsg>();
-        // Dev: FLOTILLA_SERVER (and FLOTILLA_TOKEN, a device's token) overrides it.
+        // Dev: FLOTILLA_SERVER (and FLOTILLA_TOKEN, a client's token) overrides it.
         let dev = std::env::var("FLOTILLA_SERVER")
             .ok()
             .filter(|t| !t.trim().is_empty());
@@ -385,9 +385,9 @@ impl FlotillaApp {
             Some(target) => Some(SavedServer {
                 id: String::new(),
                 url: target.clone(),
-                device: String::new(),
+                client: String::new(),
             }),
-            None => device.current_server().cloned(),
+            None => client.current_server().cloned(),
         };
         // This Mac's last server is still finishing its work: nothing yet (see `await_retired`).
         let waiting = dev.is_none() && server.is_none() && crate::backend::retiring();
@@ -398,11 +398,11 @@ impl FlotillaApp {
                 to_ui,
             ),
             (None, Some(s)) => {
-                let token = match flotilla_client::tokens::device_token(&s.id) {
+                let token = match flotilla_client::tokens::client_token(&s.id) {
                     Ok(t) => t.map(Secret),
                     Err(e) => {
                         eprintln!(
-                            "[flotilla] couldn't read this device's token for {}: {e}",
+                            "[flotilla] couldn't read this client's token for {}: {e}",
                             s.name()
                         );
                         None
@@ -415,7 +415,7 @@ impl FlotillaApp {
                 Backend::this_mac(&db, std::env::var_os("FLOTILLA_OFFLINE").is_some(), to_ui)
             }
         };
-        let server_key = Device::key(server.as_ref());
+        let server_key = ClientState::key(server.as_ref());
         drafts.switch(&server_key);
         let key_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -519,17 +519,17 @@ impl FlotillaApp {
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let collapsed = match &device.collapsed {
+        let collapsed = match &client.collapsed {
             Some(groups) => groups.iter().filter_map(|g| group_of(g)).collect(),
             None => HashSet::from([Activity::Archived]),
         };
-        let hidden_projects = device.for_server(&server_key).hidden_projects;
+        let hidden_projects = client.for_server(&server_key).hidden_projects;
         let mut app = FlotillaApp {
             backend,
             db,
             server,
             server_key,
-            devices_in: DevicesIn::Off,
+            clients_in: ClientsIn::Off,
             access_busy: false,
             access_done: None,
             life: {
@@ -542,7 +542,7 @@ impl FlotillaApp {
             open_query: None,
             forgot: false,
             joining: false,
-            devices: None,
+            clients: None,
             schedules: Vec::new(),
             schedules_view: None,
             schedule_editor: None,
@@ -551,14 +551,14 @@ impl FlotillaApp {
             unreached_since: None,
             retrying: false,
             setup_checking: None,
-            sidebar_width: device
+            sidebar_width: client
                 .sidebar_width
                 .unwrap_or(SIDEBAR_DEFAULT)
                 .clamp(SIDEBAR_MIN, SIDEBAR_MAX),
-            sidebar_hidden: device.sidebar_hidden,
+            sidebar_hidden: client.sidebar_hidden,
             hidden_projects,
-            device,
-            device_path,
+            client,
+            client_path,
             next_req: 1,
             pending: HashMap::new(),
             asked: Default::default(),
@@ -636,7 +636,7 @@ impl FlotillaApp {
             _tasks: vec![messages, ticker],
         };
         app.subscribe_all();
-        app.sync_devices(cx);
+        app.sync_clients(cx);
         if waiting {
             app.await_retired(window, cx);
         }
@@ -703,31 +703,31 @@ impl FlotillaApp {
         .detach();
     }
 
-    /// Let other devices connect to This Mac's server, or no longer, as `device.json` says. Off
+    /// Let other clients connect to This Mac's server, or no longer, as `client.json` says. Off
     /// the main thread (Tailscale can take a while), one step at a time: a step finished after
     /// the wish changed is followed by another.
-    fn sync_devices(&mut self, cx: &mut Context<Self>) {
+    fn sync_clients(&mut self, cx: &mut Context<Self>) {
         let Some(access) = self.backend.access() else {
             return;
         };
         let want = self
-            .device
-            .let_devices_in
-            .then_some(self.device.over_tailscale);
+            .client
+            .let_clients_in
+            .then_some(self.client.over_tailscale);
         if self.access_busy
-            || (want == self.access_done && !matches!(self.devices_in, DevicesIn::Failed(_)))
+            || (want == self.access_done && !matches!(self.clients_in, ClientsIn::Failed(_)))
         {
             return;
         }
         self.access_busy = true;
         if want.is_some() {
-            self.devices_in = DevicesIn::Opening;
-            self.show_devices_in(cx);
+            self.clients_in = ClientsIn::Opening;
+            self.show_clients_in(cx);
         }
         let life = self.life;
         let task = cx.background_spawn(async move {
             match want {
-                Some(tailscale) => Some(access.open(crate::backend::devices_port(), tailscale)),
+                Some(tailscale) => Some(access.open(crate::backend::clients_port(), tailscale)),
                 None => {
                     access.close();
                     None
@@ -742,67 +742,67 @@ impl FlotillaApp {
                 }
                 app.access_busy = false;
                 app.access_done = want;
-                app.devices_in = match done {
-                    None => DevicesIn::Off,
-                    Some(Ok(opened)) => DevicesIn::Open(opened),
-                    Some(Err(e)) => DevicesIn::Failed(e),
+                app.clients_in = match done {
+                    None => ClientsIn::Off,
+                    Some(Ok(opened)) => ClientsIn::Open(opened),
+                    Some(Err(e)) => ClientsIn::Failed(e),
                 };
                 // Turned off or on again meanwhile.
                 let still = app
-                    .device
-                    .let_devices_in
-                    .then_some(app.device.over_tailscale);
+                    .client
+                    .let_clients_in
+                    .then_some(app.client.over_tailscale);
                 if still != want {
-                    app.sync_devices(cx);
+                    app.sync_clients(cx);
                 }
-                app.show_devices_in(cx);
+                app.show_clients_in(cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Settings → Devices on This Mac, as it is now.
-    fn show_devices_in(&mut self, cx: &mut Context<Self>) {
+    /// Settings → Clients on This Mac, as it is now.
+    fn show_clients_in(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
             let state = (
-                self.device.let_devices_in,
-                self.device.over_tailscale,
-                self.devices_in.clone(),
+                self.client.let_clients_in,
+                self.client.over_tailscale,
+                self.clients_in.clone(),
             );
-            view.update(cx, |v, cx| v.set_devices_in(state, cx));
+            view.update(cx, |v, cx| v.set_clients_in(state, cx));
         }
     }
 
-    /// Settings' switches on This Mac: let other devices in, and over Tailscale.
-    fn let_devices_in(&mut self, on: bool, tailscale: bool, cx: &mut Context<Self>) {
-        let was = self.device.let_devices_in;
-        self.device.let_devices_in = on;
-        self.device.over_tailscale = tailscale;
-        self.save_device();
+    /// Settings' switches on This Mac: let other clients in, and over Tailscale.
+    fn let_clients_in(&mut self, on: bool, tailscale: bool, cx: &mut Context<Self>) {
+        let was = self.client.let_clients_in;
+        self.client.let_clients_in = on;
+        self.client.over_tailscale = tailscale;
+        self.save_client();
         if on && !was {
             self.backend.send(ClientMsg::Sub {
-                view: ViewKey::Devices,
+                view: ViewKey::Clients,
             });
         } else if !on && was {
             self.backend.send(ClientMsg::Unsub {
-                view: ViewKey::Devices,
+                view: ViewKey::Clients,
             });
-            self.devices = None;
+            self.clients = None;
         }
         if !on {
-            self.devices_in = DevicesIn::Off;
+            self.clients_in = ClientsIn::Off;
         }
         // A failure is tried again when it's asked for again.
-        if matches!(self.devices_in, DevicesIn::Failed(_)) {
+        if matches!(self.clients_in, ClientsIn::Failed(_)) {
             self.access_done = None;
         }
-        self.sync_devices(cx);
-        self.show_devices_in(cx);
+        self.sync_clients(cx);
+        self.show_clients_in(cx);
         cx.notify();
     }
 
-    /// The views every screen needs; Devices on a server, or while This Mac lets them in; the
+    /// The views every screen needs; Clients on a server, or while This Mac lets them in; the
     /// agents' usage while a usage popover is open.
     fn subscribe_all(&self) {
         for view in [
@@ -813,9 +813,9 @@ impl FlotillaApp {
         ] {
             self.backend.send(ClientMsg::Sub { view });
         }
-        if self.server.is_some() || self.device.let_devices_in {
+        if self.server.is_some() || self.client.let_clients_in {
             self.backend.send(ClientMsg::Sub {
-                view: ViewKey::Devices,
+                view: ViewKey::Clients,
             });
         }
         if self.agent_usage_sub {
@@ -848,7 +848,7 @@ impl FlotillaApp {
         cx.notify();
     }
 
-    /// Start again on the server `device.json` now says (or this Mac's own engine), keeping
+    /// Start again on the server `client.json` now says (or this Mac's own engine), keeping
     /// what was being written. The old backend goes first: This Mac's server finishes its
     /// engine's work under way and lets go of its database (off this thread) before This Mac's
     /// can start again, and nothing the old one sends reaches the new.
@@ -860,15 +860,15 @@ impl FlotillaApp {
     /// the one being left is written, so none of it is written back for a server forgotten.
     fn switch_with(
         &mut self,
-        change: impl FnOnce(&mut Device),
+        change: impl FnOnce(&mut ClientState),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         window.close_all_dialogs(cx);
         self.keep_drafts(cx);
-        self.save_device();
-        change(&mut self.device);
-        self.device.save(&self.device_path);
+        self.save_client();
+        change(&mut self.client);
+        self.client.save(&self.client_path);
         self.keep_drafts_kept();
         std::mem::replace(&mut self.backend, Backend::detached()).retire();
         let drafts = std::mem::take(&mut self.drafts);
@@ -880,7 +880,7 @@ impl FlotillaApp {
     /// app is made again).
     fn change_server(
         &mut self,
-        change: impl FnOnce(&mut Device) + 'static,
+        change: impl FnOnce(&mut ClientState) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -922,11 +922,11 @@ impl FlotillaApp {
         // So are messages whose files are still going up: back in their composers, as a failed
         // send's are.
         for (_, up) in std::mem::take(&mut self.uploading) {
-            self.device
+            self.client
                 .for_server_mut(&self.server_key)
                 .keep_unsent(&up.thread, &up.text, &up.files);
         }
-        self.save_device();
+        self.save_client();
     }
 
     /// The server won't have this Mac (revoked, unpaired, another Flotilla on the database):
@@ -965,7 +965,7 @@ impl FlotillaApp {
         self.engine = None;
         self.environments.clear();
         self.settings = None;
-        self.devices = None;
+        self.clients = None;
         self.projects_cache.clear();
         self.gh_status = GhStatus::Unknown;
         self.summary_state = SummaryState::Unknown;
@@ -980,7 +980,7 @@ impl FlotillaApp {
 
     /// Use the server this Mac is paired with.
     fn use_paired(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.device.paired.is_some() {
+        if self.client.paired.is_some() {
             self.change_server(|d| d.on_server = true, window, cx);
         }
     }
@@ -988,16 +988,16 @@ impl FlotillaApp {
     /// Forget the server this Mac is paired with (its token, what was kept for it, and its
     /// pairing there); if it was in use, back to This Mac.
     fn forget_paired(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let forget = |d: &mut Device| {
+        let forget = |d: &mut ClientState| {
             if let Some(old) = d.unpair() {
                 crate::backend::forget(old);
             }
         };
-        if self.device.on_server {
+        if self.client.on_server {
             self.change_server(forget, window, cx);
         } else {
-            forget(&mut self.device);
-            self.save_device();
+            forget(&mut self.client);
+            self.save_client();
             self.keep_drafts_kept();
         }
     }
@@ -1005,13 +1005,18 @@ impl FlotillaApp {
     /// Drafts only for This Mac and the paired server (and a dev `FLOTILLA_SERVER`'s while it's
     /// shown): a server forgotten takes its own with it.
     fn keep_drafts_kept(&mut self) {
-        let mut keep = vec![crate::device::THIS_MAC.to_string()];
-        keep.extend(self.device.paired.as_ref().map(|p| Device::key(Some(p))));
+        let mut keep = vec![crate::client::THIS_MAC.to_string()];
+        keep.extend(
+            self.client
+                .paired
+                .as_ref()
+                .map(|p| ClientState::key(Some(p))),
+        );
         keep.extend(
             self.server
                 .as_ref()
                 .filter(|s| s.id.is_empty())
-                .map(|s| Device::key(Some(s))),
+                .map(|s| ClientState::key(Some(s))),
         );
         self.drafts.keep_only(&keep);
     }
@@ -1090,19 +1095,19 @@ impl FlotillaApp {
         id
     }
 
-    /// Write this device's file.
-    fn save_device(&mut self) {
-        self.device.for_server_mut(&self.server_key).hidden_projects = self.hidden_projects.clone();
-        self.device.sidebar_hidden = self.sidebar_hidden;
-        self.device.appearance = self.appearance.as_str().to_string();
+    /// Write this client's file.
+    fn save_client(&mut self) {
+        self.client.for_server_mut(&self.server_key).hidden_projects = self.hidden_projects.clone();
+        self.client.sidebar_hidden = self.sidebar_hidden;
+        self.client.appearance = self.appearance.as_str().to_string();
         let mut groups: Vec<String> = self
             .collapsed
             .iter()
             .map(|g| group_name(*g).to_string())
             .collect();
         groups.sort();
-        self.device.collapsed = Some(groups);
-        self.device.save(&self.device_path);
+        self.client.collapsed = Some(groups);
+        self.client.save(&self.client_path);
     }
 
     /// Open the first thread whose title contains `needle`.
@@ -1201,7 +1206,7 @@ impl FlotillaApp {
             &self.server_key,
             &id,
             &alert,
-            self.device.notifications_on(),
+            self.client.notifications_on(),
             window.is_window_active(),
         );
     }
@@ -1494,7 +1499,7 @@ impl FlotillaApp {
             // No thread's composer has text kept for it (a send that failed, waiting there).
             "no-unsent" => {
                 let kept: Vec<String> = self
-                    .device
+                    .client
                     .for_server(&self.server_key)
                     .unsent
                     .keys()
@@ -1617,9 +1622,9 @@ impl FlotillaApp {
             // What the Dock's badge counts: some thread is unread, or none is.
             "unread" => crate::notify::unread(&self.summaries, &self.parents) > 0,
             "all-read" => crate::notify::unread(&self.summaries, &self.parents) == 0,
-            "devices" => self.devices.is_some(),
+            "clients" => self.clients.is_some(),
             "agent-usage" => self.agent_usage.is_some(),
-            "devices-open" => matches!(self.devices_in, DevicesIn::Open(_)),
+            "clients-open" => matches!(self.clients_in, ClientsIn::Open(_)),
             // The setup checks came; a skill is listed.
             "doctor" => self.settings.as_ref().is_some_and(|s| s.doctor.is_some()),
             "skill" => self.settings.as_ref().is_some_and(|s| !s.skills.is_empty()),
@@ -1821,7 +1826,7 @@ impl FlotillaApp {
                     self.add_skills(vec![skill], window, cx);
                 }
             }
-            // Idle VMs stop after `n` minutes, as another device (or the CLI) would set it.
+            // Idle VMs stop after `n` minutes, as another client (or the CLI) would set it.
             s if s.starts_with("set-idle:") => {
                 if let Ok(m) = s["set-idle:".len()..].parse() {
                     self.ask(Request::Set(Setting::IdleMinutes(m)));
@@ -1861,7 +1866,7 @@ impl FlotillaApp {
             // `server-up` is it taking this Mac after all.
             "refuse" => self.on_msg(
                 ServerMsg::Connection(flotilla_proto::Connection::Refused {
-                    reason: "This device was removed".into(),
+                    reason: "This client was removed".into(),
                 }),
                 window,
                 cx,
@@ -1894,7 +1899,7 @@ impl FlotillaApp {
                     .map(|n| n.entity_id())
                     .collect()
             }
-            // A project's setup script saved (from any device): `set-scripts:<repo words>|<command>`.
+            // A project's setup script saved (from any client): `set-scripts:<repo words>|<command>`.
             s if s.starts_with("set-scripts:") => {
                 let (name, command) = s["set-scripts:".len()..]
                     .split_once('|')
@@ -2172,26 +2177,26 @@ impl FlotillaApp {
             s if s.starts_with("open-url:") => {
                 self.open_link(s["open-url:".len()..].to_string(), window, cx)
             }
-            "add-device" => {
+            "add-client" => {
                 self.ask(Request::PairCode { ttl_secs: None });
             }
             s if s.starts_with("revoke:") => {
                 let name = &s["revoke:".len()..];
                 if let Some(d) = self
-                    .devices
+                    .clients
                     .as_ref()
-                    .and_then(|d| d.devices.iter().find(|d| d.name.contains(name)))
+                    .and_then(|d| d.clients.iter().find(|d| d.name.contains(name)))
                 {
-                    self.ask(Request::RevokeDevice(d.id.clone()));
+                    self.ask(Request::RevokeClient(d.id.clone()));
                 }
             }
             "use-this-mac" => self.use_this_mac(window, cx),
             // Settings' Use, and Forget, on the server this Mac is paired with.
             "use-server" => self.use_paired(window, cx),
             "forget-server" => self.forget_paired(window, cx),
-            // Settings' switches on This Mac: let other devices connect (over Tailscale), or not.
-            "devices-in" | "devices-in-tailscale" | "devices-out" => {
-                self.let_devices_in(step != "devices-out", step == "devices-in-tailscale", cx)
+            // Settings' switches on This Mac: let other clients connect (over Tailscale), or not.
+            "clients-in" | "clients-in-tailscale" | "clients-out" => {
+                self.let_clients_in(step != "clients-out", step == "clients-in-tailscale", cx)
             }
             // Add project's list: a cached one, then the same fetched again.
             "seed-repos" | "refresh-repos" => {
@@ -2523,10 +2528,10 @@ impl FlotillaApp {
     ) {
         let Some(first) = threads.first() else { return };
         // They'll finish while you're elsewhere: the moment to ask whether that may be said.
-        crate::notify::moment(cx, self.device.notifications_on());
-        self.device.for_server_mut(&self.server_key).last_project =
+        crate::notify::moment(cx, self.client.notifications_on());
+        self.client.for_server_mut(&self.server_key).last_project =
             Some(first.project_id.clone().unwrap_or_default());
-        self.save_device();
+        self.save_client();
         let mut reqs = threads;
         for req in &mut reqs {
             req.id = Some(uuid::Uuid::new_v4().to_string());
@@ -2609,7 +2614,7 @@ impl FlotillaApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::notify::moment(cx, self.device.notifications_on());
+        crate::notify::moment(cx, self.client.notifications_on());
         let local = format!(
             "{}{}",
             flotilla_model::lifecycle::LOCAL_PREFIX,
@@ -2681,10 +2686,10 @@ impl FlotillaApp {
         self.refresh_thread_view(cx);
     }
 
-    /// The device this Mac is to the engine's side (none: This Mac). Only files it sent are
+    /// The client this Mac is to the engine's side (none: This Mac). Only files it sent are
     /// opened from their paths here.
     fn mine(&self, f: &Attached) -> bool {
-        f.from == self.backend.device()
+        f.from == self.backend.client()
     }
 
     /// Something from the engine side.
@@ -2765,7 +2770,7 @@ impl FlotillaApp {
                 self.join_server_here(address, window, cx)
             }
             Some(flotilla_server::Instead::Moved(moved)) => {
-                match self.device.paired.as_ref().filter(|s| s.id == moved.server) {
+                match self.client.paired.as_ref().filter(|s| s.id == moved.server) {
                     Some(_) => self.use_paired(window, cx),
                     None => {
                         self.open_connect(moved.url.filter(|u| !u.starts_with("unix:")), window, cx)
@@ -2790,7 +2795,7 @@ impl FlotillaApp {
             flotilla_client::describe(&target).map(|d| SavedServer {
                 id: d.server.id,
                 url: address,
-                device: String::new(),
+                client: String::new(),
             })
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -2883,12 +2888,12 @@ impl FlotillaApp {
                 self.catalog = c;
                 cx.notify();
             }
-            View::Devices(d) => {
+            View::Clients(d) => {
                 if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
                     let d = d.clone();
-                    view.update(cx, |v, cx| v.set_devices(Some(d), cx));
+                    view.update(cx, |v, cx| v.set_clients(Some(d), cx));
                 }
-                self.devices = Some(d);
+                self.clients = Some(d);
             }
             View::AgentUsage(u) => {
                 self.agent_usage = Some(u);
@@ -2915,10 +2920,10 @@ impl FlotillaApp {
             self.hidden_projects.clear();
         }
         if self.hidden_projects.len() != before {
-            self.save_device();
+            self.save_client();
         }
         // Failed sends kept for threads that are gone go with them.
-        let unsent = &self.device.for_server(&self.server_key).unsent;
+        let unsent = &self.client.for_server(&self.server_key).unsent;
         let gone: Vec<String> = unsent
             .keys()
             .filter(|t| !self.rows.iter().any(|s| &s.thread.id == *t))
@@ -2926,12 +2931,12 @@ impl FlotillaApp {
             .collect();
         if !gone.is_empty() {
             for t in gone {
-                self.device
+                self.client
                     .for_server_mut(&self.server_key)
                     .unsent
                     .remove(&t);
             }
-            self.save_device();
+            self.save_client();
         }
         // A thread asked for from the page is written: the page is free for the next one.
         if self
@@ -2986,7 +2991,7 @@ impl FlotillaApp {
 
     /// The unread count on the app's icon, when notifications are on.
     fn show_badge(&mut self, cx: &mut Context<Self>) {
-        let count = if self.device.notifications_on() {
+        let count = if self.client.notifications_on() {
             crate::notify::unread(&self.summaries, &self.parents)
         } else {
             0
@@ -3075,7 +3080,7 @@ impl FlotillaApp {
             && self.engine.is_some()
             && !self.summaries.iter().any(|s| s.thread.id == sel)
         {
-            // Deleted here, on another device, or from the CLI.
+            // Deleted here, on another client, or from the CLI.
             self.close_thread(cx);
         }
         self.refresh_thread_view(cx);
@@ -3127,7 +3132,7 @@ impl FlotillaApp {
             (false, false)
         };
         let mut sent = d.sent.clone();
-        // Another device's files have that device's paths: nothing to open here.
+        // Another client's files have that client's paths: nothing to open here.
         for p in &mut sent {
             for f in &mut p.attachments {
                 if !self.mine(f) {
@@ -3527,7 +3532,7 @@ impl FlotillaApp {
             if back {
                 if self.collapsed != folded {
                     self.collapsed = folded;
-                    self.save_device();
+                    self.save_client();
                 }
                 self.reveal = false;
                 self.reveal_after_undo = Some(id);
@@ -3565,7 +3570,7 @@ impl FlotillaApp {
         if let Some(group) = group
             && self.collapsed.remove(&group)
         {
-            self.save_device();
+            self.save_client();
         }
     }
 
@@ -3690,7 +3695,7 @@ impl FlotillaApp {
                     ask,
                     answers,
                 } => {
-                    crate::notify::moment(cx, this.device.notifications_on());
+                    crate::notify::moment(cx, this.client.notifications_on());
                     let local = format!(
                         "{}{}",
                         flotilla_model::lifecycle::LOCAL_PREFIX,
@@ -3841,7 +3846,7 @@ impl FlotillaApp {
         // A message whose send failed after you'd moved on: back in this composer with its
         // files, and only then let go of.
         if let Some(kept) = self
-            .device
+            .client
             .for_server(&self.server_key)
             .unsent
             .get(&id)
@@ -3850,11 +3855,11 @@ impl FlotillaApp {
                 v.restore_draft(&kept.text, &kept.files, window, cx)
             })
         {
-            self.device
+            self.client
                 .for_server_mut(&self.server_key)
                 .unsent
                 .remove(&id);
-            self.save_device();
+            self.save_client();
         }
         // A thread just asked for shows at once, from what was asked.
         self.refresh_thread_view(cx);
@@ -4046,7 +4051,7 @@ impl FlotillaApp {
                     &self.server_key,
                     &id,
                     &alert,
-                    self.device.notifications_on(),
+                    self.client.notifications_on(),
                     window.is_window_active(),
                 );
             }
@@ -4287,7 +4292,7 @@ impl FlotillaApp {
         if matches!(req, Request::PairCode { .. })
             && let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade())
         {
-            view.update(cx, |v, cx| v.device_added(cx));
+            view.update(cx, |v, cx| v.client_added(cx));
         }
         if let (Request::PutSkill { skill, .. }, Err(_)) = (&req, &result)
             && let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade())
@@ -4416,10 +4421,10 @@ impl FlotillaApp {
                             ..
                         } => {
                             if !view.update(cx, |v, cx| v.restore_draft(text, files, window, cx)) {
-                                self.device
+                                self.client
                                     .for_server_mut(&self.server_key)
                                     .keep_unsent(thread, text, files);
-                                self.save_device();
+                                self.save_client();
                             }
                         }
                         Request::Interrupt(_) => view.update(cx, |v, cx| v.interrupt_failed(cx)),
@@ -4436,10 +4441,10 @@ impl FlotillaApp {
                 } = &req
                 {
                     // You've moved on: the text and files wait for that thread's composer.
-                    self.device
+                    self.client
                         .for_server_mut(&self.server_key)
                         .keep_unsent(thread, text, files);
-                    self.save_device();
+                    self.save_client();
                 }
                 match &req {
                     Request::SetScripts { .. } => window.push_notification(
@@ -4486,12 +4491,12 @@ impl FlotillaApp {
                 }
             }
             Ok(Reply::Url(url)) => cx.open_url(&url),
-            // Over Settings: the code, its link and a QR code, for the other device.
+            // Over Settings: the code, its link and a QR code, for the other client.
             Ok(Reply::Code(code)) => {
-                let body = cx.new(|_| crate::pairing::AddDeviceView::new(code));
+                let body = cx.new(|_| crate::pairing::AddClientView::new(code));
                 window.open_dialog(cx, move |dialog, _, _| {
                     dialog
-                        .title("Add a device")
+                        .title("Add a client")
                         .width(px(420.))
                         .child(body.clone())
                 });
@@ -4642,13 +4647,13 @@ impl FlotillaApp {
     }
 
     fn save_filter(&mut self) {
-        self.save_device();
+        self.save_client();
     }
 
     /// Hide the sidebar down to its rail, or bring it back.
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_hidden = !self.sidebar_hidden;
-        self.save_device();
+        self.save_client();
         cx.notify();
     }
 
@@ -4663,8 +4668,8 @@ impl FlotillaApp {
     /// Done dragging: keep the width.
     fn end_sidebar_drag(&mut self) {
         if self.sidebar_drag.take().is_some() {
-            self.device.sidebar_width = Some(self.sidebar_width.round());
-            self.save_device();
+            self.client.sidebar_width = Some(self.sidebar_width.round());
+            self.save_client();
         }
     }
 
@@ -4681,7 +4686,7 @@ impl FlotillaApp {
         if !self.collapsed.remove(&group) {
             self.collapsed.insert(group);
         }
-        self.save_device();
+        self.save_client();
         cx.notify();
     }
 
@@ -4977,7 +4982,7 @@ impl FlotillaApp {
             let defaults = self.defaults();
             let projects = self.projects();
             let last = self
-                .device
+                .client
                 .for_server(&self.server_key)
                 .last_project
                 .filter(|p| !p.is_empty());
@@ -5186,7 +5191,7 @@ impl FlotillaApp {
                 AppCommand::Settings,
             ),
             entry(
-                connect_label(self.device.paired.as_ref()),
+                connect_label(self.client.paired.as_ref()),
                 "pair remote",
                 IconName::Server,
                 Some(Box::new(crate::ConnectServer)),
@@ -5204,7 +5209,7 @@ impl FlotillaApp {
         }
         if self.server.is_some() {
             commands.push(entry(
-                &format!("Use {}", crate::device::THIS_MACHINE_LOWER),
+                &format!("Use {}", crate::client::THIS_MACHINE_LOWER),
                 "switch local server",
                 IconName::Laptop,
                 None,
@@ -5212,10 +5217,10 @@ impl FlotillaApp {
             ));
         }
         if let Some(paired) = self
-            .device
+            .client
             .paired
             .as_ref()
-            .filter(|_| !self.device.on_server)
+            .filter(|_| !self.client.on_server)
         {
             commands.push(entry(
                 &format!("Use {}", paired.name()),
@@ -5296,7 +5301,7 @@ impl FlotillaApp {
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Before the server's settings have come (it can't be reached, say): what's kept on
-        // this device, which is what's needed to use another server or This Mac.
+        // this client, which is what's needed to use another server or This Mac.
         let init = SettingsInit {
             settings: self.settings.clone(),
             catalog: self.catalog.clone(),
@@ -5305,17 +5310,17 @@ impl FlotillaApp {
             appearance: self.appearance,
             gh_status: self.gh_status.clone(),
             mac_skills: flotilla_model::skills::on_this_mac(),
-            me: self.backend.device(),
+            me: self.backend.client(),
             server: self.server.clone(),
-            paired: self.device.paired.clone(),
-            devices: self.devices.clone(),
-            devices_in: (
-                self.device.let_devices_in,
-                self.device.over_tailscale,
-                self.devices_in.clone(),
+            paired: self.client.paired.clone(),
+            clients: self.clients.clone(),
+            clients_in: (
+                self.client.let_clients_in,
+                self.client.over_tailscale,
+                self.clients_in.clone(),
             ),
             notifications: (
-                self.device.notifications_on(),
+                self.client.notifications_on(),
                 crate::notify::permission(cx),
             ),
         };
@@ -5334,13 +5339,13 @@ impl FlotillaApp {
                 }
                 SettingsEvent::Appearance(a) => {
                     this.appearance = *a;
-                    this.save_device();
+                    this.save_client();
                     apply_appearance(*a, window, cx);
                     cx.notify();
                 }
                 SettingsEvent::Notifications(on) => {
-                    this.device.notifications = Some(*on);
-                    this.save_device();
+                    this.client.notifications = Some(*on);
+                    this.save_client();
                     this.show_badge(cx);
                     crate::notify::moment(cx, *on);
                 }
@@ -5393,20 +5398,20 @@ impl FlotillaApp {
                 SettingsEvent::UseThisMac => this.use_this_mac(window, cx),
                 SettingsEvent::UseServer => this.use_paired(window, cx),
                 SettingsEvent::ForgetServer => this.forget_paired(window, cx),
-                SettingsEvent::AddDevice => {
+                SettingsEvent::AddClient => {
                     this.ask(Request::PairCode { ttl_secs: None });
                 }
-                SettingsEvent::RevokeDevice(id) => {
-                    this.ask(Request::RevokeDevice(id.clone()));
+                SettingsEvent::RevokeClient(id) => {
+                    this.ask(Request::RevokeClient(id.clone()));
                 }
-                SettingsEvent::RenameDevice { id, name } => {
-                    this.ask(Request::RenameDevice {
-                        device: id.clone(),
+                SettingsEvent::RenameClient { id, name } => {
+                    this.ask(Request::RenameClient {
+                        client: id.clone(),
                         name: name.clone(),
                     });
                 }
-                SettingsEvent::LetDevicesIn { on, tailscale } => {
-                    this.let_devices_in(*on, *tailscale, cx)
+                SettingsEvent::LetClientsIn { on, tailscale } => {
+                    this.let_clients_in(*on, *tailscale, cx)
                 }
             },
         );
@@ -6063,7 +6068,7 @@ impl FlotillaApp {
                             .child(
                                 Button::new("refused-this-mac")
                                     .outline()
-                                    .label(format!("Use {}", crate::device::THIS_MACHINE_LOWER))
+                                    .label(format!("Use {}", crate::client::THIS_MACHINE_LOWER))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.use_this_mac(window, cx)
                                     })),
@@ -6074,7 +6079,7 @@ impl FlotillaApp {
                 (None, Some(flotilla_server::Instead::Socket(_))) => (
                     format!(
                         "Flotilla is already running on {} as a server.",
-                        crate::device::THIS_MACHINE_LOWER
+                        crate::client::THIS_MACHINE_LOWER
                     ),
                     Some(
                         h_flex().child(
@@ -6090,7 +6095,7 @@ impl FlotillaApp {
                 ),
                 // This Mac's database moved to a server: use that one.
                 (None, Some(flotilla_server::Instead::Moved(moved))) => {
-                    let saved = self.device.paired.as_ref().filter(|s| s.id == moved.server);
+                    let saved = self.client.paired.as_ref().filter(|s| s.id == moved.server);
                     let place = saved
                         .map(|s| s.name().to_string())
                         .unwrap_or_else(|| moved.place());
@@ -6100,7 +6105,7 @@ impl FlotillaApp {
                     (
                         format!(
                             "{}'s threads moved to {place}.",
-                            crate::device::THIS_MACHINE
+                            crate::client::THIS_MACHINE
                         ),
                         Some(
                             h_flex().child(
@@ -6174,7 +6179,7 @@ impl FlotillaApp {
                         .child(
                             Button::new("unreached-this-mac")
                                 .outline()
-                                .label(format!("Use {}", crate::device::THIS_MACHINE_LOWER))
+                                .label(format!("Use {}", crate::client::THIS_MACHINE_LOWER))
                                 .on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.use_this_mac(window, cx)
@@ -6628,7 +6633,7 @@ fn quiet(req: &Request) -> bool {
     )
 }
 
-/// A sidebar group's name in this device's file.
+/// A sidebar group's name in this client's file.
 fn group_name(g: Activity) -> &'static str {
     match g {
         Activity::Unread => "unread",
@@ -6678,15 +6683,15 @@ pub(crate) fn connect_label(paired: Option<&SavedServer>) -> &'static str {
     }
 }
 
-/// Paired with `saved`, in place of the server before ([`crate::device::Replaced`]).
-fn pair_in_place(d: &mut Device, saved: SavedServer) {
+/// Paired with `saved`, in place of the server before ([`crate::client::Replaced`]).
+fn pair_in_place(d: &mut ClientState, saved: SavedServer) {
     let id = saved.id.clone();
     match d.pair(saved) {
-        crate::device::Replaced::Nothing => {}
-        crate::device::Replaced::Forget(old) => crate::backend::forget(old),
-        crate::device::Replaced::Revoke(old) => crate::backend::leave(
+        crate::client::Replaced::Nothing => {}
+        crate::client::Replaced::Forget(old) => crate::backend::forget(old),
+        crate::client::Replaced::Revoke(old) => crate::backend::leave(
             old,
-            flotilla_client::tokens::device_token(&id)
+            flotilla_client::tokens::client_token(&id)
                 .ok()
                 .flatten()
                 .map(Secret),

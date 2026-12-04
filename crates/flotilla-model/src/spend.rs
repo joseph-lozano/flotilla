@@ -1,5 +1,5 @@
 //! How the clients show what the agents spent (`flotilla_proto::spend`), as T3 Code's Usage
-//! does: the last 30 days (its default period) in the device's own days, every token and what
+//! does: the last 30 days (its default period) in the client's own days, every token and what
 //! it would cost at list prices, what the cache saved, each model's share and its trend. A
 //! model with no known price shows its tokens and no cost; a total leaves it out.
 
@@ -54,7 +54,7 @@ pub fn cache_hit(t: &TokenTotals) -> Option<f64> {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DaySum {
-    /// The day, as the device's days count (`day_of` gives each quarter hour's).
+    /// The day, as the client's days count (`day_of` gives each quarter hour's).
     pub day: i64,
     pub cost: f64,
     pub tokens: u64,
@@ -66,7 +66,7 @@ fn add_cost(into: &mut Option<UsageCost>, c: &Option<UsageCost>) {
     }
 }
 
-/// The last [`DAYS`] days up to `today`, in the device's days: `day_of` gives a quarter hour's day (a
+/// The last [`DAYS`] days up to `today`, in the client's days: `day_of` gives a quarter hour's day (a
 /// number that counts days), `today` is today's. `only`: one model (its harness and name).
 pub fn summarize(
     u: &AgentUsage,

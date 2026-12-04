@@ -6,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::*;
 
-/// Run a server → Pair your devices: `flotilla pair`, and Add device.
+/// Run a server → Pair your clients: `flotilla pair`, and Add client.
 pub const PAIR: &str = "https://useflotilla.com/docs/main/server.html#pair";
 /// Getting started → Connect boat.dev: the command that makes a key.
 pub const BOAT_KEY: &str = "https://useflotilla.com/docs/main/getting-started.html#boat-key";

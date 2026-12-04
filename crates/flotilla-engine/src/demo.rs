@@ -11,7 +11,7 @@
 //!   is answered.
 //! - **Its threads** ([`reset`]): each start puts the database back to the demo's
 //!   (`demo/seed.sql`: the video's threads, scrubbed), keeping who's paired.
-//! - **The standing code** ([`standing`]): one pairing code that pairs any number of devices and
+//! - **The standing code** ([`standing`]): one pairing code that pairs any number of clients and
 //!   never lapses, for a review that takes days. Only a demo honours it.
 
 use crate::{Action, Changes, Cmd, Event, Events, Outcome};
@@ -758,7 +758,7 @@ fn usage() -> Usage {
     }
 }
 
-/// Put the database at `db` back to the demo's threads, keeping who's paired: the devices, their
+/// Put the database at `db` back to the demo's threads, keeping who's paired: the clients, their
 /// push registrations, the standing code (made the first time), and the server's id and address.
 /// A database that isn't a demo's and has threads is refused, never reset.
 pub fn reset(db: &Path) -> Result<(), String> {
@@ -770,7 +770,7 @@ pub fn reset(db: &Path) -> Result<(), String> {
             db.display()
         ));
     }
-    // Every table but the devices and kv, and the search indexes (kept by their tables'
+    // Every table but the clients and kv, and the search indexes (kept by their tables'
     // triggers).
     let conn = store.conn();
     let tables: Vec<(String, String)> = {
@@ -792,7 +792,7 @@ pub fn reset(db: &Path) -> Result<(), String> {
         let index = indexes
             .iter()
             .any(|v| name == v || name.starts_with(&format!("{v}_")));
-        if !(index || name.starts_with("sqlite_") || name == "devices" || name == "kv") {
+        if !(index || name.starts_with("sqlite_") || name == "clients" || name == "kv") {
             sql.push_str(&format!("DELETE FROM \"{name}\";\n"));
         }
     }
@@ -809,7 +809,7 @@ pub fn reset(db: &Path) -> Result<(), String> {
     store.kv_set(MARK_KEY, "1").plain()?;
     if store.kv_get(CODE_KEY).plain()?.is_none() {
         let code = store
-            .mint_code(flotilla_core::devices::CODE_TTL, "demo", now_ms())
+            .mint_code(flotilla_core::clients::CODE_TTL, "demo", now_ms())
             .plain()?;
         store.revoke_code(&code.id, now_ms()).plain()?;
         store.kv_set(CODE_KEY, &code.code).plain()?;
@@ -827,13 +827,13 @@ pub fn code(store: &Store) -> Option<String> {
 
 /// If `given` is the demo's standing code: a new one-time code to pair with in its place (made
 /// now), as a code `flotilla pair` makes.
-pub fn standing(store: &Store, given: &str, now_ms: i64) -> Option<flotilla_core::devices::Code> {
+pub fn standing(store: &Store, given: &str, now_ms: i64) -> Option<flotilla_core::clients::Code> {
     let ours = code(store)?;
     let given = flotilla_proto::pair::normalize_code(given)?;
     (given == ours)
         .then(|| {
             store
-                .mint_code(flotilla_core::devices::CODE_TTL, "demo", now_ms)
+                .mint_code(flotilla_core::clients::CODE_TTL, "demo", now_ms)
                 .ok()
         })
         .flatten()

@@ -1,4 +1,4 @@
-//! Files sent with a prompt, as the device that picks them sees them: what each is, boat's
+//! Files sent with a prompt, as the client that picks them sees them: what each is, boat's
 //! limits, and the upload (`flotilla_core::attach` sends them from the uploaded copies).
 
 use flotilla_proto::wire::Blob;
@@ -103,8 +103,8 @@ pub fn add(files: &mut Vec<Attached>, paths: &[PathBuf]) -> Option<String> {
 }
 
 /// Upload the files through `put` (the server's `PUT /v1/blobs`, or the local blob store),
-/// as they're on disk now, checking the limits again. One no longer on this device (sent
-/// again from a prompt another device sent, say) goes as it was uploaded then.
+/// as they're on disk now, checking the limits again. One no longer on this client (sent
+/// again from a prompt another client sent, say) goes as it was uploaded then.
 pub fn upload(
     files: &[Attached],
     put: impl Fn(&[u8]) -> Result<Blob, String>,

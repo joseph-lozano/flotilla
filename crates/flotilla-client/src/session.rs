@@ -346,7 +346,7 @@ mod tests {
             resumed,
             seen,
             caps: vec![],
-            device: Some("d".into()),
+            client: Some("d".into()),
             adopted: vec![],
         }
     }

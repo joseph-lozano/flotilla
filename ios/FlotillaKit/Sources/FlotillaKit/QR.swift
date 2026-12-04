@@ -4,7 +4,7 @@ import CoreImage.CIFilterBuiltins
 import Vision
 
 /// QR codes: reading a pairing link from a picture of one (a photo, or a frame from a camera
-/// that has no reader of its own), and drawing one for Add device.
+/// that has no reader of its own), and drawing one for Add client.
 public enum QR {
     /// The texts the QR codes in `image` hold: Vision's, else Core Image's (Vision finds none
     /// on some machines without a neural engine, the simulator among them).

@@ -61,7 +61,7 @@ const READ: usize = CANDIDATES;
 /// Without the index (two Chinese, Japanese or Korean characters, too short for trigrams): how
 /// many of the newest messages are scanned.
 const SCAN: usize = 20_000;
-/// What of a query is used: its first bytes and words (a paired device's query is bounded work).
+/// What of a query is used: its first bytes and words (a paired client's query is bounded work).
 const QUERY_BYTES: usize = 1024;
 const QUERY_WORDS: usize = 16;
 

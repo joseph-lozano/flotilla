@@ -1,9 +1,11 @@
 import Foundation
 import Security
 
-/// The device's token for a server, in the Keychain: this device only, readable after the
+/// The client's token for a server, in the Keychain: this iPhone only, readable after the
 /// first unlock (so a reconnect in the background works), never in a file or the defaults.
 enum Keychain {
+    /// A legacy name ("device"), kept on purpose: renaming it would sign every install out
+    /// (CONTEXT.md, Legacy names).
     private static let service = "com.useflotilla.flotilla.device-token"
 
     static func token(server: String) -> String? {
@@ -78,8 +80,15 @@ struct PairedServer: Codable, Hashable, Identifiable {
     var url: String
     /// The server's id (kept with its database, the same across restarts).
     var id: String
-    /// This phone's device id there.
-    var device: String
+    /// This phone's client id there.
+    var client: String
+
+    /// `client` is kept as `"device"`, the legacy name, so a pairing saved by an older app
+    /// still reads (CONTEXT.md, Legacy names).
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case url, id
+        case client = "device"
+    }
 
     /// What Settings calls it: the host's first label ("box" for
     /// `box.tail1234.ts.net`), or the address (with its port) for an IP.

@@ -120,7 +120,7 @@ impl Error {
     }
 }
 
-/// A secret kept on this device that couldn't be read or kept (`flotilla_model::secrets`).
+/// A secret kept on this client that couldn't be read or kept (`flotilla_model::secrets`).
 impl From<flotilla_model::secrets::Error> for Error {
     fn from(e: flotilla_model::secrets::Error) -> Error {
         match e {

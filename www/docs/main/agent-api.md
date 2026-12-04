@@ -1,16 +1,16 @@
 # The agent API
 
-Other assistants can use Flotilla too. Claude Code, OpenClaw, Hermes Agent and other MCP clients can start threads, follow them, send follow-ups and answer their agents' questions, with `flotilla mcp`. Assistants in other clouds, such as Grok and Muse, use remote MCP.
+Other assistants can use Flotilla too. Claude Code, OpenClaw, Hermes Agent and others can start threads, follow them, send follow-ups and answer their agents' questions, with `flotilla mcp`. Assistants in other clouds, such as Grok and Muse, use remote MCP.
 
 ## What an assistant can do
 
-Each assistant connects as an **agent device**, with less power than your own devices.
+Each assistant connects as a client of the server, with less power than your own apps.
 
 | It can | It can't |
 | --- | --- |
-| Read and search threads, see projects and models, start threads, send follow-ups and steers, answer agents' questions, interrupt a turn, archive a thread, and open private previews. | Delete threads, merge pull requests, send files, make a port public or private, change settings, keys or projects, or pair and revoke other devices. Its reading a thread doesn't mark it read. |
+| Read and search threads, see projects and models, start threads, send follow-ups and steers, answer agents' questions, interrupt a turn, archive a thread, and open private previews. | Delete threads, merge pull requests, send files, make a port public or private, change settings, keys or projects, or pair and revoke other clients. Its reading a thread doesn't mark it read. |
 
-It shows in **Settings → Devices** as an *Agent*, where **Revoke** signs it out at once.
+It shows in **Settings → Clients** as an *Assistant*, where **Revoke** signs it out at once.
 
 ## On the machine that runs Flotilla
 
@@ -22,15 +22,15 @@ claude mcp add flotilla -- flotilla mcp
 
 ## From another machine
 
-Pair the assistant's machine with the server as an agent device first.
+Pair the assistant's machine with the server first.
 
-1. On the server, make a code that pairs only an agent device:
+1. On the server, make a code that pairs only an assistant:
 
    ```
-   flotilla pair --agent
+   flotilla pair --assistant
    ```
 
-   Or use **Add device** in **Settings → Devices** on any paired device. Either way, what `flotilla connect` pairs is an agent device; a code from `pair --agent` can't pair anything more.
+   Or use **Add client** in **Settings → Clients** on any paired app. Either way, what `flotilla connect` pairs is an assistant; a code from `pair --assistant` can't pair anything more.
 
 2. Where the assistant runs, with `flotilla` installed there too:
 
@@ -38,7 +38,7 @@ Pair the assistant's machine with the server as an agent device first.
    flotilla connect https://box.tail1234.ts.net
    ```
 
-   It asks for the code. `--name` sets what Settings calls the device.
+   It asks for the code. `--name` sets what Settings calls it.
 
 3. Add the server to the assistant:
 
@@ -48,7 +48,7 @@ Pair the assistant's machine with the server as an agent device first.
    | OpenClaw | `openclaw mcp add flotilla --command flotilla --arg mcp --arg --server --arg https://box.tail1234.ts.net` |
    | Hermes Agent | In `~/.hermes/config.yaml`, under `mcp_servers:`, add `flotilla:` with `command: "flotilla"` and `args: ["mcp", "--server", "https://box.tail1234.ts.net"]`. |
 
-If the assistant can't find `flotilla`, use its full path; `flotilla connect` prints the command with it. `flotilla disconnect https://box.tail1234.ts.net` signs the device out and forgets its token. The CLI's own thread commands take `--server` too, as the same agent device.
+If the assistant can't find `flotilla`, use its full path; `flotilla connect` prints the command with it. `flotilla disconnect https://box.tail1234.ts.net` signs it out and forgets its token. The CLI's own thread commands take `--server` too, as the same assistant.
 
 ## The tools
 
@@ -68,7 +68,7 @@ Each assistant gets these twelve tools.
 
 ## Remote MCP, for assistants in other clouds
 
-Grok Bot, grok.com and Muse run in their own clouds, so they can't run `flotilla mcp` or reach your tailnet. Remote MCP gives them the same tools, as the same kind of agent device, over HTTPS.
+Grok Bot, grok.com and Muse run in their own clouds, so they can't run `flotilla mcp` or reach your tailnet. Remote MCP gives them the same tools, as the same kind of assistant, over HTTPS.
 
 It's **off unless you turn it on**, and it runs on a [server](server.md), not on This Mac. When it's on, it's a listener of its own (port 8787 unless you change it) that serves only MCP and its sign-in page, so you publish that port alone and the rest of the server stays private.
 
@@ -108,17 +108,17 @@ With Cloudflare, use a named tunnel, not a quick tunnel: quick tunnels don't car
 
 ### Connect an assistant
 
-Each assistant gets an agent device of its own. There are two ways in.
+Each assistant is a client of its own. There are two ways in.
 
-**Sign in from the assistant.** Grok Bot, grok.com and Muse need this. Add the address; the assistant opens Flotilla's sign-in page, which asks for a pairing code. Make one with **Add device** in **Settings → Devices**, or `flotilla pair --agent` on the server, type it, and press **Allow**.
+**Sign in from the assistant.** Grok Bot, grok.com and Muse need this. Add the address; the assistant opens Flotilla's sign-in page, which asks for a pairing code. Make one with **Add client** in **Settings → Clients**, or `flotilla pair --assistant` on the server, type it, and press **Allow**.
 
-**Or give it a token.** For a client that sends a header, such as Muse Code or Claude Code:
+**Or give it a token.** For an assistant that sends a header, such as Muse Code or Claude Code:
 
 ```
-flotilla pair --agent --token --name "Muse Code"
+flotilla pair --assistant --token --name "Muse Code"
 ```
 
-This prints the token once. The client sends it as `Authorization: Bearer <token>`.
+This prints the token once. The assistant sends it as `Authorization: Bearer <token>`.
 
 | Assistant | Setup |
 | --- | --- |
@@ -134,7 +134,7 @@ Over remote MCP, `wait_for_turn` waits at most 100 seconds, under the two minute
 
 Remote MCP is the one part of Flotilla you can put on the internet, so it keeps strangers out:
 
-- Only agent devices' tokens get in, checked on every request.
-- Wrong tokens, pairing codes, sign-ins and each device's requests are limited for each address, and in all.
+- Only assistants' tokens get in, checked on every request.
+- Wrong tokens, pairing codes, sign-ins and each client's requests are limited for each address, and in all.
 - Requests from web pages are refused.
-- A sign-in that isn't finished within two minutes revokes the device it made.
+- A sign-in that isn't finished within two minutes revokes the client it made.

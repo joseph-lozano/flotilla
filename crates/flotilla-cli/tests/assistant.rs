@@ -1,8 +1,8 @@
-//! An assistant's way in, end to end with the real binary: `flotilla serve`, an agent code
-//! from `flotilla pair --agent`, `flotilla connect` on the assistant's side (its token in a
+//! An assistant's way in, end to end with the real binary: `flotilla serve`, an assistant's code
+//! from `flotilla pair --assistant`, `flotilla connect` on the assistant's side (its token in a
 //! private file, never printed), the thread commands through `--server` (and the server
-//! refusing what an agent may not do), `flotilla mcp --server` over stdio, `flotilla devices`
-//! saying which is an agent, and `flotilla disconnect` signing it out.
+//! refusing what an assistant may not do), `flotilla mcp --server` over stdio, `flotilla clients`
+//! saying which is an assistant, and `flotilla disconnect` signing it out.
 
 use flotilla_core::store::{Store, Thread, ThreadState};
 use std::io::{BufRead, Write};
@@ -107,8 +107,8 @@ fn serve(dir: &Path) -> (Serving, String) {
 }
 
 #[test]
-fn an_assistant_connects_as_an_agent_and_is_held_to_it() {
-    let dir = std::env::temp_dir().join(format!("flotilla-cli-agent-{}", std::process::id()));
+fn an_assistant_connects_and_is_held_to_its_scope() {
+    let dir = std::env::temp_dir().join(format!("flotilla-cli-assistant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("server")).unwrap();
     Store::open(&dir.join("server").join("flotilla.db"))
@@ -117,12 +117,12 @@ fn an_assistant_connects_as_an_agent_and_is_held_to_it() {
         .unwrap();
     let (_serving, url) = serve(&dir);
     let server_dir = dir.join("server").display().to_string();
-    // The server's side: a code that pairs only an agent.
-    let (out, err, ok) = run(&["pair", "--agent", "--data-dir", &server_dir]);
+    // The server's side: a code that pairs only an assistant.
+    let (out, err, ok) = run(&["pair", "--assistant", "--data-dir", &server_dir]);
     assert!(ok, "{out}{err}");
     let code = out
         .lines()
-        .find_map(|l| l.strip_prefix("Agent pairing code: "))
+        .find_map(|l| l.strip_prefix("Assistant pairing code: "))
         .map(|l| l.split_whitespace().next().unwrap().to_string())
         .unwrap();
     assert!(
@@ -143,7 +143,7 @@ fn an_assistant_connects_as_an_agent_and_is_held_to_it() {
     let (out, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(ok, "{out}{err}");
     assert!(
-        out.contains("as an agent device")
+        out.contains("as an assistant")
             && out.contains(&format!("mcp --server {url}"))
             && out.contains(&format!("--secrets-dir {secrets}")),
         "{out}"
@@ -164,7 +164,7 @@ fn an_assistant_connects_as_an_agent_and_is_held_to_it() {
     let args = mine(&["--server", &url, "delete", "cccc3333", "--yes"]);
     let (out, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(
-        !ok && err.contains("Agents can't delete the thread"),
+        !ok && err.contains("Assistants can't delete the thread"),
         "{out}{err}"
     );
     assert!(
@@ -263,19 +263,29 @@ fn an_assistant_connects_as_an_agent_and_is_held_to_it() {
             .any(|r| r["id"] == 2 && r["error"]["code"] == -32602),
         "{replies:?}"
     );
-    // The server's list says which device is the agent.
-    let (out, _, _) = run(&["devices", "--data-dir", &server_dir]);
+    // The server's list says which client is the assistant (its name says so too).
+    let (out, _, _) = run(&["clients", "--data-dir", &server_dir]);
     assert!(
         out.lines()
-            .any(|l| l.contains("Test assistant") && l.contains("agent")),
+            .any(|l| l.contains("Test assistant") && l.matches("assistant").count() == 2),
         "{out}"
     );
-    // Signed out: the token's gone here, and the device there.
+    // The names from before clients and assistants were called that still work, hidden.
+    let (old, _, ok) = run(&["devices", "--data-dir", &server_dir]);
+    assert!(ok && old == out, "{old}");
+    let (old, err, ok) = run(&["pair", "--agent", "--data-dir", &server_dir]);
+    assert!(ok && old.contains("Assistant pairing code: "), "{old}{err}");
+    let (help, _, _) = run(&["--help"]);
+    assert!(
+        help.contains("clients") && !help.contains("devices"),
+        "{help}"
+    );
+    // Signed out: the token's gone here, and the client there.
     let args = mine(&["disconnect", &url]);
     let (out, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(ok && out.contains("Signed out"), "{out}{err}");
     assert_eq!(std::fs::read_dir(&secrets).unwrap().count(), 0);
-    let (out, _, _) = run(&["devices", "--data-dir", &server_dir]);
+    let (out, _, _) = run(&["clients", "--data-dir", &server_dir]);
     assert!(!out.contains("Test assistant"), "{out}");
     let args = mine(&["--server", &url, "threads"]);
     let (_, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());

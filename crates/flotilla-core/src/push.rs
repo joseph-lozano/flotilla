@@ -15,18 +15,18 @@
 //!   is set up for is ever sent to, and only registrations made with it.
 //! - **Or off.** `flotilla setup --no-push-relay` (or `FLOTILLA_PUSH_RELAY=off`) without a key:
 //!   nothing is sent anywhere, and the doctor says "Push: Off", as information.
-//! - **Who gets them.** A paired device registers its APNs token (`push.register`): one per
-//!   device, in place of the last, and a token moves to the device that registered it last. A
-//!   revoked or lapsed device's token is never used; one APNs says is gone is forgotten.
+//! - **Who gets them.** A paired client registers its APNs token (`push.register`): one per
+//!   client, in place of the last, and a token moves to the client that registered it last. A
+//!   revoked or lapsed client's token is never used; one APNs says is gone is forgotten.
 //! - **What's sent** ([`alert`]): a turn that finished (not a delegated thread's: its answer
 //!   reaches the thread that handed it the task), agents' answers reaching a thread (or word
 //!   that a thread it handed work to couldn't start), a pull request merged, a project's setup
 //!   failing, and a thread that didn't start. Each says which server and thread it's about, so
 //!   a tap opens the thread. The host sends the same alerts to its clients (`Note::Alert`),
-//!   whose desktops show them: one rule for every device.
+//!   whose desktops show them: one rule for every client.
 //! - **How.** HTTP/2 to APNs, authenticated with an ES256 JWT made from the key ([`jwt`]) and
 //!   made again every 40 minutes (Apple takes one for an hour), on a thread of its own so the
-//!   host never waits on Apple. Nothing secret is logged: not the key, the JWT or a device's
+//!   host never waits on Apple. Nothing secret is logged: not the key, the JWT or a client's
 //!   token (it's in the request's URL, which errors leave out).
 
 use crate::secrets::{self, Name};
@@ -45,7 +45,7 @@ pub const TEAM_ID_KEY: &str = "apns_team_id";
 /// What overrides them.
 pub const KEY_ID_ENV: &str = "FLOTILLA_APNS_KEY_ID";
 pub const TEAM_ID_ENV: &str = "FLOTILLA_APNS_TEAM_ID";
-/// kv: a device's registration, by device id.
+/// kv: a client's registration, by client id.
 pub const TOKEN_PREFIX: &str = "push_token:";
 /// The topics a phone may register: Flotilla's apps.
 const TOPIC_PREFIX: &str = "com.useflotilla.";
@@ -754,7 +754,7 @@ fn relayed(r: &PushRelay) -> Result<Relayed, String> {
 
 // MARK: Who gets them
 
-/// A device's registration, as kept.
+/// A client's registration, as kept.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Registered {
     token: String,
@@ -783,7 +783,7 @@ fn id(token: &str, relay: Option<&Relayed>) -> String {
 /// One phone to notify.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Target {
-    pub device: String,
+    pub client: String,
     token: String,
     pub sandbox: bool,
     pub topic: String,
@@ -801,7 +801,7 @@ impl Target {
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Target")
-            .field("device", &self.device)
+            .field("client", &self.client)
             .field("sandbox", &self.sandbox)
             .field("topic", &self.topic)
             .field("relay", &self.relay)
@@ -809,10 +809,10 @@ impl std::fmt::Debug for Target {
     }
 }
 
-/// Keep `device`'s token (and what it registered with a relay), in place of its last. The same
-/// token on another device (the phone paired again) moves here, so a phone is notified once.
+/// Keep `client`'s token (and what it registered with a relay), in place of its last. The same
+/// token on another client (the phone paired again) moves here, so a phone is notified once.
 /// Returns the registration's id ([`Target::id`]).
-pub fn register(store: &Store, device: &str, t: &PushToken, now_ms: i64) -> Result<String, String> {
+pub fn register(store: &Store, client: &str, t: &PushToken, now_ms: i64) -> Result<String, String> {
     let token = t.token.0.trim().to_ascii_lowercase();
     if !(16..=400).contains(&token.len())
         || !token.len().is_multiple_of(2)
@@ -840,7 +840,7 @@ pub fn register(store: &Store, device: &str, t: &PushToken, now_ms: i64) -> Resu
         relayed(r)?;
     }
     for (key, value) in store.kv_with_prefix(TOKEN_PREFIX).map_err(|e| e.plain())? {
-        if key != format!("{TOKEN_PREFIX}{device}")
+        if key != format!("{TOKEN_PREFIX}{client}")
             && serde_json::from_str::<Registered>(&value).is_ok_and(|r| r.token == token)
         {
             store.kv_delete(&key).map_err(|e| e.plain())?;
@@ -856,30 +856,30 @@ pub fn register(store: &Store, device: &str, t: &PushToken, now_ms: i64) -> Resu
     };
     store
         .kv_set(
-            &format!("{TOKEN_PREFIX}{device}"),
+            &format!("{TOKEN_PREFIX}{client}"),
             &serde_json::to_string(&r).unwrap_or_default(),
         )
         .map_err(|e| e.plain())?;
     Ok(r.id())
 }
 
-/// The id of what `device` has registered ([`Target::id`]), if anything.
-pub fn registration_of(store: &Store, device: &str) -> Option<String> {
+/// The id of what `client` has registered ([`Target::id`]), if anything.
+pub fn registration_of(store: &Store, client: &str) -> Option<String> {
     let v = store
-        .kv_get(&format!("{TOKEN_PREFIX}{device}"))
+        .kv_get(&format!("{TOKEN_PREFIX}{client}"))
         .ok()
         .flatten()?;
     serde_json::from_str::<Registered>(&v).ok().map(|r| r.id())
 }
 
-/// Stop notifying `device` (it asked, or it was revoked).
-pub fn unregister(store: &Store, device: &str) -> crate::error::Result<()> {
-    store.kv_delete(&format!("{TOKEN_PREFIX}{device}"))
+/// Stop notifying `client` (it asked, or it was revoked).
+pub fn unregister(store: &Store, client: &str) -> crate::error::Result<()> {
+    store.kv_delete(&format!("{TOKEN_PREFIX}{client}"))
 }
 
-/// APNs (or the relay) says registration `id` is no good: forget it, if it's still `device`'s.
-pub fn forget(store: &Store, device: &str, id: &str) {
-    let key = format!("{TOKEN_PREFIX}{device}");
+/// APNs (or the relay) says registration `id` is no good: forget it, if it's still `client`'s.
+pub fn forget(store: &Store, client: &str, id: &str) {
+    let key = format!("{TOKEN_PREFIX}{client}");
     if store
         .kv_get(&key)
         .ok()
@@ -891,10 +891,10 @@ pub fn forget(store: &Store, device: &str, id: &str) {
     }
 }
 
-/// Every registered device still paired.
+/// Every registered client still paired.
 pub fn targets(store: &Store) -> Vec<Target> {
     let paired: std::collections::HashSet<String> = store
-        .devices(crate::util::now_ms())
+        .clients(crate::util::now_ms())
         .unwrap_or_default()
         .into_iter()
         .map(|d| d.id)
@@ -904,10 +904,10 @@ pub fn targets(store: &Store) -> Vec<Target> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(key, value)| {
-            let device = key.strip_prefix(TOKEN_PREFIX)?.to_string();
+            let client = key.strip_prefix(TOKEN_PREFIX)?.to_string();
             let r: Registered = serde_json::from_str(&value).ok()?;
-            paired.contains(&device).then_some(Target {
-                device,
+            paired.contains(&client).then_some(Target {
+                client,
                 token: r.token,
                 sandbox: r.env == "sandbox",
                 topic: r.topic,
@@ -942,8 +942,8 @@ impl Job {
     }
 }
 
-/// Each device's registration now ([`Target::id`]), shared with the sending thread: a queued
-/// job's target whose device was revoked, unregistered or registered again since is skipped.
+/// Each client's registration now ([`Target::id`]), shared with the sending thread: a queued
+/// job's target whose client was revoked, unregistered or registered again since is skipped.
 #[derive(Clone, Default)]
 pub struct Registrations(Arc<Mutex<HashMap<String, String>>>);
 
@@ -951,32 +951,32 @@ impl Registrations {
     pub fn of(targets: &[Target]) -> Registrations {
         let r = Registrations::default();
         for t in targets {
-            r.set(&t.device, Some(&t.id()));
+            r.set(&t.client, Some(&t.id()));
         }
         r
     }
 
-    /// `device`'s registration now (none: it gets nothing). A token is one device's.
-    pub fn set(&self, device: &str, id: Option<&str>) {
+    /// `client`'s registration now (none: it gets nothing). A token is one client's.
+    pub fn set(&self, client: &str, id: Option<&str>) {
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match id {
             Some(id) => {
                 let token = id.split('@').next().unwrap_or(id);
-                m.retain(|d, held| d == device || held.split('@').next() != Some(token));
-                m.insert(device.to_string(), id.to_string());
+                m.retain(|d, held| d == client || held.split('@').next() != Some(token));
+                m.insert(client.to_string(), id.to_string());
             }
             None => {
-                m.remove(device);
+                m.remove(client);
             }
         }
     }
 
-    /// Still the device's registration.
+    /// Still the client's registration.
     pub fn current(&self, t: &Target) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&t.device)
+            .get(&t.client)
             == Some(&t.id())
     }
 }
@@ -1042,8 +1042,8 @@ pub struct Pusher {
 
 impl Pusher {
     /// Send as `mode` says (to Apple, or through the relay), on a thread of its own, to the
-    /// devices `registrations` says are still registered. `gone(device, id)`: APNs or the
-    /// relay says the registration is no longer the device's.
+    /// clients `registrations` says are still registered. `gone(client, id)`: APNs or the
+    /// relay says the registration is no longer the client's.
     pub fn start(
         mode: Mode,
         registrations: Registrations,
@@ -1102,7 +1102,7 @@ impl Pusher {
                                 || !job
                                     .targets
                                     .iter()
-                                    .any(|t| t.device == w.job.targets[0].device)
+                                    .any(|t| t.client == w.job.targets[0].client)
                         });
                         via.send(&job, 0, &live, &gone, &delays, &mut waiting);
                     }
@@ -1205,22 +1205,22 @@ impl Via {
                 Said::Sent => sent += 1,
                 Said::Gone => {
                     eprintln!(
-                        "[push] device {} no longer takes notifications: forgotten",
-                        target.device
+                        "[push] client {} no longer takes notifications: forgotten",
+                        target.client
                     );
-                    gone(target.device.clone(), target.id());
+                    gone(target.client.clone(), target.id());
                 }
                 Said::Stale => eprintln!("[push] APNs refused the provider token twice"),
                 Said::Refused(status, why) => eprintln!(
-                    "[push] {to} didn't take a notification for device {}: {status} {why}",
-                    target.device
+                    "[push] {to} didn't take a notification for client {}: {status} {why}",
+                    target.client
                 ),
                 Said::Later(status, why, after) => match delays.get(tries) {
                     Some(delay) => {
                         let wait = after.map_or(*delay, |a| a.min(RETRY_AFTER_MAX).max(*delay));
                         eprintln!(
-                            "[push] {to} didn't take a notification for device {} ({status} {why}): again in {}s",
-                            target.device,
+                            "[push] {to} didn't take a notification for client {} ({status} {why}): again in {}s",
+                            target.client,
                             wait.as_secs()
                         );
                         waiting.push(Waiting {
@@ -1233,15 +1233,15 @@ impl Via {
                         });
                     }
                     None => eprintln!(
-                        "[push] {to} didn't take a notification for device {} ({status} {why}): given up after {tries} tries",
-                        target.device
+                        "[push] {to} didn't take a notification for client {} ({status} {why}): given up after {tries} tries",
+                        target.client
                     ),
                 },
             }
         }
         if sent > 0 {
             eprintln!(
-                "[push] sent {} to {sent} device{}",
+                "[push] sent {} to {sent} client{}",
                 job.kind,
                 if sent == 1 { "" } else { "s" }
             );
@@ -1308,7 +1308,7 @@ impl Apns {
             .send();
         let response = match result {
             Ok(r) => r,
-            // Without the URL: it holds the device's token.
+            // Without the URL: it holds the client's token.
             Err(e) => return Said::Refused(0, e.without_url().to_string()),
         };
         let status = response.status().as_u16();
@@ -2035,8 +2035,8 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
 
     #[test]
     fn a_queued_notification_skips_registrations_gone_since() {
-        let t = |device: &str, token: &str| Target {
-            device: device.into(),
+        let t = |client: &str, token: &str| Target {
+            client: client.into(),
             token: token.into(),
             sandbox: true,
             topic: "com.useflotilla.flotilla".into(),
@@ -2047,21 +2047,21 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         // Revoked or unregistered.
         r.set("a", None);
         assert!(!r.current(&t("a", "aa")));
-        // A new token: the old one is stale; the token moving to another device leaves this one.
+        // A new token: the old one is stale; the token moving to another client leaves this one.
         r.set("b", Some("b2"));
         assert!(!r.current(&t("b", "bb")) && r.current(&t("b", "b2")));
         r.set("c", Some("b2"));
         assert!(!r.current(&t("b", "b2")) && r.current(&t("c", "b2")));
         // Through the relay: the same token registered again (a new handle) is a new one, and a
         // token moving takes its handles with it.
-        let relayed = |device: &str, token: &str, handle: &str| Target {
+        let relayed = |client: &str, token: &str, handle: &str| Target {
             relay: Some(Relayed {
                 url: DEFAULT_RELAY.into(),
                 handle: handle.into(),
                 secret: "s".repeat(43),
                 key: KEY.into(),
             }),
-            ..t(device, token)
+            ..t(client, token)
         };
         let first = relayed("d", "dd", "handle-one");
         r.set("d", Some(&first.id()));
@@ -2101,13 +2101,13 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
     }
 
     #[test]
-    fn a_token_per_device_and_only_paired_ones() {
+    fn a_token_per_client_and_only_paired_ones() {
         let dir = std::env::temp_dir().join(format!("flotilla-push-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("flotilla.db")).unwrap();
         let now = crate::util::now_ms();
         let a = store
-            .pair_device(
+            .pair_client(
                 &store
                     .mint_code(Duration::from_secs(60), "local", now)
                     .unwrap()
@@ -2118,9 +2118,9 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 now,
             )
             .unwrap()
-            .device;
+            .client;
         let b = store
-            .pair_device(
+            .pair_client(
                 &store
                     .mint_code(Duration::from_secs(60), "local", now)
                     .unwrap()
@@ -2131,7 +2131,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 now,
             )
             .unwrap()
-            .device;
+            .client;
         let token = |t: &str| PushToken {
             token: flotilla_proto::Secret(t.into()),
             env: "sandbox".into(),
@@ -2150,30 +2150,30 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         )
         .unwrap();
         let mut t = targets(&store);
-        t.sort_by(|x, y| x.device.cmp(&y.device));
+        t.sort_by(|x, y| x.client.cmp(&y.client));
         assert_eq!(t.len(), 2);
         assert!(
             t.iter()
-                .any(|x| x.device == a && x.sandbox && x.token == "ab".repeat(32))
+                .any(|x| x.client == a && x.sandbox && x.token == "ab".repeat(32))
         );
-        assert!(t.iter().any(|x| x.device == b && !x.sandbox));
-        // Registering again replaces; the same token from another device moves to it.
+        assert!(t.iter().any(|x| x.client == b && !x.sandbox));
+        // Registering again replaces; the same token from another client moves to it.
         register(&store, &a, &token(&"ef".repeat(32)), now).unwrap();
         register(&store, &b, &token(&"EF".repeat(32)), now).unwrap();
         let t = targets(&store);
         assert_eq!(t.len(), 1);
         assert_eq!(
-            (t[0].device.as_str(), t[0].token.as_str()),
+            (t[0].client.as_str(), t[0].token.as_str()),
             (b.as_str(), "ef".repeat(32).as_str())
         );
-        // A token APNs says is gone goes, unless the device has a new one meanwhile.
+        // A token APNs says is gone goes, unless the client has a new one meanwhile.
         forget(&store, &b, &"00".repeat(32));
         assert_eq!(targets(&store).len(), 1);
         forget(&store, &b, &"ef".repeat(32));
         assert!(targets(&store).is_empty());
-        // Only a revoked device's registration is left out.
+        // Only a revoked client's registration is left out.
         register(&store, &a, &token(&"ab".repeat(32)), now).unwrap();
-        assert!(store.revoke_device(&a).unwrap());
+        assert!(store.revoke_client(&a).unwrap());
         assert!(targets(&store).is_empty());
         // What isn't a token, an environment or Flotilla's app is refused.
         assert!(register(&store, &b, &token("not hex"), now).is_err());
@@ -2395,7 +2395,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
     fn paired_phone(store: &Store) -> String {
         let now = crate::util::now_ms();
         store
-            .pair_device(
+            .pair_client(
                 &store
                     .mint_code(Duration::from_secs(60), "local", now)
                     .unwrap()
@@ -2406,7 +2406,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 now,
             )
             .unwrap()
-            .device
+            .client
     }
 
     #[test]
@@ -2639,7 +2639,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             .filter(|t| pusher.reaches(t))
             .collect();
         assert_eq!(reached.len(), 1);
-        assert_eq!(reached[0].device, with_relay);
+        assert_eq!(reached[0].client, with_relay);
         let job = Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store));
         pusher.push(job.clone());
         assert!(soon(|| relayed.lock().unwrap().len() == 1));
@@ -2745,10 +2745,10 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 .json()
                 .unwrap();
             let key = fresh();
-            let device = paired_phone(&store);
+            let client = paired_phone(&store);
             register(
                 &store,
-                &device,
+                &client,
                 &PushToken {
                     token: flotilla_proto::Secret(token.into()),
                     env: "sandbox".into(),
@@ -2763,7 +2763,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 crate::util::now_ms(),
             )
             .unwrap();
-            (device, key, got)
+            (client, key, got)
         };
         let token = hex(&fresh());
         let (phone, key, got) = phone_with(&token);
@@ -2779,7 +2779,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         let note = alert(&Note::TurnFinished("t1".into()), &Facts).unwrap();
         let send = || {
             let to = targets(&store);
-            pusher.registrations.set(&to[0].device, Some(&to[0].id()));
+            pusher.registrations.set(&to[0].client, Some(&to[0].id()));
             pusher.push(Job::new(&note, "srv_3f5c1a7e92d4", to));
         };
         send();

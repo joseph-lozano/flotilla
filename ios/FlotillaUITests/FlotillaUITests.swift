@@ -28,7 +28,7 @@ final class FlotillaUITests: FlotillaUITestCase {
     }
 
     /// Pair again, with the same server, from a launch whose Keychain didn't answer: the old
-    /// device is revoked there with the new token (the host checks the server's devices).
+    /// client is revoked there with the new token (the host checks the server's clients).
     /// `FLOTILLA_LINK_AGAIN`: a second link from `flotilla pair` (a code works once).
     func test1cPairAgainAfterKeychainHiccup() throws {
         let link = try XCTUnwrap(env["FLOTILLA_LINK_AGAIN"], "set TEST_RUNNER_FLOTILLA_LINK_AGAIN to a second link")

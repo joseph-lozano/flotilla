@@ -10,7 +10,7 @@
 //! Once caught up it says `Connection::Online`. What a hello holds, what goes again after a
 //! drop and what's skipped as had are [`session::SessionCore`]'s rules, without the socket.
 //!
-//! Over TCP it sends the device's token (`Authorization: Bearer`) with the upgrade; a server
+//! Over TCP it sends the client's token (`Authorization: Bearer`) with the upgrade; a server
 //! that says the token is no good (401) is final: `Connection::Refused`, and no more tries.
 //! `https://` servers (`tailscale serve`) are reached over TLS, checked against the system's
 //! trusted certificates. [`pair`] swaps a pairing code for a token.
@@ -100,13 +100,13 @@ impl Target {
         })
     }
 
-    /// Over the network, where a device's token goes; this machine's socket and a pipe need none.
+    /// Over the network, where a client's token goes; this machine's socket and a pipe need none.
     pub fn tcp(&self) -> bool {
         matches!(self, Target::Tcp(_) | Target::Tls(_))
     }
 
     /// Where a token goes when there is one: the network, and a pipe (the server's MCP
-    /// listener reaches its own server through one, as the device it serves). This machine's
+    /// listener reaches its own server through one, as the client it serves). This machine's
     /// socket takes none.
     fn takes_token(&self) -> bool {
         !matches!(self, Target::Unix(_))
@@ -167,15 +167,15 @@ impl std::fmt::Display for Target {
     }
 }
 
-/// Who's connecting, for the hello, and the device's token (sent over TCP and through a pipe
+/// Who's connecting, for the hello, and the client's token (sent over TCP and through a pipe
 /// when there is one, never over the Unix socket, which needs none).
 #[derive(Debug, Clone)]
 pub struct Info {
     pub app: String,
     pub version: String,
     pub token: Option<Secret>,
-    /// Ask the server to hold this connection to less than its device may do (`flotilla mcp`
-    /// asks for an agent's scope, on this machine's socket too).
+    /// Ask the server to hold this connection to less than its client may do (`flotilla mcp`
+    /// asks for an assistant's scope, on this machine's socket too).
     pub scope: Option<flotilla_proto::Scope>,
 }
 
@@ -651,7 +651,7 @@ async fn open(target: &Target) -> Result<Stream, String> {
 enum Failed {
     /// Try again later.
     Lost(String),
-    /// The server doesn't know this device (401): pair it again.
+    /// The server doesn't know this client (401): pair it again.
     Unpaired(String),
 }
 
@@ -668,7 +668,7 @@ async fn connect(
         .insert(PROTOCOL_HEADER, PROTOCOL.into());
     if let Some(token) = token.filter(|_| target.takes_token()) {
         let value = format!("Bearer {}", token.0).parse().map_err(|_| {
-            Failed::Unpaired("This device's token isn't readable: pair it again".into())
+            Failed::Unpaired("This client's token isn't readable: pair it again".into())
         })?;
         request.headers_mut().insert("authorization", value);
     }
@@ -850,10 +850,10 @@ pub fn describe(target: &Target) -> Result<Descriptor, String> {
     serde_json::from_str(&body).map_err(|_| format!("{target} didn't answer as a Flotilla server"))
 }
 
-/// Swap a pairing code for this device's token at `server` (`https://…` or `http://…`): the
-/// device, its token and which server it is. The error says why not, for the user.
-pub fn pair(server: &str, code: &str, device_name: &str, platform: &str) -> Result<Paired, String> {
-    pair_as(server, code, device_name, platform, None)
+/// Swap a pairing code for this client's token at `server` (`https://…` or `http://…`): the
+/// client, its token and which server it is. The error says why not, for the user.
+pub fn pair(server: &str, code: &str, client_name: &str, platform: &str) -> Result<Paired, String> {
+    pair_as(server, code, client_name, platform, None)
 }
 
 /// [`pair`], asking for no more than `scope` (the server gives the narrower of it and what the
@@ -861,7 +861,7 @@ pub fn pair(server: &str, code: &str, device_name: &str, platform: &str) -> Resu
 pub fn pair_as(
     server: &str,
     code: &str,
-    device_name: &str,
+    client_name: &str,
     platform: &str,
     scope: Option<flotilla_proto::Scope>,
 ) -> Result<Paired, String> {
@@ -870,7 +870,7 @@ pub fn pair_as(
         .ok_or("That code isn't right: it's 12 letters and digits, like ABCD-EFGH-JKMN")?;
     let req = serde_json::to_vec(&PairRequest {
         code: Secret(code),
-        device_name: device_name.into(),
+        client_name: client_name.into(),
         platform: platform.into(),
         scope,
     })

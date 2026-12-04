@@ -28,7 +28,7 @@ final class Phone {
             }
             server = nil
             PairedServer.save(nil)
-            UserDefaults.standard.removeObject(forKey: "deviceName")
+            UserDefaults.standard.removeObject(forKey: AppModel.clientNameKey)
         }
         #endif
         var token: String?
@@ -56,22 +56,22 @@ final class Phone {
     /// this phone as.
     func pair(server address: String, code: String, name: String) async throws(Pairing.Problem) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank ?? UIDevice.current.name
-        let paired = try await Pairing.pair(server: address, code: code, deviceName: name)
+        let paired = try await Pairing.pair(server: address, code: code, clientName: name)
         let url = try Pairing.serverURL(address)
         let old = model.server
         // The one the model connected with, else the Keychain's (the model may have none, if
         // the Keychain didn't answer at launch).
         let oldToken = model.token ?? old.flatMap { Keychain.token(server: $0.id) }
         guard Keychain.set(paired.token, server: paired.server.id) else { throw Pairing.Problem("The phone's Keychain wouldn't keep the token") }
-        let server = PairedServer(url: url, id: paired.server.id, device: paired.device)
+        let server = PairedServer(url: url, id: paired.server.id, client: paired.client)
         PairedServer.save(server)
         if let old, old.id != server.id { Keychain.delete(server: old.id) }
-        UserDefaults.standard.set(name, forKey: "deviceName")
+        UserDefaults.standard.set(name, forKey: AppModel.clientNameKey)
         // The push relay's handle for the last pairing goes with it.
         if let old { RelayLink.leave(server: old.id) }
         replace(with: AppModel(server: server, token: paired.token))
         pairings += 1
-        // The same server: the new token can revoke the old device (any paired device may).
+        // The same server: the new token can revoke the old client (any paired client may).
         if let old { Self.leave(old, token: old.id == server.id ? paired.token : oldToken) }
     }
 
@@ -93,14 +93,14 @@ final class Phone {
         model = next
     }
 
-    /// Ask `server` to revoke this phone's device there, if it answers within four seconds
+    /// Ask `server` to revoke this phone's client there, if it answers within four seconds
     /// (it may be off, or gone). Nothing waits for it.
     private static func leave(_ server: PairedServer, token: String?) {
         guard let token, let url = URL(string: server.url) else { return }
         Task {
             let c = FlotillaClient(server: url, token: token, info: ClientInfo(app: "flotilla-ios", version: "0", platform: "ios"))
             await c.start()
-            _ = await within(.seconds(4)) { await c.request(.revokeDevice(server.device)) }
+            _ = await within(.seconds(4)) { await c.request(.revokeClient(server.client)) }
             await c.stop()
         }
     }

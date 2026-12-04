@@ -5,12 +5,12 @@
 //! WebSocket, pairing, uploads or history), so it alone can be published to the internet
 //! (Tailscale Funnel, exe.dev, a Cloudflare Tunnel) while the main API stays on the tailnet.
 //!
-//! **Who gets in.** An agent device's token (`Authorization: Bearer fdt_…`), checked on every
-//! request: one made for it (`flotilla pair --agent --token`), or one OAuth gives a client once
-//! you type a pairing code on the page it opens. A full device's token is refused here. Each
-//! device's sessions reach the server as that device through a pipe inside this process, with
-//! its token, so the server holds them to an agent's scope as it holds `flotilla mcp`, and
-//! revoking the device closes them.
+//! **Who gets in.** An assistant's token (`Authorization: Bearer fdt_…`), checked on every
+//! request: one made for it (`flotilla pair --assistant --token`), or one OAuth gives a client once
+//! you type a pairing code on the page it opens. A full assistant's token is refused here. Each
+//! assistant's sessions reach the server as that assistant through a pipe inside this process, with
+//! its token, so the server holds them to an assistant's scope as it holds `flotilla mcp`, and
+//! revoking the assistant closes them.
 //!
 //! **MCP over HTTP** (the 2025-06-18 transport, and 2025-03-26's): `POST /mcp` takes one
 //! JSON-RPC message; `initialize` starts a session (`Mcp-Session-Id`) that the rest carry. A
@@ -23,16 +23,16 @@
 //! authorization server metadata (RFC 9728, RFC 8414), dynamic client registration (RFC 7591;
 //! stateless, the client id carries the client's name and redirect URIs), the authorization
 //! code grant with PKCE (S256 only), and a refresh that gives the same token back. Approval is a
-//! person typing a one-time pairing code (Settings → Devices → Add device, or `flotilla pair
-//! --agent`) on `/authorize`; the token is a new agent device's, named for the client, listed in
-//! Settings → Devices and revocable there. A code not swapped for its token in time revokes
-//! that device, looked for every [`GRANT_SWEEP`] and as the server stops; one a crash left is
+//! person typing a one-time pairing code (Settings → Clients → Add client, or `flotilla pair
+//! --assistant`) on `/authorize`; the token is a new assistant's, named for the client, listed in
+//! Settings → Clients and revocable there. A code not swapped for its token in time revokes
+//! that assistant, looked for every [`AUTH_CODE_SWEEP`] and as the server stops; one a crash left is
 //! revoked once the next server starts (it's noted in the database until it's swapped).
 //!
 //! **For the internet.** Rate limits on wrong tokens, codes, registrations, token requests and
 //! tool calls (each address, and all of them); requests in flight, sessions and connections to
 //! the server bounded; a body read only where one's taken, once it's known who sent it (MCP's
-//! from an agent device), within its limit and its address's share of the room for bodies on
+//! from an assistant), within its limit and its address's share of the room for bodies on
 //! their way; tokens and codes compared by their hashes (the store's
 //! check is constant time), never logged and never in a URL (an authorization code is, as OAuth
 //! has it, used once within two minutes and bound to its PKCE verifier); no CORS, and requests
@@ -50,7 +50,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use base64::Engine;
-use flotilla_core::devices::{AuthError, PairError};
+use flotilla_core::clients::{AuthError, PairError};
 use flotilla_mcp::{Door, Link, Mcp};
 use flotilla_proto::wire::PairRequest;
 use flotilla_proto::{Scope, Secret};
@@ -82,36 +82,36 @@ const BODY_BUDGET_KIB: u32 = 32 << 10;
 const BODY_EACH_KIB: u32 = 4 << 10;
 const FORMS_BUDGET_KIB: u32 = 2 << 10;
 const FORMS_EACH_KIB: u32 = 256;
-/// Tool calls in flight for one device, and its requests a minute.
-const CALLS_PER_DEVICE: usize = 8;
-const REQUESTS_PER_DEVICE: usize = 240;
-/// Sessions: for one device, in all, and how long one lasts unused. The devices with sessions
+/// Tool calls in flight for one assistant, and its requests a minute.
+const CALLS_PER_ASSISTANT: usize = 8;
+const REQUESTS_PER_ASSISTANT: usize = 240;
+/// Sessions: for one assistant, in all, and how long one lasts unused. The assistants with sessions
 /// at once (each holds a connection to the server).
-const SESSIONS_PER_DEVICE: usize = 16;
+const SESSIONS_PER_ASSISTANT: usize = 16;
 const SESSIONS_MAX: usize = 256;
 const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
-const DEVICES_MAX: usize = 32;
+const ASSISTANTS_MAX: usize = 32;
 /// An event stream's keep-alive, so a proxy in front doesn't close a quiet wait.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// An authorization code works this long, once; at most this many wait at once.
-const GRANT_TTL: Duration = Duration::from_secs(120);
-const GRANTS_MAX: usize = 64;
+const AUTH_CODE_TTL: Duration = Duration::from_secs(120);
+const AUTH_CODES_MAX: usize = 64;
 /// How often codes not swapped in time are looked for, whatever comes in.
-pub(crate) const GRANT_SWEEP: Duration = Duration::from_secs(30);
-/// A device OAuth made whose code isn't swapped yet, by its id (`kv`): so one this server
+pub(crate) const AUTH_CODE_SWEEP: Duration = Duration::from_secs(30);
+/// A assistant OAuth made whose code isn't swapped yet, by its id (`kv`): so one this server
 /// forgot (a crash, a restart) is still revoked.
-const PENDING: &str = flotilla_core::devices::SIGN_IN_PENDING;
+const PENDING: &str = flotilla_core::clients::SIGN_IN_PENDING;
 /// What a client may register: redirect URIs, their length, and its name.
 const REDIRECTS_MAX: usize = 8;
 const REDIRECT_LEN: usize = 512;
 const NAME_LEN: usize = 40;
 const WINDOW: Duration = Duration::from_secs(60);
-/// The scope there is: an agent's.
+/// The scope there is: an assistant's.
 const SCOPE: &str = "flotilla";
-/// The device platform remote MCP clients are paired as.
+/// The assistant platform remote MCP clients are paired as.
 pub const PLATFORM: &str = "mcp";
 
-/// What happened in the last minute, by who did it (an address or a device) and in all: at
+/// What happened in the last minute, by who did it (an address or a assistant) and in all: at
 /// most `each` for one, `all` in all.
 struct Window {
     each: usize,
@@ -177,7 +177,7 @@ struct Limits {
     registrations: Window,
     /// Token requests, by address.
     tokens: Window,
-    /// Requests from each device.
+    /// Requests from each assistant.
     requests: Window,
 }
 
@@ -188,25 +188,28 @@ impl Default for Limits {
             open: Window::new(120, 1200),
             registrations: Window::new(10, 60),
             tokens: Window::new(30, 300),
-            requests: Window::new(REQUESTS_PER_DEVICE, REQUESTS_PER_DEVICE * DEVICES_MAX),
+            requests: Window::new(
+                REQUESTS_PER_ASSISTANT,
+                REQUESTS_PER_ASSISTANT * ASSISTANTS_MAX,
+            ),
         }
     }
 }
 
-/// One MCP session: a client of one device.
+/// One MCP session: a client of one assistant.
 struct Session {
-    device: String,
+    assistant: String,
     mcp: Arc<Mcp>,
     used: Instant,
 }
 
-/// What `/authorize` gave out and `/token` takes: an agent device made for a client, its token
+/// What `/authorize` gave out and `/token` takes: an assistant made for a client, its token
 /// held until the client swaps its code for it.
-struct Grant {
+struct AuthCode {
     client: String,
     redirect: String,
     challenge: String,
-    device: String,
+    assistant: String,
     token: Secret,
     at: Instant,
 }
@@ -214,12 +217,12 @@ struct Grant {
 #[derive(Default)]
 struct Inner {
     sessions: HashMap<String, Session>,
-    /// Each device's connection to the server, shared by its sessions.
+    /// Each assistant's connection to the server, shared by its sessions.
     links: HashMap<String, Arc<Link>>,
-    /// Each device's tool calls in flight.
+    /// Each assistant's tool calls in flight.
     calls: HashMap<String, usize>,
     /// Authorization codes not swapped yet, by their hash.
-    grants: HashMap<String, Grant>,
+    auth_codes: HashMap<String, AuthCode>,
     limits: Limits,
     /// The server is stopping: nothing new.
     closed: bool,
@@ -229,7 +232,7 @@ struct Inner {
 #[derive(Clone)]
 pub(crate) struct Listener {
     app: App,
-    /// The way into this server as a device (with its token), from this process.
+    /// The way into this server as a assistant (with its token), from this process.
     pipe: flotilla_client::Pipe,
     /// The address clients use, when it's set (`--mcp-url`, or Funnel's once it publishes);
     /// else each request's own.
@@ -272,10 +275,10 @@ impl Drop for Room {
     }
 }
 
-/// Who a `POST /mcp` is from, found before its body was read: an agent device's id and token.
+/// Who a `POST /mcp` is from, found before its body was read: an assistant's id and token.
 #[derive(Clone)]
-struct Agent {
-    device: String,
+struct Assistant {
+    assistant: String,
     token: Secret,
 }
 
@@ -327,10 +330,10 @@ impl Listener {
     }
 
     /// The server is stopping: every session ends (waits under way end at once), nothing new
-    /// starts, and the devices made for codes not swapped yet are revoked (their codes go with
+    /// starts, and the assistants made for codes not swapped yet are revoked (their codes go with
     /// this server).
     pub(crate) fn close(&self) {
-        let devices: Vec<String> = {
+        let assistants: Vec<String> = {
             let mut inner = self.lock();
             inner.closed = true;
             for s in inner.sessions.values() {
@@ -338,17 +341,17 @@ impl Listener {
             }
             inner.sessions.clear();
             inner.links.clear();
-            inner.grants.drain().map(|(_, g)| g.device).collect()
+            inner.auth_codes.drain().map(|(_, g)| g.assistant).collect()
         };
         // Now, as the server stops (one missed is the next start's to revoke).
-        for device in devices {
-            revoke_now(&self.db, &device, None);
+        for assistant in assistants {
+            revoke_now(&self.db, &assistant, None);
         }
     }
 
     /// Codes not swapped in time, kept here or (from before this server started) only in the
-    /// database: their devices are revoked. Run as the listener starts and every
-    /// [`GRANT_SWEEP`].
+    /// database: their assistants are revoked. Run as the listener starts and every
+    /// [`AUTH_CODE_SWEEP`].
     pub(crate) fn tidy(&self) {
         self.expire_grants();
         let db = self.db.clone();
@@ -356,7 +359,7 @@ impl Listener {
             let Ok(store) = flotilla_core::store::Store::open(&db) else {
                 return;
             };
-            let before = flotilla_core::util::now_ms() - GRANT_TTL.as_millis() as i64;
+            let before = flotilla_core::util::now_ms() - AUTH_CODE_TTL.as_millis() as i64;
             for (key, at) in store.kv_with_prefix(PENDING).unwrap_or_default() {
                 if at.parse::<i64>().is_ok_and(|at| at < before) {
                     revoke_now(&db, &key[PENDING.len()..], Some(before));
@@ -375,8 +378,8 @@ impl Listener {
         )
     }
 
-    /// Who's asking, by its token: an agent device's id and token. Else the answer to give.
-    async fn agent(
+    /// Who's asking, by its token: an assistant's id and token. Else the answer to give.
+    async fn assistant(
         &self,
         headers: &HeaderMap,
         ip: Option<String>,
@@ -404,10 +407,12 @@ impl Listener {
             let _ = tx.send(r);
         });
         match rx.await {
-            Ok(Ok(device)) if device.scope == Scope::Agent => Ok((device.id, Secret(token))),
+            Ok(Ok(assistant)) if assistant.scope == Scope::Assistant => {
+                Ok((assistant.id, Secret(token)))
+            }
             Ok(Ok(_)) => Err(plain(
                 StatusCode::FORBIDDEN,
-                "Remote MCP takes an agent device's token, not a full device's: make one with `flotilla pair --agent --token`",
+                "Remote MCP takes an assistant's token, not a full client's: make one with `flotilla pair --assistant --token`",
             )),
             Ok(Err(AuthError::Unknown | AuthError::Lapsed)) => Err(wrong(true)),
             Ok(Err(e)) => Err(plain(StatusCode::SERVICE_UNAVAILABLE, &e.to_string())),
@@ -418,7 +423,7 @@ impl Listener {
         }
     }
 
-    /// Sessions unused too long go; a device with none left lets go of its connection.
+    /// Sessions unused too long go; a assistant with none left lets go of its connection.
     fn sweep(inner: &mut Inner, now: Instant) {
         inner.sessions.retain(|_, s| {
             let keep = now.duration_since(s.used) < SESSION_IDLE;
@@ -427,12 +432,12 @@ impl Listener {
             }
             keep
         });
-        let devices: std::collections::HashSet<&String> =
-            inner.sessions.values().map(|s| &s.device).collect();
+        let assistants: std::collections::HashSet<&String> =
+            inner.sessions.values().map(|s| &s.assistant).collect();
         let gone: Vec<String> = inner
             .links
             .keys()
-            .filter(|d| !devices.contains(d))
+            .filter(|d| !assistants.contains(d))
             .cloned()
             .collect();
         for d in gone {
@@ -440,21 +445,21 @@ impl Listener {
         }
     }
 
-    /// End `device`'s sessions (and its connection).
-    fn forget(inner: &mut Inner, device: &str) {
+    /// End `assistant`'s sessions (and its connection).
+    fn forget(inner: &mut Inner, assistant: &str) {
         inner.sessions.retain(|_, s| {
-            let keep = s.device != device;
+            let keep = s.assistant != assistant;
             if !keep {
                 s.mcp.close();
             }
             keep
         });
-        inner.links.remove(device);
+        inner.links.remove(assistant);
     }
 
-    /// A new session for `device`: its id. The device's oldest goes when it has too many, the
-    /// oldest of all when there are, and the least used device's when too many have some.
-    fn open(&self, device: &str, token: Secret) -> Result<(String, Arc<Mcp>), Response> {
+    /// A new session for `assistant`: its id. The assistant's oldest goes when it has too many, the
+    /// oldest of all when there are, and the least used assistant's when too many have some.
+    fn open(&self, assistant: &str, token: Secret) -> Result<(String, Arc<Mcp>), Response> {
         let mut inner = self.lock();
         if inner.closed {
             return Err(plain(
@@ -468,36 +473,36 @@ impl Listener {
             inner
                 .sessions
                 .iter()
-                .filter(|(_, s)| of.is_none_or(|d| s.device == d))
+                .filter(|(_, s)| of.is_none_or(|d| s.assistant == d))
                 .min_by_key(|(_, s)| s.used)
                 .map(|(id, _)| id.clone())
         };
         while inner
             .sessions
             .values()
-            .filter(|s| s.device == device)
+            .filter(|s| s.assistant == assistant)
             .count()
-            >= SESSIONS_PER_DEVICE
+            >= SESSIONS_PER_ASSISTANT
             || inner.sessions.len() >= SESSIONS_MAX
         {
             let mine = inner
                 .sessions
                 .values()
-                .filter(|s| s.device == device)
+                .filter(|s| s.assistant == assistant)
                 .count()
-                >= SESSIONS_PER_DEVICE;
-            let Some(id) = oldest(&inner, mine.then_some(device)) else {
+                >= SESSIONS_PER_ASSISTANT;
+            let Some(id) = oldest(&inner, mine.then_some(assistant)) else {
                 break;
             };
             if let Some(s) = inner.sessions.remove(&id) {
                 s.mcp.close();
             }
         }
-        if !inner.links.contains_key(device) && inner.links.len() >= DEVICES_MAX {
-            // The device whose latest use is oldest.
+        if !inner.links.contains_key(assistant) && inner.links.len() >= ASSISTANTS_MAX {
+            // The assistant whose latest use is oldest.
             let mut last: HashMap<&String, Instant> = HashMap::new();
             for s in inner.sessions.values() {
-                let e = last.entry(&s.device).or_insert(s.used);
+                let e = last.entry(&s.assistant).or_insert(s.used);
                 *e = (*e).max(s.used);
             }
             if let Some(d) = inner
@@ -511,7 +516,7 @@ impl Listener {
         }
         let link = inner
             .links
-            .entry(device.to_string())
+            .entry(assistant.to_string())
             .or_insert_with(|| {
                 Arc::new(Link::connect(
                     Door {
@@ -527,7 +532,7 @@ impl Listener {
         inner.sessions.insert(
             id.clone(),
             Session {
-                device: device.to_string(),
+                assistant: assistant.to_string(),
                 mcp: mcp.clone(),
                 used: now,
             },
@@ -535,86 +540,91 @@ impl Listener {
         Ok((id, mcp))
     }
 
-    /// `device`'s session `id`, used now.
-    fn session(&self, id: &str, device: &str) -> Option<Arc<Mcp>> {
+    /// `assistant`'s session `id`, used now.
+    fn session(&self, id: &str, assistant: &str) -> Option<Arc<Mcp>> {
         let mut inner = self.lock();
         let now = Instant::now();
         Listener::sweep(&mut inner, now);
-        let s = inner.sessions.get_mut(id).filter(|s| s.device == device)?;
+        let s = inner
+            .sessions
+            .get_mut(id)
+            .filter(|s| s.assistant == assistant)?;
         s.used = now;
         Some(s.mcp.clone())
     }
 
-    /// Room for a tool call from `device`: held until the [`Calling`] is dropped.
-    fn calling(&self, device: &str) -> Option<Calling> {
+    /// Room for a tool call from `assistant`: held until the [`Calling`] is dropped.
+    fn calling(&self, assistant: &str) -> Option<Calling> {
         let mut inner = self.lock();
-        let n = inner.calls.entry(device.to_string()).or_insert(0);
-        if *n >= CALLS_PER_DEVICE {
+        let n = inner.calls.entry(assistant.to_string()).or_insert(0);
+        if *n >= CALLS_PER_ASSISTANT {
             return None;
         }
         *n += 1;
         Some(Calling {
             inner: self.inner.clone(),
-            device: device.to_string(),
+            assistant: assistant.to_string(),
         })
     }
 
-    /// Codes given out and never swapped: gone, with their devices (revoked off this thread).
+    /// Codes given out and never swapped: gone, with their assistants (revoked off this thread).
     fn expire_grants(&self) {
         let now = Instant::now();
         let stale: Vec<String> = {
             let mut inner = self.lock();
             let old: Vec<String> = inner
-                .grants
+                .auth_codes
                 .iter()
-                .filter(|(_, g)| now.duration_since(g.at) > GRANT_TTL)
+                .filter(|(_, g)| now.duration_since(g.at) > AUTH_CODE_TTL)
                 .map(|(k, _)| k.clone())
                 .collect();
             old.iter()
-                .filter_map(|k| inner.grants.remove(k))
-                .map(|g| g.device)
+                .filter_map(|k| inner.auth_codes.remove(k))
+                .map(|g| g.assistant)
                 .collect()
         };
-        for device in stale {
-            self.revoke(device);
+        for assistant in stale {
+            self.revoke(assistant);
         }
     }
 
-    /// Revoke a device OAuth made that its client never had (or lost to a wrong exchange).
-    fn revoke(&self, device: String) {
+    /// Revoke a assistant OAuth made that its client never had (or lost to a wrong exchange).
+    fn revoke(&self, assistant: String) {
         let db = self.db.clone();
-        tokio::task::spawn_blocking(move || revoke_now(&db, &device, None));
+        tokio::task::spawn_blocking(move || revoke_now(&db, &assistant, None));
     }
 }
 
-/// Revoke `device`, which OAuth made for a code that wasn't swapped (or was, wrongly), if its
+/// Revoke `assistant`, which OAuth made for a code that wasn't swapped (or was, wrongly), if its
 /// sign-in is still pending (noted at or before `before_ms`, when given): one whose client has
 /// its token by now keeps it.
-fn revoke_now(db: &std::path::Path, device: &str, before_ms: Option<i64>) {
-    // As `flotilla devices revoke` does: a rebuild can't carry it over meanwhile.
-    let _held = flotilla_core::devices::hold(db);
+fn revoke_now(db: &std::path::Path, assistant: &str, before_ms: Option<i64>) {
+    // As `flotilla assistants revoke` does: a rebuild can't carry it over meanwhile.
+    let _held = flotilla_core::clients::hold(db);
     match flotilla_core::store::Store::open(db)
-        .and_then(|s| s.revoke_noted(PENDING, device, before_ms))
+        .and_then(|s| s.revoke_noted(PENDING, assistant, before_ms))
     {
-        Ok(true) => eprintln!("[mcp] revoked device {device}: its client didn't finish signing in"),
+        Ok(true) => {
+            eprintln!("[mcp] revoked assistant {assistant}: its client didn't finish signing in")
+        }
         Ok(false) => {}
-        Err(e) => eprintln!("[mcp] couldn't revoke device {device}: {e}"),
+        Err(e) => eprintln!("[mcp] couldn't revoke assistant {assistant}: {e}"),
     }
 }
 
-/// A tool call in flight for a device, counted until dropped.
+/// A tool call in flight for a assistant, counted until dropped.
 struct Calling {
     inner: Arc<Mutex<Inner>>,
-    device: String,
+    assistant: String,
 }
 
 impl Drop for Calling {
     fn drop(&mut self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(n) = inner.calls.get_mut(&self.device) {
+        if let Some(n) = inner.calls.get_mut(&self.assistant) {
             *n = n.saturating_sub(1);
             if *n == 0 {
-                inner.calls.remove(&self.device);
+                inner.calls.remove(&self.assistant);
             }
         }
     }
@@ -733,7 +743,7 @@ async fn guard(State(l): State<Listener>, req: axum::extract::Request, next: Nex
 
 /// A request let in, its body read; else the answer that turns it away. No web page but the
 /// approval page's own form. A body is read only for what takes one, and only once it's known
-/// who may send it (`/mcp`'s, an agent device): within that one's limit, within the room for
+/// who may send it (`/mcp`'s, an assistant): within that one's limit, within the room for
 /// bodies on their way (in all, and its address's share), and whole within [`BODY_WITHIN`].
 async fn admit(
     l: &Listener,
@@ -783,9 +793,9 @@ async fn admit(
     }
     let ip = ip_of(&parts.extensions, &parts.headers);
     if !form {
-        match l.agent(&parts.headers, ip.clone()).await {
-            Ok((device, token)) => {
-                parts.extensions.insert(Agent { device, token });
+        match l.assistant(&parts.headers, ip.clone()).await {
+            Ok((assistant, token)) => {
+                parts.extensions.insert(Assistant { assistant, token });
             }
             Err(r) => return Err(refuse(r, &parts.headers, body).await),
         }
@@ -848,9 +858,9 @@ fn unauthorized(base: &str, given: bool) -> Response {
     let mut r = plain(
         StatusCode::UNAUTHORIZED,
         if given {
-            "That token isn't an agent device's on this server: sign in again"
+            "That token isn't an assistant's on this server: sign in again"
         } else {
-            "Send an agent device's token: Authorization: Bearer <token>"
+            "Send an assistant's token: Authorization: Bearer <token>"
         },
     );
     let error = if given {
@@ -955,7 +965,7 @@ async fn mcp_get() -> Response {
 }
 
 async fn mcp_delete(State(l): State<Listener>, ext: Extensions, headers: HeaderMap) -> Response {
-    let (device, _) = match l.agent(&headers, ip_of(&ext, &headers)).await {
+    let (assistant, _) = match l.assistant(&headers, ip_of(&ext, &headers)).await {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -964,7 +974,7 @@ async fn mcp_delete(State(l): State<Listener>, ext: Extensions, headers: HeaderM
     };
     let mut inner = l.lock();
     match inner.sessions.get(id) {
-        Some(s) if s.device == device => {
+        Some(s) if s.assistant == assistant => {
             if let Some(s) = inner.sessions.remove(id) {
                 s.mcp.close();
             }
@@ -978,11 +988,11 @@ async fn mcp_delete(State(l): State<Listener>, ext: Extensions, headers: HeaderM
 /// `POST /mcp`: one JSON-RPC message.
 async fn mcp_post(
     State(l): State<Listener>,
-    Extension(Agent { device, token }): Extension<Agent>,
+    Extension(Assistant { assistant, token }): Extension<Assistant>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !l.lock().limits.requests.take(&device, Instant::now()) {
+    if !l.lock().limits.requests.take(&assistant, Instant::now()) {
         return too_many();
     }
     if let Some(v) = header_str(&headers, "mcp-protocol-version")
@@ -1045,7 +1055,7 @@ async fn mcp_post(
         .map(str::to_string);
     let id = msg.get("id").filter(|i| !i.is_null()).cloned();
     if method.as_deref() == Some("initialize") && id.is_some() {
-        let (session, mcp) = match l.open(&device, token) {
+        let (session, mcp) = match l.open(&assistant, token) {
             Ok(s) => s,
             Err(r) => return r,
         };
@@ -1066,7 +1076,7 @@ async fn mcp_post(
             "Start with initialize: this request has no Mcp-Session-Id",
         );
     };
-    let Some(mcp) = l.session(session, &device) else {
+    let Some(mcp) = l.session(session, &assistant) else {
         return rpc_error(
             StatusCode::NOT_FOUND,
             -32001,
@@ -1078,7 +1088,7 @@ async fn mcp_post(
         let _ = tokio::task::spawn_blocking(move || mcp.handle_value(msg, &|_| {})).await;
         return StatusCode::ACCEPTED.into_response();
     };
-    let Some(calling) = l.calling(&device) else {
+    let Some(calling) = l.calling(&assistant) else {
         return too_many();
     };
     let pending = Pending {
@@ -1230,7 +1240,7 @@ impl Client {
     }
 }
 
-/// A client's name, as shown and as its device is named: no control characters, not too long.
+/// A client's name, as shown and as its assistant is named: no control characters, not too long.
 fn clean_name(s: &str) -> String {
     let s: String = s
         .chars()
@@ -1612,7 +1622,7 @@ fn approval(status: StatusCode, c: &Checked, a: &Asked, error: Option<&str>) -> 
 <p class=dim>Access goes to <strong>{dest}</strong></p>\
 <form method=post action=/authorize>{fields}\
 <label for=code>Pairing code</label><input id=code name=code autocomplete=one-time-code autocapitalize=characters spellcheck=false placeholder=ABCD-EFGH-JKMN autofocus>\
-{error}<p class=dim>Add device in Settings → Devices, or <code>flotilla pair --agent</code> on the server.</p>\
+{error}<p class=dim>Add client in Settings → Clients, or <code>flotilla pair --assistant</code> on the server.</p>\
 <div class=buttons><button class=go name=action value=allow>Allow</button><button name=action value=deny>Deny</button></div></form>",
         dest = esc(&destination(&c.redirect)),
     );
@@ -1655,7 +1665,7 @@ fn serde_urlencoded_from<T: serde::de::DeserializeOwned + Default>(s: &str) -> T
     serde_urlencoded::from_str(s).unwrap_or_default()
 }
 
-/// `POST /authorize`: the code typed (or Deny). A right code pairs an agent device named for
+/// `POST /authorize`: the code typed (or Deny). A right code pairs an assistant named for
 /// the client, and the client gets a code for its token.
 async fn authorize(
     State(l): State<Listener>,
@@ -1707,7 +1717,7 @@ async fn authorize(
         }
     };
     l.expire_grants();
-    if l.lock().grants.len() >= GRANTS_MAX {
+    if l.lock().auth_codes.len() >= AUTH_CODES_MAX {
         return approval(
             StatusCode::SERVICE_UNAVAILABLE,
             &c,
@@ -1718,11 +1728,11 @@ async fn authorize(
     let (tx, rx) = tokio::sync::oneshot::channel();
     let req = PairRequest {
         code: Secret(code),
-        device_name: c.client.name.clone(),
+        client_name: c.client.name.clone(),
         platform: PLATFORM.into(),
-        scope: Some(Scope::Agent),
+        scope: Some(Scope::Assistant),
     };
-    // Noted with the device, in the same write, until its client has the token.
+    // Noted with the assistant, in the same write, until its client has the token.
     l.app
         .host
         .pair_noting(req, ip.clone(), Some(PENDING), move |r| {
@@ -1753,22 +1763,22 @@ async fn authorize(
         }
     };
     eprintln!(
-        "[mcp] signed in {:?} as agent device {} from {from}",
-        c.client.name, paired.device
+        "[mcp] signed in {:?} as assistant {} from {from}",
+        c.client.name, paired.client
     );
-    let grant = random_id(32);
-    l.lock().grants.insert(
-        sha256(&grant),
-        Grant {
+    let auth_code = random_id(32);
+    l.lock().auth_codes.insert(
+        sha256(&auth_code),
+        AuthCode {
             client: a.client_id.clone(),
             redirect: c.redirect.clone(),
             challenge: a.code_challenge.clone(),
-            device: paired.device,
+            assistant: paired.client,
             token: Secret(paired.token),
             at: Instant::now(),
         },
     );
-    let mut params = vec![("code", grant.as_str())];
+    let mut params = vec![("code", auth_code.as_str())];
     if let Some(s) = &a.state {
         params.push(("state", s));
     }
@@ -1792,8 +1802,8 @@ fn tokens(token: &Secret) -> Response {
     Json(json!({ "access_token": token.0, "token_type": "Bearer", "refresh_token": token.0, "scope": SCOPE })).into_response()
 }
 
-/// `POST /token`: a code (with its PKCE verifier) for the device's token; or a refresh, which
-/// is that token again while its device is paired.
+/// `POST /token`: a code (with its PKCE verifier) for the assistant's token; or a refresh, which
+/// is that token again while its assistant is paired.
 async fn token(
     State(l): State<Listener>,
     ext: Extensions,
@@ -1820,13 +1830,13 @@ async fn token(
             if let Ok(v) = HeaderValue::from_str(&format!("Bearer {refresh}")) {
                 auth.insert(header::AUTHORIZATION, v);
             }
-            return match l.agent(&auth, ip).await {
+            return match l.assistant(&auth, ip).await {
                 Ok((_, token)) => tokens(&token),
                 Err(r) if r.status() == StatusCode::TOO_MANY_REQUESTS => r,
                 Err(_) => oauth_error(
                     StatusCode::BAD_REQUEST,
                     "invalid_grant",
-                    "That device was signed out: sign in again",
+                    "That assistant was signed out: sign in again",
                 ),
             };
         }
@@ -1843,7 +1853,7 @@ async fn token(
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Send code");
     };
     // Used once, right or wrong.
-    let Some(grant) = l.lock().grants.remove(&sha256(&code)) else {
+    let Some(auth_code) = l.lock().auth_codes.remove(&sha256(&code)) else {
         l.lock().limits.wrong.add(&from, Instant::now());
         return oauth_error(
             StatusCode::BAD_REQUEST,
@@ -1861,17 +1871,19 @@ async fn token(
     let pkce = verifier_ok
         && bool::from(subtle::ConstantTimeEq::ct_eq(
             challenge.as_bytes(),
-            grant.challenge.as_bytes(),
+            auth_code.challenge.as_bytes(),
         ));
-    let client_ok = f.client_id.as_deref().is_none_or(|c| c == grant.client);
+    let client_ok = f.client_id.as_deref().is_none_or(|c| c == auth_code.client);
     let redirect_ok = f
         .redirect_uri
         .as_deref()
-        .is_none_or(|r| r == grant.redirect);
-    if !(pkce && client_ok && redirect_ok) || Instant::now().duration_since(grant.at) > GRANT_TTL {
+        .is_none_or(|r| r == auth_code.redirect);
+    if !(pkce && client_ok && redirect_ok)
+        || Instant::now().duration_since(auth_code.at) > AUTH_CODE_TTL
+    {
         eprintln!(
-            "[mcp] refused a code for device {} from {from}: {}",
-            grant.device,
+            "[mcp] refused a code for assistant {} from {from}: {}",
+            auth_code.assistant,
             if !pkce {
                 "wrong verifier"
             } else if !client_ok {
@@ -1882,24 +1894,24 @@ async fn token(
                 "expired"
             }
         );
-        l.revoke(grant.device);
+        l.revoke(auth_code.assistant);
         return oauth_error(
             StatusCode::BAD_REQUEST,
             "invalid_grant",
             "That code doesn't go with this request",
         );
     }
-    // Before the token goes, in one write: a device whose client has its token is never revoked
+    // Before the token goes, in one write: a assistant whose client has its token is never revoked
     // as pending, and one revoked first (its code ran out meanwhile) gives no token.
-    let (db, device) = (l.db.clone(), grant.device.clone());
+    let (db, assistant) = (l.db.clone(), auth_code.assistant.clone());
     let settled = tokio::task::spawn_blocking(move || {
-        // Not between a rebuild reading the devices and its swap: it would carry the note.
-        let _held = flotilla_core::devices::hold(&db)?;
-        flotilla_core::store::Store::open(&db).and_then(|s| s.settle_noted(PENDING, &device))
+        // Not between a rebuild reading the assistants and its swap: it would carry the note.
+        let _held = flotilla_core::clients::hold(&db)?;
+        flotilla_core::store::Store::open(&db).and_then(|s| s.settle_noted(PENDING, &assistant))
     })
     .await;
     match settled {
-        Ok(Ok(true)) => tokens(&grant.token),
+        Ok(Ok(true)) => tokens(&auth_code.token),
         Ok(Ok(false)) => oauth_error(
             StatusCode::BAD_REQUEST,
             "invalid_grant",
@@ -1907,8 +1919,8 @@ async fn token(
         ),
         Ok(Err(e)) => {
             eprintln!(
-                "[mcp] couldn't finish signing in device {}: {e}",
-                grant.device
+                "[mcp] couldn't finish signing in assistant {}: {e}",
+                auth_code.assistant
             );
             oauth_error(
                 StatusCode::SERVICE_UNAVAILABLE,

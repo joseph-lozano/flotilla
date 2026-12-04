@@ -265,7 +265,7 @@ fn drop_pairs(text: &[char], mark: &[char]) -> Vec<char> {
         .collect()
 }
 
-/// Hide secrets before anything is logged or shown: boat API keys (`boat_…`), device tokens
+/// Hide secrets before anything is logged or shown: boat API keys (`boat_…`), client tokens
 /// (`fdt_…`), Claude tokens (`sk-ant-…`), GitHub tokens (`ghp_…`, `gho_…`, `github_pat_…`…),
 /// whatever follows `Bearer ` (an `Authorization` header), and preview tokens and tickets in
 /// URLs (`_token=…`, `ticket=…`).

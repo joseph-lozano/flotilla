@@ -1,6 +1,6 @@
-//! Where a device keeps secrets: files only their owner can read, and (macOS) the login
+//! Where a client keeps secrets: files only their owner can read, and (macOS) the login
 //! Keychain. `flotilla_core::secrets` keeps the engine's there (the boat key, the Claude
-//! token), and flotilla-client this device's token for each server it's paired with.
+//! token), and flotilla-client this client's token for each server it's paired with.
 
 use std::path::Path;
 
@@ -189,14 +189,14 @@ mod tests {
             .output()
             .unwrap();
         assert!(keychain::set(service, "probe", "has \"quotes\"", "a boat API key").is_err());
-        assert!(keychain::set(service, "bad account", "fdt_x", "a device token").is_err());
+        assert!(keychain::set(service, "bad account", "fdt_x", "a client token").is_err());
     }
 
     #[test]
     fn errors_say_what_flotilla_core_says() {
         assert_eq!(
-            Error::Invalid("that doesn't look like a device token".into()).to_string(),
-            "that doesn't look like a device token"
+            Error::Invalid("that doesn't look like a client token".into()).to_string(),
+            "that doesn't look like a client token"
         );
         assert_eq!(
             Error::Missing("the keychain item is empty".into()).to_string(),

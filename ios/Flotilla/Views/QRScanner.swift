@@ -7,7 +7,7 @@ import UIKit
 struct QRScanner: UIViewRepresentable {
     enum State: Equatable {
         case starting, running
-        /// No camera on this device, or the camera isn't allowed.
+        /// No camera on this iPhone, or the camera isn't allowed.
         case unavailable(String)
     }
 

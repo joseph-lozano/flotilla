@@ -13,7 +13,7 @@ public enum ConnectionState: Sendable, Hashable {
     case online
     /// Not connected (why the last try failed); trying again.
     case offline(String)
-    /// It won't work until something changes elsewhere (the device was revoked): why.
+    /// It won't work until something changes elsewhere (the client was revoked): why.
     case refused(String)
 }
 

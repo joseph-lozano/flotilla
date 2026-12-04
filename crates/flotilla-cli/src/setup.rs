@@ -494,8 +494,8 @@ fn remote_mcp(o: &Options, ask: &Asker, store: &Store) -> Result<(), String> {
             say(&doctor::remote_mcp(&System, Some(s), &at));
             if kept.as_ref() != Some(s) {
                 println!(
-                    "       Agent devices only: `{}` makes one, or an assistant signs in with a pairing code.",
-                    o.paths.command("pair --agent --token")
+                    "       Assistants only: `{}` makes one, or an assistant signs in with a pairing code.",
+                    o.paths.command("pair --assistant --token")
                 );
             }
         }

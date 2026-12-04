@@ -1,6 +1,6 @@
 [package]
 name = "flotilla-mcp"
-description = "Flotilla for other agents: an MCP server (`flotilla mcp`) that starts, reads and follows threads through a Flotilla server, as an agent device"
+description = "Flotilla for other agents: an MCP server (`flotilla mcp`) that starts, reads and follows threads through a Flotilla server, as an assistant"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

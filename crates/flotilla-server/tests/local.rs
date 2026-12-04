@@ -1,5 +1,5 @@
 //! The app's own server (`Local`): the window through its pipe, the CLI through the socket,
-//! other devices only while they're let in, and the database's lock gone as soon as it stops.
+//! other clients only while they're let in, and the database's lock gone as soon as it stops.
 
 use flotilla_client::{Client, Info, Pipe, Target};
 use flotilla_core::lock;
@@ -83,7 +83,7 @@ impl Seen {
 }
 
 #[test]
-fn the_apps_server_lets_in_its_window_the_cli_and_devices_it_allows_then_lets_go() {
+fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go() {
     let dir = Dir(std::env::temp_dir().join(format!("flotilla-local-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir.0);
     std::fs::create_dir_all(&dir.0).unwrap();
@@ -143,16 +143,16 @@ fn the_apps_server_lets_in_its_window_the_cli_and_devices_it_allows_then_lets_go
         },
         _ => None,
     });
-    // No devices yet: there's nothing to pair with.
+    // No clients yet: there's nothing to pair with.
     assert_eq!(
         window
             .ask(1, Request::PairCode { ttl_secs: None })
             .err()
             .as_deref(),
-        Some("Let other devices connect first")
+        Some("Let other clients connect first")
     );
 
-    // Let devices in, on this machine: a phone pairs and connects with its token.
+    // Let clients in, on this machine: a phone pairs and connects with its token.
     let access = local.access();
     let opened = access.open(0, false).unwrap();
     assert!(
@@ -177,7 +177,7 @@ fn the_apps_server_lets_in_its_window_the_cli_and_devices_it_allows_then_lets_go
         matches!(m, ServerMsg::Connection(Connection::Refused { .. })).then_some(())
     });
 
-    // No more devices: the phone is dropped, and no code can be made.
+    // No more clients: the phone is dropped, and no code can be made.
     access.close();
     phone.wait("the phone dropped", |m| {
         matches!(m, ServerMsg::Connection(Connection::Offline { .. })).then_some(())
@@ -187,7 +187,7 @@ fn the_apps_server_lets_in_its_window_the_cli_and_devices_it_allows_then_lets_go
             .ask(3, Request::PairCode { ttl_secs: None })
             .err()
             .as_deref(),
-        Some("Let other devices connect first")
+        Some("Let other clients connect first")
     );
     // The window and the CLI carry on.
     assert!(window.ask(4, Request::CachedRepos).is_ok());
@@ -239,7 +239,7 @@ fn retry_connects_at_once_rather_than_after_the_wait() {
 }
 
 #[test]
-fn letting_devices_in_from_a_stopped_server_changes_nothing_for_the_next() {
+fn letting_clients_in_from_a_stopped_server_changes_nothing_for_the_next() {
     let dir =
         Dir(std::env::temp_dir().join(format!("flotilla-local-access-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir.0);
@@ -267,7 +267,7 @@ fn letting_devices_in_from_a_stopped_server_changes_nothing_for_the_next() {
 }
 
 /// A door that can't open again (its fixed port taken meanwhile) is shut, as closing leaves
-/// it: the old one closed first, so its devices are dropped, and no pairing link leads to it.
+/// it: the old one closed first, so its clients are dropped, and no pairing link leads to it.
 /// The next open works.
 #[test]
 fn a_door_that_cant_open_again_is_shut() {
@@ -316,7 +316,7 @@ fn a_door_that_cant_open_again_is_shut() {
             .ask(2, Request::PairCode { ttl_secs: None })
             .err()
             .as_deref(),
-        Some("Let other devices connect first")
+        Some("Let other clients connect first")
     );
 
     let again = access.open(0, false).unwrap();

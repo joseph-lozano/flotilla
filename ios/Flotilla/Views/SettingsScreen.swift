@@ -2,7 +2,7 @@ import FlotillaKit
 import SwiftUI
 
 /// The server's Settings, as far as a phone goes: its setup checks (read-only, with the
-/// commands that fix them, to run on the server), its devices, and how the app looks.
+/// commands that fix them, to run on the server), its clients, and how the app looks.
 struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(Phone.self) private var phone
@@ -10,8 +10,8 @@ struct SettingsScreen: View {
     @AppStorage("appearance") private var appearance: Appearance = .phone
     @State private var code: PairingCode?
     @State private var making = false
-    @State private var revoking: DeviceRow?
-    @State private var renaming: DeviceRow?
+    @State private var revoking: ClientRow?
+    @State private var renaming: ClientRow?
     @State private var newName = ""
     @State private var forgetting: PairedServer?
 
@@ -21,7 +21,7 @@ struct SettingsScreen: View {
                 server
                 SetupSection()
                 archiving
-                devices
+                clients
                 Section {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.label).tag($0) }
@@ -40,7 +40,7 @@ struct SettingsScreen: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .sheet(item: $code) { AddDevice(code: $0) }
+            .sheet(item: $code) { AddClient(code: $0) }
             .confirmationDialog("Forget \(forgetting?.name ?? "this server")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { _ in
                 Button("Forget", role: .destructive) {
                     dismiss()
@@ -49,23 +49,23 @@ struct SettingsScreen: View {
             } message: { _ in
                 Text("The phone leaves the server and forgets its pairing. Pair again with a new code.")
             }
-            .confirmationDialog("Revoke \(revoking?.name ?? "the device")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), titleVisibility: .visible, presenting: revoking) { d in
-                Button("Revoke", role: .destructive) { model.revoke(device: d.id) }
+            .confirmationDialog("Revoke \(revoking?.name ?? "the client")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), titleVisibility: .visible, presenting: revoking) { d in
+                Button("Revoke", role: .destructive) { model.revoke(client: d.id) }
             } message: { _ in
                 Text("Its token stops working and it disconnects. It can pair again with a new code.")
             }
-            .alert("Rename device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { d in
+            .alert("Rename client", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { d in
                 TextField("Name", text: $newName)
-                    .accessibilityIdentifier("deviceNameField")
+                    .accessibilityIdentifier("clientNameField")
                 Button("Cancel", role: .cancel) {}
-                Button("Rename") { model.rename(device: d.id, to: newName) }
+                Button("Rename") { model.rename(client: d.id, to: newName) }
                     .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("deviceNameSave")
+                    .accessibilityIdentifier("clientNameSave")
             }
         }
-        .onAppear { model.watchDevices(true) }
+        .onAppear { model.watchClients(true) }
         .task { await model.notifications.refresh() }
-        .onDisappear { model.watchDevices(false) }
+        .onDisappear { model.watchClients(false) }
     }
 
     private func title(_ s: String) -> some View {
@@ -162,29 +162,29 @@ struct SettingsScreen: View {
         .disabled(s == nil)
     }
 
-    // MARK: Devices
+    // MARK: Clients
 
-    private var devices: some View {
+    private var clients: some View {
         Section {
-            if let list = model.devices {
+            if let list = model.clients {
                 ForEach(list) { d in
-                    let mine = d.id == model.server?.device
+                    let mine = d.id == model.server?.client
                     HStack(spacing: 12) {
-                        Image(systemName: d.agent ? "terminal" : ["ios", "android"].contains(d.platform) ? "iphone" : "laptopcomputer").font(.body).foregroundStyle(Palette.dim).frame(width: 22)
+                        Image(systemName: d.assistant ? "terminal" : ["ios", "android"].contains(d.platform) ? "iphone" : "laptopcomputer").font(.body).foregroundStyle(Palette.dim).frame(width: 22)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(d.name).font(Typeface.body.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                                if mine { Text("This device").font(Typeface.meta).foregroundStyle(Palette.dim) }
+                                if mine { Text("This client").font(Typeface.meta).foregroundStyle(Palette.dim) }
                             }
                             HStack(spacing: 4) {
-                                Text("\(d.agent ? "Agent" : platform(d.platform)) ·").foregroundStyle(Palette.dim)
+                                Text("\(d.assistant ? "Assistant" : platform(d.platform)) ·").foregroundStyle(Palette.dim)
                                 if d.connected { Text("Connected").foregroundStyle(Palette.ok) } else { Text("Last seen \(Format.agoSpoken(d.lastSeenMs))").foregroundStyle(Palette.dim) }
                             }
                             .font(Typeface.meta)
                         }
                         Spacer(minLength: 4)
                         Menu {
-                            deviceActions(d, mine: mine)
+                            clientActions(d, mine: mine)
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(.body.weight(.medium))
@@ -193,11 +193,11 @@ struct SettingsScreen: View {
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("\(d.name), more")
-                        .accessibilityIdentifier("device-\(d.name)")
+                        .accessibilityIdentifier("client-\(d.name)")
                     }
                     .padding(.vertical, 2)
                     .listRowBackground(Palette.card)
-                    .contextMenu { deviceActions(d, mine: mine) }
+                    .contextMenu { clientActions(d, mine: mine) }
                     .accessibilityElement(children: .contain)
                 }
             } else {
@@ -205,7 +205,7 @@ struct SettingsScreen: View {
             }
         } header: {
             HStack {
-                title("Devices")
+                title("Clients")
                 Spacer()
                 Button {
                     making = true
@@ -217,16 +217,16 @@ struct SettingsScreen: View {
                         making = false
                     }
                 } label: {
-                    if making { ProgressView().controlSize(.mini) } else { Label("Add device", systemImage: "plus").font(.footnote.weight(.semibold)).textCase(nil) }
+                    if making { ProgressView().controlSize(.mini) } else { Label("Add client", systemImage: "plus").font(.footnote.weight(.semibold)).textCase(nil) }
                 }
                 .disabled(making)
-                .accessibilityIdentifier("addDevice")
+                .accessibilityIdentifier("addClient")
             }
         }
     }
 
-    /// Rename any device (this phone too); revoke another.
-    @ViewBuilder private func deviceActions(_ d: DeviceRow, mine: Bool) -> some View {
+    /// Rename any client (this phone too); revoke another.
+    @ViewBuilder private func clientActions(_ d: ClientRow, mine: Bool) -> some View {
         Button("Rename…", systemImage: "pencil") {
             newName = d.name
             renaming = d
@@ -242,7 +242,7 @@ struct SettingsScreen: View {
         case "ios": "iPhone"
         case "linux": "Linux"
         case "android": "Android"
-        case "": "Device"
+        case "": "Client"
         default: p
         }
     }
@@ -380,8 +380,8 @@ private struct CheckRow: View {
     }
 }
 
-/// Add device: the one-time code, its link, and the QR code another phone scans.
-struct AddDevice: View {
+/// Add client: the one-time code, its link, and the QR code another client scans.
+struct AddClient: View {
     let code: PairingCode
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
@@ -436,7 +436,7 @@ struct AddDevice: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Palette.background)
-            .navigationTitle("Add device")
+            .navigationTitle("Add client")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

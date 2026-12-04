@@ -1,7 +1,7 @@
 //! A real session's wire, recorded for the Swift client (`ios/FlotillaKit`), whose replica
 //! must end with exactly the views Rust's does.
 //!
-//! A real server (a stand-in engine) and a raw WebSocket, as the iPhone connects: a device's
+//! A real server (a stand-in engine) and a raw WebSocket, as the iPhone connects: a client's
 //! token, the protocol header, a hello. The test plays the engine (writes the database, says
 //! what changed) and the client (subscribes, asks, and takes what comes through
 //! `flotilla_client::session::SessionCore`, as the client and the iPhone do), and records
@@ -468,10 +468,10 @@ async fn a_session_the_swift_replica_replays() {
         .unwrap();
     let now = flotilla_core::util::now_ms();
     let code = store
-        .mint_code(flotilla_core::devices::CODE_TTL, "cli", now)
+        .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
         .unwrap();
     let token = store
-        .pair_device(&code.code, "iPhone", "ios", None, now)
+        .pair_client(&code.code, "iPhone", "ios", None, now)
         .unwrap()
         .token;
     let mut sample = Vec::new();
@@ -920,10 +920,10 @@ async fn a_long_thread_the_swift_history_replays() {
         .unwrap();
     let now = flotilla_core::util::now_ms();
     let code = store
-        .mint_code(flotilla_core::devices::CODE_TTL, "cli", now)
+        .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
         .unwrap();
     let token = store
-        .pair_device(&code.code, "iPhone", "ios", None, now)
+        .pair_client(&code.code, "iPhone", "ios", None, now)
         .unwrap()
         .token;
     store
@@ -966,7 +966,7 @@ async fn a_long_thread_the_swift_history_replays() {
         assert!(d.older > 0 && d.messages.iter().all(|m| m.seq >= d.older));
     }
 
-    // Scrolled up: the pages it wants, one at a time, over HTTP with the device's token.
+    // Scrolled up: the pages it wants, one at a time, over HTTP with the client's token.
     async fn fetch(
         phone: &mut Phone,
         target: &flotilla_client::Target,

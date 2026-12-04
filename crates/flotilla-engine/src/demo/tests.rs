@@ -172,7 +172,7 @@ fn the_seed_loads_clean() {
     }
 }
 
-/// A start puts the threads back and keeps who's paired: devices, their push registrations,
+/// A start puts the threads back and keeps who's paired: clients, their push registrations,
 /// the standing code and the server's id.
 #[test]
 fn a_reset_keeps_who_is_paired() {
@@ -181,7 +181,7 @@ fn a_reset_keeps_who_is_paired() {
     let code = code(&store).unwrap();
     let pairing = store.mint_code(Duration::from_secs(60), "cli", 1).unwrap();
     let paired = store
-        .pair_device_noting(
+        .pair_client_noting(
             &pairing.code,
             "iPhone",
             "ios",
@@ -191,7 +191,7 @@ fn a_reset_keeps_who_is_paired() {
             None,
         )
         .unwrap();
-    let token = format!("{}{}", flotilla_core::push::TOKEN_PREFIX, paired.device);
+    let token = format!("{}{}", flotilla_core::push::TOKEN_PREFIX, paired.client);
     store.kv_set(&token, "{}").unwrap();
     store.kv_set("server_id", "srv_demo").unwrap();
     store.kv_set("mentions:x", "{}").unwrap();
@@ -202,7 +202,7 @@ fn a_reset_keeps_who_is_paired() {
     let store = f.store();
     assert_eq!(store.threads().unwrap().len(), 6);
     assert!(store.thread(&gone).unwrap().is_some());
-    assert_eq!(store.devices(3).unwrap().len(), 1);
+    assert_eq!(store.clients(3).unwrap().len(), 1);
     assert!(store.kv_get(&token).unwrap().is_some());
     assert_eq!(
         store.kv_get("server_id").unwrap().as_deref(),
@@ -442,7 +442,7 @@ fn what_it_cant_do_is_refused_and_every_wait_answered() {
     }
 }
 
-/// The standing code pairs any number of devices, each with a code of its own; nothing else
+/// The standing code pairs any number of clients, each with a code of its own; nothing else
 /// is taken for it.
 #[test]
 fn the_standing_code_pairs_any_number() {
@@ -452,7 +452,7 @@ fn the_standing_code_pairs_any_number() {
     for n in 0..3 {
         let fresh = standing(&store, &code, 10 + n).unwrap();
         store
-            .pair_device_noting(
+            .pair_client_noting(
                 &fresh.code,
                 "iPhone",
                 "ios",
@@ -463,12 +463,12 @@ fn the_standing_code_pairs_any_number() {
             )
             .unwrap();
     }
-    assert_eq!(store.devices(20).unwrap().len(), 3);
+    assert_eq!(store.clients(20).unwrap().len(), 3);
     assert!(standing(&store, "AAAA-AAAA-AAAA", 30).is_none());
     // As typed, the standing code itself was spent by nothing.
     assert!(
         store
-            .pair_device_noting(&code, "x", "ios", Default::default(), None, 40, None)
+            .pair_client_noting(&code, "x", "ios", Default::default(), None, 40, None)
             .is_err()
     );
 }

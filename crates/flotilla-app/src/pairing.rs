@@ -1,8 +1,8 @@
 //! Pairing: this Mac with a server ("Connect to a server…": a link, or its address and a code),
-//! and another device with the server this Mac uses (Settings → Devices → Add device: a code,
+//! and another client with the server this Mac uses (Settings → Clients → Add client: a code,
 //! its link and a QR code of it).
 
-use crate::device::SavedServer;
+use crate::client::SavedServer;
 use flotilla_proto::PairingCode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -107,20 +107,20 @@ impl ConnectView {
         let server = target.server;
         let task = cx.background_executor().spawn(async move {
             let paired =
-                flotilla_client::pair(&server, &code, &device_name(), std::env::consts::OS)?;
-            flotilla_client::tokens::set_device_token(&paired.server.id, &paired.token.0).map_err(
+                flotilla_client::pair(&server, &code, &client_name(), std::env::consts::OS)?;
+            flotilla_client::tokens::set_client_token(&paired.server.id, &paired.token.0).map_err(
                 |e| {
                     if cfg!(target_os = "macos") {
-                        format!("Couldn't keep this device's token in the Keychain: {e}")
+                        format!("Couldn't keep this client's token in the Keychain: {e}")
                     } else {
-                        format!("Couldn't keep this device's token: {e}")
+                        format!("Couldn't keep this client's token: {e}")
                     }
                 },
             )?;
             Ok::<_, String>(SavedServer {
                 id: paired.server.id,
                 url: server,
-                device: paired.device,
+                client: paired.client,
             })
         });
         cx.spawn(async move |this, cx| {
@@ -143,9 +143,9 @@ impl ConnectView {
     }
 }
 
-/// What this Mac is called, for the server's list of devices.
+/// What this Mac is called, for the server's list of clients.
 #[cfg(target_os = "macos")]
-fn device_name() -> String {
+fn client_name() -> String {
     let named = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd)
             .args(args)
@@ -159,10 +159,10 @@ fn device_name() -> String {
         .unwrap_or_else(|| "Mac".into())
 }
 
-/// What this computer is called, for the server's list of devices: its pretty name if it has
+/// What this computer is called, for the server's list of clients: its pretty name if it has
 /// one (`hostnamectl set-hostname --pretty`), else its host name.
 #[cfg(not(target_os = "macos"))]
-fn device_name() -> String {
+fn client_name() -> String {
     let pretty = std::fs::read_to_string("/etc/machine-info")
         .ok()
         .and_then(|info| {
@@ -180,7 +180,7 @@ impl Render for ConnectView {
         let label = |t: &'static str| div().text_xs().font_semibold().child(t);
         v_flex()
             .gap_2()
-            // Where the link comes from; the docs' Pair your devices from the button row.
+            // Where the link comes from; the docs' Pair your clients from the button row.
             .child(
                 div()
                     .pb_1()
@@ -188,7 +188,7 @@ impl Render for ConnectView {
                     .text_color(theme.muted_foreground)
                     .child(
                         "Get a pairing link by running flotilla pair on your server, or from \
-                         Settings → Devices on another device.",
+                         Settings → Clients on another client.",
                     ),
             )
             .child(label("Pairing link or server address"))
@@ -227,24 +227,24 @@ impl Render for ConnectView {
     }
 }
 
-/// A code just made for another device: the QR code to scan, the link, and the code to type.
-pub struct AddDeviceView {
+/// A code just made for another client: the QR code to scan, the link, and the code to type.
+pub struct AddClientView {
     code: PairingCode,
     server: String,
     qr: Option<Qr>,
 }
 
-impl AddDeviceView {
+impl AddClientView {
     pub fn new(code: PairingCode) -> Self {
         let qr = Qr::new(&code.link);
         let server = flotilla_proto::pair::read(&code.link)
             .map(|t| t.server)
             .unwrap_or_default();
-        AddDeviceView { code, server, qr }
+        AddClientView { code, server, qr }
     }
 }
 
-impl Render for AddDeviceView {
+impl Render for AddClientView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
@@ -330,8 +330,8 @@ impl Qr {
                 move |bounds, _, window, _| {
                     let n = self.width + 2 * QUIET;
                     let scale = window.scale_factor();
-                    let device = (f32::from(bounds.size.width) * scale).floor();
-                    let cell = (device / n as f32).floor().max(1.) / scale;
+                    let client = (f32::from(bounds.size.width) * scale).floor();
+                    let cell = (client / n as f32).floor().max(1.) / scale;
                     let drawn = cell * n as f32;
                     let origin = point(
                         bounds.origin.x + px((f32::from(bounds.size.width) - drawn) / 2.),
