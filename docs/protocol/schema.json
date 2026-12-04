@@ -486,8 +486,8 @@
     "Clients": {
       "description": "The clients paired with the server, for Settings → Clients. Which of them is this one, a\nclient knows from its own pairing (and `welcome.client`).",
       "properties": {
-        "devices": {
-          "description": "Most recently seen first. `devices` on the wire, as the view's key is: apps of 0.1.0\nand older read it by that name.",
+        "clients": {
+          "description": "Most recently seen first.",
           "items": {
             "$ref": "#/definitions/ClientRow"
           },
@@ -495,7 +495,7 @@
         }
       },
       "required": [
-        "devices"
+        "clients"
       ],
       "type": "object"
     },
@@ -786,10 +786,10 @@
               "type": "object"
             },
             {
-              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
+              "description": "The clients paired with the server.",
               "properties": {
                 "view": {
-                  "const": "devices",
+                  "const": "clients",
                   "type": "string"
                 }
               },
@@ -933,10 +933,10 @@
               "type": "object"
             },
             {
-              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
+              "description": "The clients paired with the server.",
               "properties": {
                 "view": {
-                  "const": "devices",
+                  "const": "clients",
                   "type": "string"
                 }
               },
@@ -1529,10 +1529,10 @@
           "type": "object"
         },
         {
-          "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
+          "description": "The clients paired with the server.",
           "properties": {
             "view": {
-              "const": "devices",
+              "const": "clients",
               "type": "string"
             }
           },
@@ -2815,12 +2815,11 @@
     "PairRequest": {
       "description": "`POST /v1/pair`: a pairing code, and what to call the client it pairs.",
       "properties": {
+        "client_name": {
+          "type": "string"
+        },
         "code": {
           "$ref": "#/definitions/Secret"
-        },
-        "device_name": {
-          "description": "`device_name` on the wire, its name from before clients were called that, so a new\nclient still pairs with a server of 0.1.0 or older.",
-          "type": "string"
         },
         "platform": {
           "type": "string"
@@ -2839,7 +2838,7 @@
       },
       "required": [
         "code",
-        "device_name",
+        "client_name",
         "platform"
       ],
       "type": "object"
@@ -2847,8 +2846,7 @@
     "Paired": {
       "description": "`POST /v1/pair`'s answer: the new client and its token (sent this once; the server keeps\nonly its hash), and which server it's for.",
       "properties": {
-        "device": {
-          "description": "`device` on the wire, its name from before clients were called that, which apps of\n0.1.0 and older read.",
+        "client": {
           "type": "string"
         },
         "server": {
@@ -2859,7 +2857,7 @@
         }
       },
       "required": [
-        "device",
+        "client",
         "token",
         "server"
       ],
@@ -4622,7 +4620,7 @@
           "type": "object"
         },
         {
-          "description": "A one-time code (and its link) that pairs another client with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.\n\nThe `devices.*` names here are these requests' names from before clients were called\nthat, still read from apps of 0.1.0 and older. Remove the aliases once those are gone.",
+          "description": "A one-time code (and its link) that pairs another client with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.",
           "properties": {
             "m": {
               "const": "clients.pair",
@@ -4675,7 +4673,6 @@
             "p": {
               "properties": {
                 "client": {
-                  "description": "`device` from apps of 0.1.0 and older.",
                   "type": "string"
                 },
                 "name": {
@@ -5184,8 +5181,8 @@
           "type": "string"
         },
         {
-          "const": "agent",
-          "description": "An assistant through `flotilla mcp` (Claude Code, OpenClaw, Hermes): it reads and\nsearches threads, sees projects and models, starts threads, sends, answers its agents'\nquestions, interrupts, archives and opens previews. Nothing else: no deleting, merging,\nsettings, keys, projects or clients (but signing itself out), and no uploads. Its\nreading a thread doesn't mark it read.\n\nOn the wire it's still `agent`, its name before assistants were called that: a server\nfrom before reads a hello's scope strictly, and so does an app's Clients list.\n`assistant` is read too. Send `assistant` once servers and apps from before the rename\n(0.1.0 and older) are gone.",
+          "const": "assistant",
+          "description": "An assistant through `flotilla mcp` (Claude Code, OpenClaw, Hermes): it reads and\nsearches threads, sees projects and models, starts threads, sends, answers its agents'\nquestions, interrupts, archives and opens previews. Nothing else: no deleting, merging,\nsettings, keys, projects or clients (but signing itself out), and no uploads. Its\nreading a thread doesn't mark it read.",
           "type": "string"
         }
       ]
@@ -7830,7 +7827,7 @@
               "type": "object"
             },
             {
-              "description": "A one-time code (and its link) that pairs another client with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.\n\nThe `devices.*` names here are these requests' names from before clients were called\nthat, still read from apps of 0.1.0 and older. Remove the aliases once those are gone.",
+              "description": "A one-time code (and its link) that pairs another client with this server, valid for\n`ttl_secs` (default 5 minutes). Answers `Code`.",
               "properties": {
                 "m": {
                   "const": "clients.pair",
@@ -7883,7 +7880,6 @@
                 "p": {
                   "properties": {
                     "client": {
-                      "description": "`device` from apps of 0.1.0 and older.",
                       "type": "string"
                     },
                     "name": {
@@ -8152,10 +8148,10 @@
               "type": "object"
             },
             {
-              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
+              "description": "The clients paired with the server.",
               "properties": {
                 "view": {
-                  "const": "devices",
+                  "const": "clients",
                   "type": "string"
                 }
               },
@@ -8291,10 +8287,10 @@
               "type": "object"
             },
             {
-              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
+              "description": "The clients paired with the server.",
               "properties": {
                 "view": {
-                  "const": "devices",
+                  "const": "clients",
                   "type": "string"
                 }
               },
@@ -8430,10 +8426,10 @@
               "type": "object"
             },
             {
-              "description": "The clients paired with the server. `devices` on the wire, its name from before clients\nwere called that: apps of 0.1.0 and older subscribe by it and read the view back by it.\nSend `clients` once those are gone.",
+              "description": "The clients paired with the server.",
               "properties": {
                 "view": {
-                  "const": "devices",
+                  "const": "clients",
                   "type": "string"
                 }
               },
@@ -8915,13 +8911,12 @@
           "type": "object"
         },
         {
-          "description": "`devices` on the wire, as [`ViewKey::Clients`] is.",
           "properties": {
             "data": {
               "$ref": "#/definitions/Clients"
             },
             "view": {
-              "const": "devices",
+              "const": "clients",
               "type": "string"
             }
           },
@@ -8980,9 +8975,9 @@
           },
           "type": "array"
         },
-        "device": {
+        "client": {
           "default": null,
-          "description": "The paired client this connection is, by its token; none for one this machine trusts\n(the server's Unix socket, or the app's own host). `device` on the wire, its name from\nbefore clients were called that, which apps of 0.1.0 and older read.",
+          "description": "The paired client this connection is, by its token; none for one this machine trusts\n(the server's Unix socket, or the app's own host).",
           "type": [
             "string",
             "null"

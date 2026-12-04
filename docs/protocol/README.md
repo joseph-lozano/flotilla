@@ -56,8 +56,8 @@ sequenceDiagram
   participant C as Client
   participant S as Server
   Note over C,S: Once per client
-  C->>S: POST /v1/pair {code, device_name, platform}
-  S-->>C: {device, token, server}
+  C->>S: POST /v1/pair {code, client_name, platform}
+  S-->>C: {client, token, server}
   Note over C,S: Every connection
   C->>S: WebSocket /v1/ws (Authorization: Bearer token, flotilla-protocol: 1)
   C->>S: hello {session, epoch, subs with the revision held, got}
@@ -66,11 +66,9 @@ sequenceDiagram
   S-->>C: synced
 ```
 
-Some wire names are older than the words: the view key `devices`, `welcome.device` (the client this connection is), `POST /v1/pair`'s `device_name` and `device`, and the scope `agent`. They stay so older apps and servers keep working (`CONTEXT.md`, "Legacy names kept on purpose").
-
 ```json
 {"t":"hello","proto":1,"app":"my-client","version":"0.1.0","platform":"linux","session":"s-1","epoch":null,"subs":[],"got":null}
-{"t":"welcome","proto":1,"server":{"id":"srv_1001581097ed","version":"0.1.0"},"epoch":"eaacba3e940140e0bdcdc253000cb962","resumed":true,"seen":184,"caps":["deltas","resume","progress","blobs"],"device":null}
+{"t":"welcome","proto":1,"server":{"id":"srv_1001581097ed","version":"0.1.0"},"epoch":"eaacba3e940140e0bdcdc253000cb962","resumed":true,"seen":184,"caps":["deltas","resume","progress","blobs"],"client":null}
 ```
 
 ## Views
@@ -84,7 +82,7 @@ A view is sent whole once (`snap`, at a revision), then as `delta`s, each from t
 | `settings` | | Settings, projects, skills, the setup checks |
 | `project` | project id | A project's setup scripts and runs |
 | `catalog` | | boat's models |
-| `devices` | | The clients paired with the server (`devices` on the wire, its name from before clients were called that) |
+| `clients` | | The clients paired with the server |
 | `schedules` | | Scheduled prompts |
 | `agent_usage` | | What the agents spent |
 | `mentions` | thread id | A thread's skills and files, for the composer |
@@ -156,12 +154,12 @@ sequenceDiagram
 
 | Way in | Needs | Scope |
 |---|---|---|
-| TCP WebSocket (`flotilla serve`, or the desktop app letting other clients connect) | A paired client's token (`Authorization: Bearer fdt_…`). It listens on this machine: reach it through Tailscale or a TLS proxy. | Full, or Assistant if paired as one |
+| TCP WebSocket (`flotilla serve`, or the desktop app letting other clients connect) | A paired client's token (`Authorization: Bearer fct_…`). It listens on this machine: reach it through Tailscale or a TLS proxy. | Full, or Assistant if paired as one |
 | The server's Unix socket | This machine's own user | Full, or narrowed with `hello.scope` |
 | Remote MCP (optional) | OAuth, as an assistant | Assistant |
 | Web pages | Refused today: a request with an `Origin` header is turned away | |
 
-**Full** is everything the apps do. **Assistant** (`agent` on the wire, its name from before) may read and search threads, see projects and models, start threads, send, answer its agents' questions, interrupt, archive and open previews. It may subscribe to the sidebar, threads and models only, and may not upload.
+**Full** is everything the apps do. **Assistant** may read and search threads, see projects and models, start threads, send, answer its agents' questions, interrupt, archive and open previews. It may subscribe to the sidebar, threads and models only, and may not upload.
 
 Beside the socket: `GET /.well-known/flotilla` (the server's id, version, protocol and capabilities), `GET /v1/health`, `POST /v1/pair`, and `PUT /v1/blobs` for attachments.
 

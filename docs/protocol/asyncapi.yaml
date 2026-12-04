@@ -56,7 +56,7 @@ channels:
               description: The protocol version the client speaks ("1").
             Authorization:
               type: string
-              description: "Bearer fdt_… (a paired client's token)."
+              description: "Bearer fct_… (a paired client's token)."
 
 operations:
   sendUp:
