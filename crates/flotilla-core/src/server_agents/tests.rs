@@ -155,12 +155,12 @@ fn a_failed_turn_says_why() {
 fn events_page_like_boat_and_survive_a_restart() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let place = Place {
+    let vm = ThreadVm {
         thread_id: "t1".into(),
         sandbox_id: "bx_1".into(),
         repo: Some("flotilla".into()),
     };
-    let conv = a.new_conv(place, "claude-code").unwrap();
+    let conv = a.new_conv(vm, "claude-code").unwrap();
     let conv_id = {
         let mut c = conv.lock().unwrap();
         for i in 0..5 {
@@ -218,7 +218,7 @@ fn events_page_like_boat_and_survive_a_restart() {
 fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let conv = a.new_conv(Place::default(), "claude-code").unwrap();
+    let conv = a.new_conv(ThreadVm::default(), "claude-code").unwrap();
     let (conv_id, prompt_id) = {
         let mut c = conv.lock().unwrap();
         let ts = c.stamp();
@@ -240,7 +240,7 @@ fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
 fn no_running_turn_to_steer_or_unknown_conversation() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let conv = a.new_conv(Place::default(), "claude-code").unwrap();
+    let conv = a.new_conv(ThreadVm::default(), "claude-code").unwrap();
     let id = conv.lock().unwrap().id.clone();
     assert!(a.steer(&id, "and also").unwrap_err().is("no_running_turn"));
     assert!(

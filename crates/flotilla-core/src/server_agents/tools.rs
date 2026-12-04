@@ -2,8 +2,7 @@
 //! folder, through boat's exec API (for now: a runner in the VM will take this over), and
 //! `read_thread` reads another thread from the server's database.
 
-use super::Place;
-use super::mcp::Session;
+use super::ThreadVm;
 use crate::boat::BoatClient;
 use crate::setup::sh_quote;
 use base64::Engine as _;
@@ -123,14 +122,14 @@ impl Tools {
         Tools { boat, db }
     }
 
-    pub fn call(&self, session: &Session, name: &str, args: &Value) -> Output {
+    pub fn call(&self, vm: &ThreadVm, name: &str, args: &Value) -> Output {
         match name {
-            "vm_bash" => self.bash(session, args),
-            "vm_read" => self.read(session, args),
-            "vm_write" => self.write(session, args),
-            "vm_edit" => self.edit(session, args),
-            "vm_grep" => self.grep(session, args),
-            "vm_glob" => self.glob(session, args),
+            "vm_bash" => self.bash(vm, args),
+            "vm_read" => self.read(vm, args),
+            "vm_write" => self.write(vm, args),
+            "vm_edit" => self.edit(vm, args),
+            "vm_grep" => self.grep(vm, args),
+            "vm_glob" => self.glob(vm, args),
             "read_thread" => self.read_thread(args),
             other => fail(format!("There's no tool called {other}")),
         }
@@ -138,21 +137,21 @@ impl Tools {
 
     fn exec(
         &self,
-        session: &Session,
+        vm: &ThreadVm,
         script: &str,
         timeout: u32,
     ) -> Result<crate::boat::ExecResult, Output> {
         self.boat
             .exec(
-                &session.sandbox_id,
-                &in_repo(session.repo.as_deref(), script),
+                &vm.sandbox_id,
+                &in_repo(vm.repo.as_deref(), script),
                 None,
                 timeout,
             )
             .map_err(|e| fail(format!("Couldn't run it in the VM: {e}")))
     }
 
-    fn bash(&self, session: &Session, args: &Value) -> Output {
+    fn bash(&self, vm: &ThreadVm, args: &Value) -> Output {
         let Some(command) = s(args, "command").filter(|c| !c.trim().is_empty()) else {
             return fail("command is required");
         };
@@ -167,8 +166,8 @@ impl Tools {
                 sh_quote(&log)
             );
             return match self.boat.exec_detached(
-                &session.sandbox_id,
-                &in_repo(session.repo.as_deref(), &script),
+                &vm.sandbox_id,
+                &in_repo(vm.repo.as_deref(), &script),
                 None,
             ) {
                 Ok(pid) => ok(format!(
@@ -179,7 +178,7 @@ impl Tools {
         }
         let timeout = n(args, "timeout_seconds").unwrap_or(120).clamp(1, 600) as u32;
         let script = format!("exec bash -lc {} 2>&1", sh_quote(command));
-        match self.exec(session, &script, timeout) {
+        match self.exec(vm, &script, timeout) {
             Err(o) => o,
             Ok(r) => {
                 let mut text = clip(&format!("{}{}", r.stdout, r.stderr));
@@ -198,7 +197,7 @@ impl Tools {
         }
     }
 
-    fn read(&self, session: &Session, args: &Value) -> Output {
+    fn read(&self, vm: &ThreadVm, args: &Value) -> Output {
         let Some(path) = s(args, "path") else {
             return fail("path is required");
         };
@@ -210,7 +209,7 @@ impl Tools {
              t=$(wc -l < \"$f\"); [ $(({from}+{count}-1)) -lt \"$t\" ] && echo \"(… $t lines in all)\"; true",
             sh_quote(path)
         );
-        match self.exec(session, &script, 30) {
+        match self.exec(vm, &script, 30) {
             Err(o) => o,
             Ok(r) if r.exit_code == Some(0) => ok(clip(&r.stdout)),
             Ok(r) => fail(format!("{}{}", r.stdout, r.stderr).trim().to_string()),
@@ -218,7 +217,7 @@ impl Tools {
     }
 
     /// Write `bytes` to `path`, a piece at a time.
-    fn put(&self, session: &Session, path: &str, bytes: &[u8]) -> Result<(), Output> {
+    fn put(&self, vm: &ThreadVm, path: &str, bytes: &[u8]) -> Result<(), Output> {
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
         let pieces: Vec<&str> = if b64.is_empty() {
             vec![""]
@@ -242,7 +241,7 @@ impl Tools {
                     sh_quote(piece)
                 )
             };
-            let r = self.exec(session, &script, 30)?;
+            let r = self.exec(vm, &script, 30)?;
             if r.exit_code != Some(0) {
                 return Err(fail(format!(
                     "Couldn't write {path}: {}{}",
@@ -253,17 +252,17 @@ impl Tools {
         Ok(())
     }
 
-    fn write(&self, session: &Session, args: &Value) -> Output {
+    fn write(&self, vm: &ThreadVm, args: &Value) -> Output {
         let (Some(path), Some(content)) = (s(args, "path"), s(args, "content")) else {
             return fail("path and content are required");
         };
-        match self.put(session, path, content.as_bytes()) {
+        match self.put(vm, path, content.as_bytes()) {
             Ok(()) => ok(format!("Wrote {} bytes to {path}", content.len())),
             Err(o) => o,
         }
     }
 
-    fn edit(&self, session: &Session, args: &Value) -> Output {
+    fn edit(&self, vm: &ThreadVm, args: &Value) -> Output {
         let (Some(path), Some(old), Some(new)) = (
             s(args, "path"),
             s(args, "old_string"),
@@ -278,7 +277,7 @@ impl Tools {
             "f={}; [ -f \"$f\" ] || {{ echo \"No such file: $f\"; exit 2; }}; base64 -w0 -- \"$f\"",
             sh_quote(path)
         );
-        let r = match self.exec(session, &script, 30) {
+        let r = match self.exec(vm, &script, 30) {
             Err(o) => return o,
             Ok(r) if r.exit_code != Some(0) => {
                 return fail(format!("{}{}", r.stdout, r.stderr).trim().to_string());
@@ -311,7 +310,7 @@ impl Tools {
         } else {
             text.replacen(old, new, 1)
         };
-        match self.put(session, path, edited.as_bytes()) {
+        match self.put(vm, path, edited.as_bytes()) {
             Ok(()) => ok(format!(
                 "Edited {path} ({} replacement{})",
                 if all { count } else { 1 },
@@ -321,7 +320,7 @@ impl Tools {
         }
     }
 
-    fn grep(&self, session: &Session, args: &Value) -> Output {
+    fn grep(&self, vm: &ThreadVm, args: &Value) -> Output {
         let Some(pattern) = s(args, "pattern") else {
             return fail("pattern is required");
         };
@@ -340,14 +339,14 @@ impl Tools {
             glob.map(|g| format!("--include={} ", sh_quote(g)))
                 .unwrap_or_default(),
         );
-        match self.exec(session, &script, 60) {
+        match self.exec(vm, &script, 60) {
             Err(o) => o,
             Ok(r) if r.stdout.trim().is_empty() => ok("No matches"),
             Ok(r) => ok(clip(&r.stdout)),
         }
     }
 
-    fn glob(&self, session: &Session, args: &Value) -> Output {
+    fn glob(&self, vm: &ThreadVm, args: &Value) -> Output {
         let Some(pattern) = s(args, "pattern") else {
             return fail("pattern is required");
         };
@@ -364,7 +363,7 @@ impl Tools {
         let script = format!(
             "shopt -s globstar nullglob dotglob; n=0; for f in {pattern}; do printf '%s\\n' \"$f\"; n=$((n+1)); [ $n -ge 1000 ] && break; done"
         );
-        match self.exec(session, &script, 60) {
+        match self.exec(vm, &script, 60) {
             Err(o) => o,
             Ok(r) if r.stdout.trim().is_empty() => ok("No files match"),
             Ok(r) => ok(clip(&r.stdout)),
@@ -432,11 +431,11 @@ impl Tools {
 }
 
 /// The repo's own instructions for agents (`AGENTS.md`, `CLAUDE.md`), read from the VM.
-pub fn repo_instructions(boat: &BoatClient, place: &Place) -> String {
+pub fn repo_instructions(boat: &BoatClient, vm: &ThreadVm) -> String {
     let script = "for f in AGENTS.md CLAUDE.md; do [ -f \"$f\" ] && { printf '\\n## %s\\n\\n' \"$f\"; head -c 20000 \"$f\"; }; done; true";
     boat.exec(
-        &place.sandbox_id,
-        &in_repo(place.repo.as_deref(), script),
+        &vm.sandbox_id,
+        &in_repo(vm.repo.as_deref(), script),
         None,
         20,
     )

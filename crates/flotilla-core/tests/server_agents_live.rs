@@ -6,7 +6,7 @@
 //!   cargo test -p flotilla-core --test server_agents_live -- --ignored --nocapture
 
 use flotilla_core::boat::{BoatClient, EventsPage, PromptRequest};
-use flotilla_core::server_agents::{self, Place};
+use flotilla_core::server_agents::{self, ThreadVm};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -165,7 +165,7 @@ fn claude_on_the_server_works_in_the_vm() {
     let url = fake_boat(home.clone());
     let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
     let agents = server_agents::shared(&root.join("flotilla.db"), &boat);
-    let place = Place {
+    let vm = ThreadVm {
         thread_id: "t1".into(),
         sandbox_id: "bx_local".into(),
         repo: Some("demo".into()),
@@ -174,7 +174,7 @@ fn claude_on_the_server_works_in_the_vm() {
 
     let first = agents
         .prompt(
-            place.clone(),
+            vm.clone(),
             &PromptRequest {
                 provider: "claude-code",
                 model: &model,
@@ -204,7 +204,7 @@ fn claude_on_the_server_works_in_the_vm() {
     // The next turn resumes the same conversation.
     let second = agents
         .prompt(
-            place,
+            vm,
             &PromptRequest {
                 provider: "claude-code",
                 model: &model,
@@ -235,7 +235,7 @@ fn setup() -> (
     PathBuf,
     PathBuf,
     Arc<server_agents::ServerAgents>,
-    Place,
+    ThreadVm,
     String,
 ) {
     let root = scratch();
@@ -255,13 +255,13 @@ fn setup() -> (
     let url = fake_boat(home);
     let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
     let agents = server_agents::shared(&root.join("flotilla.db"), &boat);
-    let place = Place {
+    let vm = ThreadVm {
         thread_id: "t1".into(),
         sandbox_id: "bx_local".into(),
         repo: Some("demo".into()),
     };
     let model = std::env::var("FLOTILLA_LIVE_MODEL").unwrap_or_else(|_| "haiku".into());
-    (root, repo, agents, place, model)
+    (root, repo, agents, vm, model)
 }
 
 fn ask<'a>(model: &'a str, conv: Option<&'a str>, prompt: &'a str) -> PromptRequest<'a> {
@@ -279,10 +279,10 @@ fn ask<'a>(model: &'a str, conv: Option<&'a str>, prompt: &'a str) -> PromptRequ
 #[test]
 #[ignore = "runs Claude Code for real: needs the claude CLI and a sign-in"]
 fn a_subagent_uses_the_vm_tools_too() {
-    let (root, _repo, agents, place, model) = setup();
+    let (root, _repo, agents, vm, model) = setup();
     let r = agents
         .prompt(
-            place,
+            vm,
             &ask(
                 &model,
                 None,
@@ -309,10 +309,10 @@ fn a_subagent_uses_the_vm_tools_too() {
 #[test]
 #[ignore = "runs Claude Code for real: needs the claude CLI and a sign-in"]
 fn interrupt_then_carry_on() {
-    let (root, _repo, agents, place, model) = setup();
+    let (root, _repo, agents, vm, model) = setup();
     let r = agents
         .prompt(
-            place.clone(),
+            vm.clone(),
             &ask(
                 &model,
                 None,
@@ -334,7 +334,7 @@ fn interrupt_then_carry_on() {
 
     let next = agents
         .prompt(
-            place,
+            vm,
             &ask(
                 &model,
                 Some(&r.conversation_id),
@@ -349,10 +349,10 @@ fn interrupt_then_carry_on() {
 #[test]
 #[ignore = "runs Claude Code for real: needs the claude CLI and a sign-in"]
 fn a_steer_is_answered_in_the_same_turn() {
-    let (root, _repo, agents, place, model) = setup();
+    let (root, _repo, agents, vm, model) = setup();
     let r = agents
         .prompt(
-            place,
+            vm,
             &ask(
                 &model,
                 None,

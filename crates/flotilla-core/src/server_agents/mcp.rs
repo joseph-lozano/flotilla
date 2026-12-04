@@ -3,6 +3,7 @@
 //! and each turn gets its own token ([`Endpoint::open`]), which says the thread it's for: a
 //! call is that thread's, whatever it asks, and only while its turn runs.
 
+use super::ThreadVm;
 use super::tools::Tools;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -10,14 +11,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-/// The thread a token is for, and where its tools run.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Session {
-    pub thread_id: String,
-    pub sandbox_id: String,
-    pub repo: Option<String>,
-}
 
 /// The MCP versions this speaks, newest first.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -27,14 +20,14 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 pub struct Endpoint {
     addr: SocketAddr,
-    sessions: Arc<Mutex<HashMap<String, Session>>>,
+    sessions: Arc<Mutex<HashMap<String, ThreadVm>>>,
 }
 
 impl Endpoint {
     pub fn start(tools: Tools) -> std::io::Result<Endpoint> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
-        let sessions: Arc<Mutex<HashMap<String, Session>>> = Arc::default();
+        let sessions: Arc<Mutex<HashMap<String, ThreadVm>>> = Arc::default();
         let tools = Arc::new(tools);
         let s = sessions.clone();
         std::thread::Builder::new()
@@ -55,7 +48,7 @@ impl Endpoint {
     }
 
     /// A token for one turn of one thread.
-    pub fn open(&self, session: Session) -> String {
+    pub fn open(&self, vm: ThreadVm) -> String {
         let token = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -64,7 +57,7 @@ impl Endpoint {
         self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(token.clone(), session);
+            .insert(token.clone(), vm);
         token
     }
 
@@ -137,14 +130,14 @@ fn respond(w: &mut TcpStream, status: &str, body: Option<&Value>) -> std::io::Re
     w.flush()
 }
 
-fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, Session>>, tools: &Tools) {
+fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, ThreadVm>>, tools: &Tools) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
     let Ok(mut w) = stream.try_clone() else {
         return;
     };
     let mut r = BufReader::new(stream);
     while let Some(req) = read_request(&mut r) {
-        let session = req
+        let vm = req
             .headers
             .get("authorization")
             .and_then(|a| a.strip_prefix("Bearer "))
@@ -155,7 +148,7 @@ fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, Session>>, tools: &
                     .get(t.trim())
                     .cloned()
             });
-        let sent = match (req.method.as_str(), req.path.as_str(), session) {
+        let sent = match (req.method.as_str(), req.path.as_str(), vm) {
             (_, _, None) => respond(
                 &mut w,
                 "401 Unauthorized",
@@ -194,7 +187,7 @@ fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, Session>>, tools: &
 }
 
 /// The answer to one JSON-RPC message, or `None` for a notification.
-fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Value> {
+fn answer(m: &Value, vm: &ThreadVm, tools: &Tools) -> Option<Value> {
     let id = m.get("id")?.clone();
     let method = m.get("method").and_then(Value::as_str).unwrap_or("");
     let params = m.get("params").cloned().unwrap_or(Value::Null);
@@ -216,7 +209,7 @@ fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let out = tools.call(session, name, &args);
+            let out = tools.call(vm, name, &args);
             Ok(json!({
                 "content": [{"type": "text", "text": out.text}],
                 "isError": out.is_error,

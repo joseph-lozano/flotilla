@@ -10,13 +10,15 @@ ubiquitous language). When you name a type, a function, a flag, a column or a la
 | **Server** | A Flotilla engine and its database, with its own `server_id`: the hub that clients connect to. The app's own engine ("This Mac") is a server too. | host (in what users see), backend, hub |
 | **Client** | Anything that connects to a server to use it: the desktop app (Mac, Linux), the iPhone app, and assistants. It pairs once with a one-time code and then holds a token. A client is connected to exactly one server at a time. Settings → Clients lists them. | device, machine, peer |
 | **Assistant** | An outside agent (Claude Code, OpenClaw, Hermes…) using Flotilla through `flotilla mcp`: a client limited to `Scope::Assistant` (`flotilla pair --assistant`, `flotilla connect`). | agent, agent device, MCP client (except for OAuth's own "client", below) |
-| **Agent** | A coding agent (Claude Code, Codex, OpenCode) working in a thread, in that thread's VM. Only this. | assistant, harness (in what users see) |
+| **Agent** | A coding agent (Claude Code, Codex, OpenCode) working in a thread. Only this. It runs in the thread's VM, or, with agents on the server, on the server itself, with its tools in the VM. | assistant, harness (in what users see) |
+| **Agents on the server** | A thread whose agent runs on the server (`server_agents`), with every tool it uses running on a runner (for now, the thread's VM). Experimental: `FLOTILLA_AGENTS_ON=server`. | local agents, server runner |
+| **Agent tools** | The tools the server gives an agent on the server, through its own MCP server named `flotilla`: `vm_bash`, `vm_read`, `vm_write`, `vm_edit`, `vm_grep`, `vm_glob`, `read_thread`. One token per turn, for one thread. Not `flotilla mcp`, which is for assistants. | the MCP (ambiguous), assistant tools |
 | **Thread** | One agent's work: its messages, its VM, its branch and pull request. | conversation, session, chat |
 | **Project** | A repo the user works on, with its setup and a prepared VM its threads start from. | environment (that's boat's), repo (when you mean the project), template |
 | **Setup** | What a project runs to prepare its VM (`.agents/setup`), and that prepared state. | template, environment |
 | **VM** | The cloud machine a thread runs in (boat.dev's). | sandbox, box (in what users see) |
 | **Machine** | A computer, physical or virtual. Not a role: say server, client, VM or runner for what it does. | (don't use it for a client) |
-| **Runner** | A machine that runs an agent's tools for a server and connects out to it, like a GitHub Actions runner. Boat VMs are hosted runners; the user's own Mac or Linux box can be a self-hosted runner. Agents themselves run on the server. *Coming in another PR: no code yet.* | executor (dropped), worker; don't use "runner" for anything else |
+| **Runner** | A machine that runs an agent's tools for a server and connects out to it, like a GitHub Actions runner. Boat VMs are hosted runners; the user's own Mac or Linux box can be a self-hosted runner. Agents themselves run on the server. *For now a thread's VM is reached through boat's exec API (`server_agents::ThreadVm`); the runner program is still to come.* | executor (dropped), worker; don't use "runner" for anything else |
 | **Grant** | A permission the user signs for a project (or one thread) to use one of their own runners. *Coming in another PR: no code yet.* | don't use "grant" for anything else |
 
 Scopes, what a client may do: `full` (the apps) and `assistant` (an assistant through

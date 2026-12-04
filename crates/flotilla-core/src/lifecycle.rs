@@ -1974,7 +1974,7 @@ impl Core {
         };
         let sandbox_id = Self::sandbox_id(&t)?;
         let server = on_server.then(|| self.server_agents()).flatten();
-        let place = crate::server_agents::Place {
+        let vm = crate::server_agents::ThreadVm {
             thread_id: thread_id.to_string(),
             sandbox_id: sandbox_id.clone(),
             repo: t
@@ -2016,7 +2016,7 @@ impl Core {
                 attachments: &attachments,
             };
             match &server {
-                Some(server) => server.prompt(place.clone(), &req),
+                Some(server) => server.prompt(vm.clone(), &req),
                 None => self.boat.prompt(&sandbox_id, &req),
             }
         };

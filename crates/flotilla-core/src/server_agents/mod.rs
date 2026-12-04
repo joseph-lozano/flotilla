@@ -37,8 +37,6 @@ use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-pub use mcp::Session;
-
 /// Every conversation and prompt made here has an id starting with this.
 pub const ID_PREFIX: &str = "server-";
 
@@ -72,9 +70,10 @@ pub fn shared(db: &Path, boat: &BoatClient) -> Arc<ServerAgents> {
         .clone()
 }
 
-/// Where a conversation's agent works: the thread, its VM, and the repo folder in it.
+/// A thread and its VM, where its agent's tools run (the VM is the thread's hosted runner),
+/// with the repo folder in it. An MCP token is for one of these.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Place {
+pub struct ThreadVm {
     pub thread_id: String,
     pub sandbox_id: String,
     /// The project's folder under ~ in the VM, if the thread has a project.
@@ -84,7 +83,7 @@ pub struct Place {
 /// What's kept of a conversation besides its events.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Meta {
-    place: Place,
+    vm: ThreadVm,
     provider: String,
     /// Claude Code's own session id, to resume it on the next turn.
     session: Option<String>,
@@ -302,7 +301,7 @@ impl ServerAgents {
         Ok(conv)
     }
 
-    fn new_conv(&self, place: Place, provider: &str) -> BoatResult<Arc<Mutex<Conv>>> {
+    fn new_conv(&self, vm: ThreadVm, provider: &str) -> BoatResult<Arc<Mutex<Conv>>> {
         let id = format!("{ID_PREFIX}{}", uuid::Uuid::new_v4());
         let dir = self.dir.join(&id);
         std::fs::create_dir_all(dir.join("work"))
@@ -311,7 +310,7 @@ impl ServerAgents {
             id: id.clone(),
             dir,
             meta: Meta {
-                place,
+                vm,
                 provider: provider.to_string(),
                 session: None,
             },
@@ -329,10 +328,10 @@ impl ServerAgents {
         Ok(conv)
     }
 
-    /// Start a turn: in `req.conversation_id`, or a new conversation for `place`.
+    /// Start a turn: in `req.conversation_id`, or a new conversation for `vm`.
     pub fn prompt(
         self: &Arc<Self>,
-        place: Place,
+        vm: ThreadVm,
         req: &PromptRequest,
     ) -> BoatResult<PromptResponse> {
         if !supports(req.provider) {
@@ -344,7 +343,7 @@ impl ServerAgents {
         }
         let conv = match req.conversation_id {
             Some(id) => self.conv(id)?,
-            None => self.new_conv(place, req.provider)?,
+            None => self.new_conv(vm, req.provider)?,
         };
         let mut c = ending(&conv)?;
         let prompt_id = format!("{}.{}", c.id, uuid::Uuid::new_v4().simple());
@@ -392,20 +391,16 @@ impl ServerAgents {
         req: &PromptRequest,
     ) -> std::result::Result<(), String> {
         let endpoint = self.endpoint().map_err(|e| e.to_string())?;
-        let place = c.meta.place.clone();
-        let token = endpoint.open(Session {
-            thread_id: place.thread_id.clone(),
-            sandbox_id: place.sandbox_id.clone(),
-            repo: place.repo.clone(),
-        });
-        let instructions = tools::repo_instructions(&self.boat, &place);
+        let vm = c.meta.vm.clone();
+        let token = endpoint.open(vm.clone());
+        let instructions = tools::repo_instructions(&self.boat, &vm);
         let launch = claude::Launch {
             model: req.model,
             effort: req.reasoning_effort,
             session: c.meta.session.as_deref(),
             mcp_url: endpoint.url(),
             mcp_token: &token,
-            system_prompt: claude::system_prompt(&place, &instructions),
+            system_prompt: claude::system_prompt(&vm, &instructions),
             work: &c.path("work"),
             config_dir: &self.dir.join("claude"),
             token: crate::secrets::claude_token().ok().flatten(),

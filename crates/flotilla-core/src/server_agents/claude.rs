@@ -3,7 +3,7 @@
 //! (`normalize`): a `prompt` event per turn, and a `response` event per reply of the agent's,
 //! with its text and its tool calls (each `use` with its `result` once it's back).
 
-use super::{Attachment, Place, images};
+use super::{Attachment, ThreadVm, images};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
@@ -102,8 +102,8 @@ pub fn command(l: &Launch) -> Command {
 }
 
 /// What the agent is told about where it works, then the repo's own instructions.
-pub fn system_prompt(place: &Place, instructions: &str) -> String {
-    let repo = place
+pub fn system_prompt(vm: &ThreadVm, instructions: &str) -> String {
+    let repo = vm
         .repo
         .as_deref()
         .map(|r| format!("~/{r}"))
