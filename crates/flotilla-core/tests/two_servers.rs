@@ -455,7 +455,11 @@ fn a_vm_made_while_the_list_is_read_isnt_called_gone() {
     let mut lives = std::collections::HashMap::new();
     let boat =
         BoatClient::with_base(BOX_KEY.into(), &base, &format!("{base}/provider-models")).unwrap();
-    let r = flotilla_core::sync::full_sync(&boat, &store, &mut lives).unwrap();
+    let route = flotilla_core::server_agents::Route {
+        boat: &boat,
+        server: flotilla_core::server_agents::shared(store.path().unwrap(), &boat),
+    };
+    let r = flotilla_core::sync::full_sync(&boat, &route, &store, &mut lives).unwrap();
     assert_eq!(r.expired, ["t-old"]);
     assert_eq!(
         store.thread("t-new").unwrap().unwrap().state,

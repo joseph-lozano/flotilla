@@ -765,59 +765,40 @@ impl Core {
     }
 
     pub fn full_sync(&mut self) -> Result<FullSyncReport> {
-        match self.server_agents() {
-            Some(server) => {
-                let route = crate::server_agents::Route {
-                    boat: &self.boat,
-                    server,
-                };
-                sync::full_sync_with(&self.boat, &route, &self.store, &mut self.live)
-            }
-            None => sync::full_sync(&self.boat, &self.store, &mut self.live),
-        }
+        let route = crate::server_agents::Route {
+            boat: &self.boat,
+            server: self.server_agents(),
+        };
+        sync::full_sync(&self.boat, &route, &self.store, &mut self.live)
     }
 
     pub fn poll(&mut self, thread_id: &str) -> Result<PollOutcome> {
-        let server = self.server_agents();
+        let route = crate::server_agents::Route {
+            boat: &self.boat,
+            server: self.server_agents(),
+        };
         let live = self.live.entry(thread_id.to_string()).or_default();
-        match server {
-            Some(server) => {
-                let route = crate::server_agents::Route {
-                    boat: &self.boat,
-                    server,
-                };
-                sync::poll_thread(&route, &self.store, thread_id, live)
-            }
-            None => sync::poll_thread(&self.boat, &self.store, thread_id, live),
-        }
+        sync::poll_thread(&route, &self.store, thread_id, live)
     }
 
-    /// The agents that run on this server (see [`crate::server_agents`]); none for a
-    /// database kept only in memory.
-    pub fn server_agents(&self) -> Option<std::sync::Arc<crate::server_agents::ServerAgents>> {
-        self.store
-            .path()
-            .map(|db| crate::server_agents::shared(db, &self.boat))
-    }
-
-    /// Whether this thread's agent runs on the server: its conversation does, or (for its
-    /// first prompt) agents on the server are on and its harness can run there.
-    fn agent_on_server(&self, _t: &Thread) -> bool {
-        // Every agent runs on the server; only a database kept in memory (tests) has no
-        // server agents, and talks to boat's agent API.
-        self.store.path().is_some()
+    /// The agents that run on this server (see [`crate::server_agents`]). A database kept
+    /// only in memory (a test's) keeps its agents' conversations in a scratch folder.
+    pub fn server_agents(&self) -> std::sync::Arc<crate::server_agents::ServerAgents> {
+        let db = self.store.path().map(Path::to_path_buf).unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join(format!("flotilla-memory-{}", std::process::id()))
+                .join("flotilla.db")
+        });
+        crate::server_agents::shared(&db, &self.boat)
     }
 
     /// The thread's conversation, if its agent can carry on in it: one on the server. One on
     /// boat (from before agents ran on the server) isn't carried over: the next prompt starts
     /// a new conversation on the server, and the thread's history stays as it was.
     fn conversation_here(&self, t: &Thread) -> Option<String> {
-        let c = t.conversation_id.clone()?;
-        if self.store.path().is_none() || crate::server_agents::owns(&c) {
-            Some(c)
-        } else {
-            None
-        }
+        t.conversation_id
+            .clone()
+            .filter(|c| crate::server_agents::owns(c))
     }
 
     fn thread(&self, id: &str) -> Result<Thread> {
@@ -1138,14 +1119,7 @@ impl Core {
                 self.wait_up(thread_id, READY_TIMEOUT)?;
             }
             // Without the wait, prompt straight away; a refusal still falls back to waiting.
-            self.prompt_with(
-                thread_id,
-                &req.prompt,
-                &req.attachments,
-                req.wait_ready || project.is_some(),
-                local,
-                By::Start,
-            )
+            self.prompt_with(thread_id, &req.prompt, &req.attachments, local, By::Start)
         })();
         // Only now can anything else be sent.
         let _ = self.store.set_start_stages(thread_id, None);
@@ -1722,7 +1696,6 @@ impl Core {
                 thread_id,
                 &first.text,
                 &first.attachments,
-                true,
                 Some(&first.id),
                 By::Start,
             );
@@ -1748,7 +1721,6 @@ impl Core {
                 thread_id,
                 &first.text,
                 &first.attachments,
-                true,
                 Some(&first.id),
                 By::Start,
             ) {
@@ -1806,7 +1778,7 @@ impl Core {
         } else if unasked && let Err(e) = may_go(&self.store, thread_id) {
             Err(e)
         } else if self.store.unsettled_turns(thread_id)?.is_empty() {
-            self.prompt_with(thread_id, text, files, true, local, By::of(unasked))
+            self.prompt_with(thread_id, text, files, local, By::of(unasked))
                 .map(Sent::Prompt)
         } else if !files.is_empty() {
             // A steer can't carry files.
@@ -1839,7 +1811,7 @@ impl Core {
         let result = if busy {
             Err(Error::Invalid(SCHEDULED_BUSY.into()))
         } else {
-            self.prompt_with(thread_id, text, &[], true, Some(local), By::User)
+            self.prompt_with(thread_id, text, &[], Some(local), By::User)
                 .map(Sent::Prompt)
         };
         if result.is_err() {
@@ -1920,7 +1892,7 @@ impl Core {
     /// Start a turn with the thread's locked settings. Returns the prompt id.
     /// Sending to an archived thread brings it back.
     pub fn prompt(&mut self, thread_id: &str, text: &str) -> Result<String> {
-        self.prompt_with(thread_id, text, &[], true, None, By::User)
+        self.prompt_with(thread_id, text, &[], None, By::User)
     }
 
     /// `by`: who it's from. A message the user didn't send (`By::Unasked`) is checked before
@@ -1930,7 +1902,6 @@ impl Core {
         thread_id: &str,
         text: &str,
         files: &[crate::attach::Attached],
-        check_up: bool,
         local: Option<&str>,
         by: By,
     ) -> Result<String> {
@@ -1979,15 +1950,10 @@ impl Core {
         // The agent's files (the `flotilla` command, the instructions) go in first when the VM
         // lacks what it should have now, so it waits for the VM even on a first prompt.
         let provision = crate::provision::needed(&self.store, thread_id);
-        // An agent on the server works in the VM through its tools: the VM must be up.
-        let on_server = self.agent_on_server(&t);
-        let mut t = if check_up || provision || on_server {
-            self.ensure_up(thread_id, by)?
-        } else {
-            t
-        };
+        // The agent works in the VM through its tools: the VM must be up.
+        let mut t = self.ensure_up(thread_id, by)?;
         let sandbox_id = Self::sandbox_id(&t)?;
-        let server = on_server.then(|| self.server_agents()).flatten();
+        let server = self.server_agents();
         let vm = crate::server_agents::ThreadVm {
             thread_id: thread_id.to_string(),
             sandbox_id: sandbox_id.clone(),
@@ -2029,10 +1995,7 @@ impl Core {
                 prompt: text,
                 attachments: &attachments,
             };
-            match &server {
-                Some(server) => server.prompt(vm.clone(), &req),
-                None => self.boat.prompt(&sandbox_id, &req),
-            }
+            server.prompt(vm.clone(), &req)
         };
         put_away(&self.store)?;
         // A turn started while the VM woke (a thread made for this prompt has none): it waits.
@@ -2093,24 +2056,16 @@ impl Core {
         unasked: bool,
     ) -> Result<Sent> {
         let t = self.thread(thread_id)?;
-        let sandbox_id = Self::sandbox_id(&t)?;
         let Some(conv) = self.conversation_here(&t) else {
             return self
-                .prompt_with(thread_id, text, &[], true, local, By::of(unasked))
+                .prompt_with(thread_id, text, &[], local, By::of(unasked))
                 .map(Sent::Prompt);
         };
         for _ in 0..10 {
             if unasked {
                 may_go(&self.store, thread_id)?;
             }
-            let steered = match self
-                .server_agents()
-                .filter(|_| crate::server_agents::owns(&conv))
-            {
-                Some(server) => server.steer(&conv, text),
-                None => self.boat.steer(&sandbox_id, &conv, text),
-            };
-            match steered {
+            match self.server_agents().steer(&conv, text) {
                 Ok(r) => {
                     self.store
                         .record_sent_prompt(thread_id, local, &r.prompt_id, "steer", text)?;
@@ -2126,7 +2081,7 @@ impl Core {
                 }
                 Err(e) if e.is("no_running_turn") => {
                     return self
-                        .prompt_with(thread_id, text, &[], true, local, By::of(unasked))
+                        .prompt_with(thread_id, text, &[], local, By::of(unasked))
                         .map(Sent::Prompt);
                 }
                 Err(e) => return Err(e.into()),
@@ -2144,13 +2099,7 @@ impl Core {
         let Some(conv) = self.conversation_here(&t) else {
             return Ok(());
         };
-        match self
-            .server_agents()
-            .filter(|_| crate::server_agents::owns(&conv))
-        {
-            Some(server) => server.interrupt(&conv)?,
-            None => self.boat.interrupt(&Self::sandbox_id(&t)?, &conv)?,
-        }
+        self.server_agents().interrupt(&conv)?;
         Ok(())
     }
 
