@@ -13,7 +13,7 @@ pub struct ScheduleSpec {
     pub prompt: String,
     pub target: Target,
     pub when: When,
-    /// The IANA time zone its times are in, the device's that set it (`Europe/Paris`).
+    /// The IANA time zone its times are in, the client's that set it (`Europe/Paris`).
     pub zone: String,
 }
 
@@ -107,7 +107,7 @@ pub struct Schedule {
     pub last: Option<Run>,
     /// How many runs it has made.
     pub runs: u32,
-    /// The device that set it up (its name).
+    /// The client that set it up (its name).
     pub from: String,
     pub created_ms: i64,
     pub updated_ms: i64,

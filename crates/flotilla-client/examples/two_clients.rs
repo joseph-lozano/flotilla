@@ -3,7 +3,7 @@
 //!
 //!     cargo run -p flotilla-client --example two_clients -- unix:/path/to/server.sock <thread-prefix> [--watch]
 //!
-//! Over TCP, `FLOTILLA_TOKEN` is a paired device's token.
+//! Over TCP, `FLOTILLA_TOKEN` is a paired client's token.
 
 use flotilla_client::{Client, Info, Target};
 use flotilla_proto::{Activity, ClientMsg, Request, ServerMsg, Sidebar, View, ViewKey};

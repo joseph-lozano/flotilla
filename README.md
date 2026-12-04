@@ -78,9 +78,9 @@ Services appear in the **Preview** menu with their state, output and Restart, an
 
 <p align="center"><img src="docs/images/services.png" width="720" alt="Services in the Preview menu"></p>
 
-### Other agents can use it
+### Assistants can use it
 
-Claude Code, OpenClaw, Hermes Agent and other assistants can start threads, follow them and answer their agents' questions through `flotilla mcp`, an MCP server, as an agent device that can't delete, merge or change settings:
+Claude Code, OpenClaw, Hermes Agent and other assistants can start threads, follow them and answer their agents' questions through `flotilla mcp`, an MCP server, as an assistant that can't delete, merge or change settings:
 
 ```sh
 claude mcp add flotilla -- flotilla mcp
@@ -166,14 +166,14 @@ Then press ⌘N and tell an agent what to do. [Getting started](https://usefloti
 On your computer. Your boat.dev key is in the Keychain (on Linux, in a file only you can read), and your threads' history is in a local database. If you use a server, both live on it instead, with the files you attach and the skills you add.
 
 **Can I use it from more than one Mac, or my iPhone?**
-Yes. Agents keep working in their VMs with your laptop shut. To keep the rest going too (hand-offs between agents, schedules, setup, notifications, your iPhone), run Flotilla's server on a machine that's always on, like a Linux box, and pair your devices with it. With [the `flotilla` command](#get-started) there:
+Yes. Agents keep working in their VMs with your laptop shut. To keep the rest going too (hand-offs between agents, schedules, setup, notifications, your iPhone), run Flotilla's server on a machine that's always on, like a Linux box, and pair your clients with it. With [the `flotilla` command](#get-started) there:
 
 ```sh
 flotilla setup --tailscale-serve
 flotilla service install
 ```
 
-[Run a server](https://useflotilla.com/docs/main/server.html) covers pairing, devices, Tailscale, Caddy, Docker and moving your Mac's threads over.
+[Run a server](https://useflotilla.com/docs/main/server.html) covers pairing, clients, Tailscale, Caddy, Docker and moving your Mac's threads over.
 
 **What does it cost?**
 Flotilla itself costs nothing. boat.dev bills VM time, and your model providers bill tokens, as they would anyway. Idle VMs stop on their own, so a quiet thread costs nothing.
@@ -187,4 +187,4 @@ Flotilla is free and open source, under the [MIT License](LICENSE).
 
 ## Acknowledgements
 
-Flotilla is inspired by [T3 Code](https://github.com/pingdotgg/t3code) from [Theo](https://t3.gg). Much of Flotilla was built by pointing my coding agents at the T3 Code repo. The new-thread page, the small touches in a thread, and the way the server pairs devices and talks to them all started there. Thank you.
+Flotilla is inspired by [T3 Code](https://github.com/pingdotgg/t3code) from [Theo](https://t3.gg). Much of Flotilla was built by pointing my coding agents at the T3 Code repo. The new-thread page, the small touches in a thread, and the way the server pairs clients and talks to them all started there. Thank you.

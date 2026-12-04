@@ -1,16 +1,16 @@
-//! The devices paired with a server, and the one-time codes that pair them (plan §4).
+//! The clients paired with a server, and the one-time codes that pair them (plan §4).
 //!
 //! - **Codes** are 12 characters from an alphabet with nothing to misread (no 0/O, 1/I), about
 //!   60 bits, valid for 5 minutes by default and used once. Only their hash is kept. A code is
 //!   spent by one `UPDATE … RETURNING` that also checks it's unused, unrevoked and unexpired,
-//!   in the same transaction as the device it makes, so two tries with one code can't both
+//!   in the same transaction as the client it makes, so two tries with one code can't both
 //!   pair, and a failed pairing doesn't spend it.
-//! - **Device tokens** are `fdt_<device id>_<secret>`: the id says which row to read, and the
+//! - **Client tokens** are `fdt_<client id>_<secret>`: the id says which row to read, and the
 //!   whole token's SHA-256 is compared with the row's in constant time. 256 random bits, so
-//!   the hash can't be worked back. A device unseen for 90 days lapses (each connection moves
+//!   the hash can't be worked back. A client unseen for 90 days lapses (each connection moves
 //!   that on); revoking one deletes its row.
 //!
-//! The server checks tokens; `flotilla pair` and `flotilla devices` write here directly, so they
+//! The server checks tokens; `flotilla pair` and `flotilla clients` write here directly, so they
 //! work even when the server doesn't answer.
 
 use crate::error::{Error, Result};
@@ -25,12 +25,12 @@ pub use flotilla_proto::pair::{CODE_ALPHABET, CODE_LEN, display_code, normalize_
 /// How long a code works, unless asked otherwise, and the longest it may.
 pub const CODE_TTL: Duration = Duration::from_secs(5 * 60);
 pub const CODE_TTL_MAX: Duration = Duration::from_secs(24 * 60 * 60);
-/// Unused codes at once: a paired device can't fill the table.
+/// Unused codes at once: a paired client can't fill the table.
 const OPEN_CODES_MAX: usize = 20;
-/// A device not seen for this long lapses.
+/// A client not seen for this long lapses.
 pub const LAPSE_AFTER: Duration = Duration::from_secs(90 * 24 * 60 * 60);
-pub use flotilla_model::devices::{TOKEN_PREFIX, token_device};
-/// The longest device name and platform kept.
+pub use flotilla_model::clients::{TOKEN_PREFIX, token_client};
+/// The longest client name and platform kept.
 const NAME_MAX: usize = 64;
 
 /// A code just made: the only time the code itself is seen.
@@ -58,12 +58,12 @@ pub struct OpenCode {
     pub made_by: String,
     pub created_ms: i64,
     pub expires_ms: i64,
-    /// What the device it pairs may do, at most.
+    /// What the client it pairs may do, at most.
     pub scope: Scope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Device {
+pub struct Client {
     pub id: String,
     pub name: String,
     pub platform: String,
@@ -73,10 +73,10 @@ pub struct Device {
     pub scope: Scope,
 }
 
-/// A device just paired, and its token: the only time the token is seen.
+/// A client just paired, and its token: the only time the token is seen.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Paired {
-    pub device: String,
+    pub client: String,
     pub token: String,
     pub scope: Scope,
 }
@@ -84,7 +84,7 @@ pub struct Paired {
 impl std::fmt::Debug for Paired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Paired")
-            .field("device", &self.device)
+            .field("client", &self.client)
             .field("scope", &self.scope)
             .finish_non_exhaustive()
     }
@@ -98,7 +98,7 @@ pub enum PairError {
     Used,
     Expired,
     Revoked,
-    /// The device's name or platform won't do.
+    /// The client's name or platform won't do.
     Invalid(String),
     Db(String),
 }
@@ -114,9 +114,9 @@ impl std::fmt::Display for PairError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PairError::Wrong => f.write_str("That pairing code isn't right"),
-            PairError::Used => f.write_str("That pairing code was already used. Make a new one: Add device in Settings on a paired device, or `flotilla pair` on the server"),
-            PairError::Expired => f.write_str("That pairing code has expired. Make a new one: Add device in Settings on a paired device, or `flotilla pair` on the server"),
-            PairError::Revoked => f.write_str("That pairing code was revoked. Make a new one: Add device in Settings on a paired device, or `flotilla pair` on the server"),
+            PairError::Used => f.write_str("That pairing code was already used. Make a new one: Add client in Settings on a paired client, or `flotilla pair` on the server"),
+            PairError::Expired => f.write_str("That pairing code has expired. Make a new one: Add client in Settings on a paired client, or `flotilla pair` on the server"),
+            PairError::Revoked => f.write_str("That pairing code was revoked. Make a new one: Add client in Settings on a paired client, or `flotilla pair` on the server"),
             PairError::Invalid(why) => f.write_str(why),
             PairError::Db(e) => write!(f, "The server couldn't pair: {e}"),
         }
@@ -126,7 +126,7 @@ impl std::fmt::Display for PairError {
 /// Why a token wasn't taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthError {
-    /// Not a token, no such device (revoked), or the wrong secret.
+    /// Not a token, no such client (revoked), or the wrong secret.
     Unknown,
     /// Not seen for 90 days: it's gone now.
     Lapsed,
@@ -136,21 +136,21 @@ pub enum AuthError {
 impl std::fmt::Display for AuthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AuthError::Unknown => f.write_str("This device isn't paired with this server"),
+            AuthError::Unknown => f.write_str("This client isn't paired with this server"),
             AuthError::Lapsed => f.write_str(
-                "This device hadn't connected for 90 days, so the server forgot it: pair it again",
+                "This client hadn't connected for 90 days, so the server forgot it: pair it again",
             ),
-            AuthError::Db(e) => write!(f, "The server couldn't check this device: {e}"),
+            AuthError::Db(e) => write!(f, "The server couldn't check this client: {e}"),
         }
     }
 }
 
-/// Held while a device is revoked from outside the server (`flotilla devices revoke`), and
-/// while a rebuild reads the devices, moves the database aside and carries them into the new
+/// Held while a client is revoked from outside the server (`flotilla clients revoke`), and
+/// while a rebuild reads the clients, moves the database aside and carries them into the new
 /// one ([`Store::backup`]), so a revoke can't land in between and be undone. The OS's lock
 /// (`flock`) on a file beside the database: it goes when the holder does.
-/// Where a device remote MCP's OAuth made for a code not swapped yet is noted (kv
-/// `<this><device id>`, when it was made): carried by a rebuild with the devices, so it's still
+/// Where a client remote MCP's OAuth made for a code not swapped yet is noted (kv
+/// `<this><client id>`, when it was made): carried by a rebuild with the clients, so it's still
 /// revoked if its sign-in isn't finished.
 pub const SIGN_IN_PENDING: &str = "mcp:pending:";
 
@@ -159,6 +159,8 @@ pub fn hold(db: &std::path::Path) -> Result<std::fs::File> {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_else(|| "flotilla.db".into());
+    // `devices`: its name from before clients were called that, so an older `flotilla` and
+    // a newer one take the same lock.
     name.push(".devices.lock");
     if let Some(dir) = db.parent() {
         std::fs::create_dir_all(dir)?;
@@ -205,7 +207,7 @@ fn clean(s: &str, what: &str) -> std::result::Result<String, PairError> {
         .trim()
         .to_string();
     if s.is_empty() {
-        return Err(PairError::Invalid(format!("Say the device's {what}")));
+        return Err(PairError::Invalid(format!("Say the client's {what}")));
     }
     Ok(crate::util::truncate_chars(&s, NAME_MAX))
 }
@@ -220,13 +222,13 @@ fn db(e: impl std::fmt::Display) -> String {
 
 impl Store {
     /// Make a pairing code that works for `ttl` (at most a day). `made_by`: `cli`, `server` or
-    /// the device that asked.
+    /// the client that asked.
     pub fn mint_code(&self, ttl: Duration, made_by: &str, now_ms: i64) -> Result<Code> {
         self.mint_code_as(ttl, made_by, Scope::Full, now_ms)
     }
 
-    /// [`mint_code`](Store::mint_code) for a device that may do no more than `scope`
-    /// (`flotilla pair --agent`).
+    /// [`mint_code`](Store::mint_code) for a client that may do no more than `scope`
+    /// (`flotilla pair --assistant`).
     pub fn mint_code_as(
         &self,
         ttl: Duration,
@@ -308,9 +310,9 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Spend `code` on a new device. Only one try with a code can win; a try that fails spends
+    /// Spend `code` on a new client. Only one try with a code can win; a try that fails spends
     /// nothing.
-    pub fn pair_device(
+    pub fn pair_client(
         &self,
         code: &str,
         name: &str,
@@ -318,12 +320,12 @@ impl Store {
         ip: Option<&str>,
         now_ms: i64,
     ) -> std::result::Result<Paired, PairError> {
-        self.pair_device_as(code, name, platform, Scope::Full, ip, now_ms)
+        self.pair_client_as(code, name, platform, Scope::Full, ip, now_ms)
     }
 
-    /// [`pair_device`](Store::pair_device), the device asking for no more than `asked`: it may
+    /// [`pair_client`](Store::pair_client), the client asking for no more than `asked`: it may
     /// do the narrower of that and what the code allows.
-    pub fn pair_device_as(
+    pub fn pair_client_as(
         &self,
         code: &str,
         name: &str,
@@ -332,15 +334,15 @@ impl Store {
         ip: Option<&str>,
         now_ms: i64,
     ) -> std::result::Result<Paired, PairError> {
-        self.pair_device_noting(code, name, platform, asked, ip, now_ms, None)
+        self.pair_client_noting(code, name, platform, asked, ip, now_ms, None)
     }
 
-    /// [`pair_device_as`](Store::pair_device_as), noting the new device under `note` (kv
-    /// `<note><device id>`, when it was made) in the same write: one a sign-in made before its
+    /// [`pair_client_as`](Store::pair_client_as), noting the new client under `note` (kv
+    /// `<note><client id>`, when it was made) in the same write: one a sign-in made before its
     /// client has the token, so it's found (and revoked) however the sign-in ends, a crash
     /// included.
     #[allow(clippy::too_many_arguments)]
-    pub fn pair_device_noting(
+    pub fn pair_client_noting(
         &self,
         code: &str,
         name: &str,
@@ -382,45 +384,45 @@ impl Store {
                 Some(_) => PairError::Expired,
             });
         };
-        let (device, token) = new_token().map_err(db).map_err(PairError::Db)?;
+        let (client, token) = new_token().map_err(db).map_err(PairError::Db)?;
         let scope = Scope::parse(&allowed).narrowest(asked);
         tx.execute(
-            "INSERT INTO devices (id, token_hash, name, platform, created_ms, last_seen_ms, last_ip, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
-            params![device, sha256_hex(&token), name, platform, now_ms, ip, scope.as_str()],
+            "INSERT INTO clients (id, token_hash, name, platform, created_ms, last_seen_ms, last_ip, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+            params![client, sha256_hex(&token), name, platform, now_ms, ip, scope.as_str()],
         )
         .map_err(db)
         .map_err(PairError::Db)?;
         tx.execute(
-            "UPDATE pairing_codes SET device_id=?1 WHERE id=?2",
-            params![device, code_id],
+            "UPDATE pairing_codes SET client_id=?1 WHERE id=?2",
+            params![client, code_id],
         )
         .map_err(db)
         .map_err(PairError::Db)?;
         if let Some(note) = note {
             tx.execute(
                 "INSERT INTO kv (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-                params![format!("{note}{device}"), now_ms.to_string(), crate::util::now_iso()],
+                params![format!("{note}{client}"), now_ms.to_string(), crate::util::now_iso()],
             )
             .map_err(db)
             .map_err(PairError::Db)?;
         }
         tx.commit().map_err(db).map_err(PairError::Db)?;
         Ok(Paired {
-            device,
+            client,
             token,
             scope,
         })
     }
 
-    /// The sign-in that made device `id` (noted under `note`, as [`pair_device_noting`]
-    /// noted it) finished: the note goes, in one write with checking the device is still
+    /// The sign-in that made client `id` (noted under `note`, as [`pair_client_noting`]
+    /// noted it) finished: the note goes, in one write with checking the client is still
     /// paired, so a revoke that got there first wins. Whether it is.
     ///
-    /// [`pair_device_noting`]: Store::pair_device_noting
+    /// [`pair_client_noting`]: Store::pair_client_noting
     pub fn settle_noted(&self, note: &str, id: &str) -> Result<bool> {
         let tx = self.write()?;
         let paired = tx
-            .query_row("SELECT 1 FROM devices WHERE id=?1", [id], |_| Ok(()))
+            .query_row("SELECT 1 FROM clients WHERE id=?1", [id], |_| Ok(()))
             .optional()?
             .is_some();
         tx.execute("DELETE FROM kv WHERE key=?1", [format!("{note}{id}")])?;
@@ -428,9 +430,9 @@ impl Store {
         Ok(paired)
     }
 
-    /// Revoke device `id` if it's still noted under `note` (a sign-in that didn't finish), and
+    /// Revoke client `id` if it's still noted under `note` (a sign-in that didn't finish), and
     /// only if noted at or before `before_ms` when that's given, in one write with forgetting
-    /// the note: a sign-in that finished meanwhile keeps its device. Whether it was revoked.
+    /// the note: a sign-in that finished meanwhile keeps its client. Whether it was revoked.
     pub fn revoke_noted(&self, note: &str, id: &str, before_ms: Option<i64>) -> Result<bool> {
         let key = format!("{note}{id}");
         let tx = self.write()?;
@@ -444,109 +446,109 @@ impl Store {
         if !at.is_some_and(|v| before_ms.is_none_or(|b| v.parse::<i64>().is_ok_and(|at| at <= b))) {
             return Ok(false);
         }
-        tx.execute("DELETE FROM devices WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM clients WHERE id=?1", [id])?;
         tx.execute("DELETE FROM kv WHERE key=?1", [&key])?;
         tx.commit()?;
         Ok(true)
     }
 
-    /// The device a token is, if it's still paired: seen now, from `ip`.
+    /// The client a token is, if it's still paired: seen now, from `ip`.
     pub fn authenticate(
         &self,
         token: &str,
         ip: Option<&str>,
         now_ms: i64,
-    ) -> std::result::Result<Device, AuthError> {
-        let Some(id) = token_device(token) else {
+    ) -> std::result::Result<Client, AuthError> {
+        let Some(id) = token_client(token) else {
             return Err(AuthError::Unknown);
         };
-        let row: Option<(String, Device)> = self
+        let row: Option<(String, Client)> = self
             .conn()
-            .query_row("SELECT token_hash, id, name, platform, created_ms, last_seen_ms, last_ip, scope FROM devices WHERE id=?1", [id], |r| Ok((r.get(0)?, device_row(r, 1)?)))
+            .query_row("SELECT token_hash, id, name, platform, created_ms, last_seen_ms, last_ip, scope FROM clients WHERE id=?1", [id], |r| Ok((r.get(0)?, client_row(r, 1)?)))
             .optional()
             .map_err(|e| AuthError::Db(e.to_string()))?;
-        let Some((hash, mut device)) = row else {
+        let Some((hash, mut client)) = row else {
             return Err(AuthError::Unknown);
         };
         if !same(&sha256_hex(token), &hash) {
             return Err(AuthError::Unknown);
         }
-        if device.last_seen_ms + lapse_ms() < now_ms {
-            let _ = self.conn().execute("DELETE FROM devices WHERE id=?1", [id]);
+        if client.last_seen_ms + lapse_ms() < now_ms {
+            let _ = self.conn().execute("DELETE FROM clients WHERE id=?1", [id]);
             return Err(AuthError::Lapsed);
         }
         self.conn()
             .execute(
-                "UPDATE devices SET last_seen_ms=?1, last_ip=COALESCE(?2, last_ip) WHERE id=?3",
+                "UPDATE clients SET last_seen_ms=?1, last_ip=COALESCE(?2, last_ip) WHERE id=?3",
                 params![now_ms, ip, id],
             )
             .map_err(|e| AuthError::Db(e.to_string()))?;
-        device.last_seen_ms = now_ms;
+        client.last_seen_ms = now_ms;
         if ip.is_some() {
-            device.last_ip = ip.map(str::to_string);
+            client.last_ip = ip.map(str::to_string);
         }
-        Ok(device)
+        Ok(client)
     }
 
-    /// Every paired device, most recently seen first. Lapsed ones are forgotten here.
-    pub fn devices(&self, now_ms: i64) -> Result<Vec<Device>> {
+    /// Every paired client, most recently seen first. Lapsed ones are forgotten here.
+    pub fn clients(&self, now_ms: i64) -> Result<Vec<Client>> {
         self.conn().execute(
-            "DELETE FROM devices WHERE last_seen_ms < ?1",
+            "DELETE FROM clients WHERE last_seen_ms < ?1",
             [now_ms - lapse_ms()],
         )?;
-        let mut st = self.conn().prepare("SELECT id, name, platform, created_ms, last_seen_ms, last_ip, scope FROM devices ORDER BY last_seen_ms DESC, id")?;
-        let rows = st.query_map([], |r| device_row(r, 0))?;
+        let mut st = self.conn().prepare("SELECT id, name, platform, created_ms, last_seen_ms, last_ip, scope FROM clients ORDER BY last_seen_ms DESC, id")?;
+        let rows = st.query_map([], |r| client_row(r, 0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Each device's id and when it was last seen, cheaply, to notice changes made elsewhere.
-    pub fn device_marks(&self) -> Result<Vec<(String, i64)>> {
+    /// Each client's id and when it was last seen, cheaply, to notice changes made elsewhere.
+    pub fn client_marks(&self) -> Result<Vec<(String, i64)>> {
         let mut st = self
             .conn()
-            .prepare("SELECT id, last_seen_ms FROM devices ORDER BY id")?;
+            .prepare("SELECT id, last_seen_ms FROM clients ORDER BY id")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Whether `id` is (still) paired.
-    pub fn device_paired(&self, id: &str) -> Result<bool> {
+    pub fn client_paired(&self, id: &str) -> Result<bool> {
         Ok(self
             .conn()
-            .query_row("SELECT 1 FROM devices WHERE id=?1", [id], |_| Ok(()))
+            .query_row("SELECT 1 FROM clients WHERE id=?1", [id], |_| Ok(()))
             .optional()?
             .is_some())
     }
 
     /// Seen now (it's connected).
-    pub fn touch_device(&self, id: &str, now_ms: i64) -> Result<()> {
+    pub fn touch_client(&self, id: &str, now_ms: i64) -> Result<()> {
         self.conn().execute(
-            "UPDATE devices SET last_seen_ms=MAX(last_seen_ms, ?1) WHERE id=?2",
+            "UPDATE clients SET last_seen_ms=MAX(last_seen_ms, ?1) WHERE id=?2",
             params![now_ms, id],
         )?;
         Ok(())
     }
 
-    /// Name a device (cleaned as a pairing's name is). False if there's no such device.
-    pub fn rename_device(&self, id: &str, name: &str) -> Result<bool> {
+    /// Name a client (cleaned as a pairing's name is). False if there's no such client.
+    pub fn rename_client(&self, id: &str, name: &str) -> Result<bool> {
         let name = clean(name, "name").map_err(|e| Error::Invalid(e.to_string()))?;
         Ok(self.conn().execute(
-            "UPDATE devices SET name=?1 WHERE id=?2",
+            "UPDATE clients SET name=?1 WHERE id=?2",
             params![name, id.trim()],
         )? > 0)
     }
 
-    /// Forget a device: its token stops working. False if there was no such device.
-    pub fn revoke_device(&self, id: &str) -> Result<bool> {
+    /// Forget a client: its token stops working. False if there was no such client.
+    pub fn revoke_client(&self, id: &str) -> Result<bool> {
         Ok(self
             .conn()
-            .execute("DELETE FROM devices WHERE id=?1", [id.trim()])?
+            .execute("DELETE FROM clients WHERE id=?1", [id.trim()])?
             > 0)
     }
 }
 
-/// A device from its columns, from `at` on: id, name, platform, created, last seen, IP, scope.
-fn device_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Device> {
-    Ok(Device {
+/// A client from its columns, from `at` on: id, name, platform, created, last seen, IP, scope.
+fn client_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Client> {
+    Ok(Client {
         id: r.get(at)?,
         name: r.get(at + 1)?,
         platform: r.get(at + 2)?,
@@ -557,13 +559,13 @@ fn device_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Device> {
     })
 }
 
-/// A new device's id and token.
+/// A new client's id and token.
 fn new_token() -> Result<(String, String)> {
     use base64::Engine;
     let id = hex(&random::<8>()?);
     let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random::<32>()?);
     let token = format!("{TOKEN_PREFIX}{id}_{secret}");
-    debug_assert_eq!(token_device(&token), Some(id.as_str()));
+    debug_assert_eq!(token_client(&token), Some(id.as_str()));
     Ok((id, token))
 }
 
@@ -577,25 +579,27 @@ mod tests {
         Store::open_in_memory().unwrap()
     }
 
-    /// A sign-in's device is noted in the write that makes it; then either its client gets the
+    /// A sign-in's client is noted in the write that makes it; then either its client gets the
     /// token (the note goes while it's still paired) or it's revoked (only while it's still
     /// noted, and only once its time is up), whichever comes first: never both.
     #[test]
-    fn a_sign_ins_device_is_settled_or_revoked_never_both() {
+    fn a_sign_ins_client_is_settled_or_revoked_never_both() {
         let s = store();
         let pair = |s: &Store| {
-            let c = s.mint_code_as(CODE_TTL, "cli", Scope::Agent, NOW).unwrap();
-            s.pair_device_noting(
+            let c = s
+                .mint_code_as(CODE_TTL, "cli", Scope::Assistant, NOW)
+                .unwrap();
+            s.pair_client_noting(
                 &c.code,
                 "Grok",
                 "mcp",
-                Scope::Agent,
+                Scope::Assistant,
                 None,
                 NOW,
                 Some("note:"),
             )
             .unwrap()
-            .device
+            .client
         };
         let noted = |s: &Store, d: &str| s.kv_get(&format!("note:{d}")).unwrap();
         // Settled first: a revoke after leaves it.
@@ -603,7 +607,7 @@ mod tests {
         assert_eq!(noted(&s, &first).as_deref(), Some(NOW.to_string().as_str()));
         assert!(s.settle_noted("note:", &first).unwrap());
         assert!(!s.revoke_noted("note:", &first, None).unwrap());
-        assert!(s.device_paired(&first).unwrap() && noted(&s, &first).is_none());
+        assert!(s.client_paired(&first).unwrap() && noted(&s, &first).is_none());
         // Revoked first (not before its time): settling after gives no token.
         let second = pair(&s);
         assert!(
@@ -612,27 +616,29 @@ mod tests {
         );
         assert!(s.revoke_noted("note:", &second, Some(NOW)).unwrap());
         assert!(!s.settle_noted("note:", &second).unwrap());
-        assert!(!s.device_paired(&second).unwrap() && noted(&s, &second).is_none());
+        assert!(!s.client_paired(&second).unwrap() && noted(&s, &second).is_none());
         // A pairing that fails notes nothing; one made without a note isn't revoked as noted.
         assert!(
-            s.pair_device_noting(
+            s.pair_client_noting(
                 "ABCD-EFGH-JKMN",
                 "Grok",
                 "mcp",
-                Scope::Agent,
+                Scope::Assistant,
                 None,
                 NOW,
                 Some("note:")
             )
             .is_err()
         );
-        let c = s.mint_code_as(CODE_TTL, "cli", Scope::Agent, NOW).unwrap();
+        let c = s
+            .mint_code_as(CODE_TTL, "cli", Scope::Assistant, NOW)
+            .unwrap();
         let plain = s
-            .pair_device_as(&c.code, "Claude Code", "macos", Scope::Agent, None, NOW)
+            .pair_client_as(&c.code, "Claude Code", "macos", Scope::Assistant, None, NOW)
             .unwrap()
-            .device;
+            .client;
         assert!(
-            !s.revoke_noted("note:", &plain, None).unwrap() && s.device_paired(&plain).unwrap()
+            !s.revoke_noted("note:", &plain, None).unwrap() && s.client_paired(&plain).unwrap()
         );
         assert_eq!(s.kv_with_prefix("note:").unwrap().len(), 0);
     }
@@ -680,7 +686,7 @@ mod tests {
         let s = store();
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         let paired = s
-            .pair_device(
+            .pair_client(
                 &display_code(&c.code),
                 "My MacBook",
                 "macos",
@@ -688,26 +694,26 @@ mod tests {
                 NOW + 1,
             )
             .unwrap();
-        assert_eq!(token_device(&paired.token), Some(paired.device.as_str()));
+        assert_eq!(token_client(&paired.token), Some(paired.client.as_str()));
         assert!(!format!("{paired:?}").contains(&paired.token));
         assert_eq!(
-            s.pair_device(&c.code, "Another", "macos", None, NOW + 2),
+            s.pair_client(&c.code, "Another", "macos", None, NOW + 2),
             Err(PairError::Used)
         );
-        let devices = s.devices(NOW + 3).unwrap();
-        assert_eq!(devices.len(), 1);
+        let clients = s.clients(NOW + 3).unwrap();
+        assert_eq!(clients.len(), 1);
         assert_eq!(
             (
-                devices[0].name.as_str(),
-                devices[0].platform.as_str(),
-                devices[0].last_ip.as_deref()
+                clients[0].name.as_str(),
+                clients[0].platform.as_str(),
+                clients[0].last_ip.as_deref()
             ),
             ("My MacBook", "macos", Some("100.64.0.2"))
         );
         // The token's hash, never the token.
         let stored: String = s
             .conn()
-            .query_row("SELECT token_hash FROM devices", [], |r| r.get(0))
+            .query_row("SELECT token_hash FROM clients", [], |r| r.get(0))
             .unwrap();
         assert_eq!(stored, sha256_hex(&paired.token));
         assert!(s.unused_codes().unwrap().is_empty());
@@ -718,7 +724,7 @@ mod tests {
         let s = store();
         let c = s.mint_code(Duration::from_secs(60), "cli", NOW).unwrap();
         assert_eq!(
-            s.pair_device(&c.code, "x", "macos", None, NOW + 60_000),
+            s.pair_client(&c.code, "x", "macos", None, NOW + 60_000),
             Err(PairError::Expired)
         );
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
@@ -734,33 +740,33 @@ mod tests {
         assert!(s.revoke_code(&c.id, NOW).unwrap());
         assert!(!s.revoke_code(&c.id, NOW).unwrap());
         assert_eq!(
-            s.pair_device(&c.code, "x", "macos", None, NOW + 1),
+            s.pair_client(&c.code, "x", "macos", None, NOW + 1),
             Err(PairError::Revoked)
         );
         // Revoked by the code itself.
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         assert!(s.revoke_code(&display_code(&c.code), NOW).unwrap());
         assert_eq!(
-            s.pair_device(&c.code, "x", "macos", None, NOW + 1),
+            s.pair_client(&c.code, "x", "macos", None, NOW + 1),
             Err(PairError::Revoked)
         );
         assert_eq!(
-            s.pair_device("ABCDEFGHJKMN", "x", "macos", None, NOW),
+            s.pair_client("ABCDEFGHJKMN", "x", "macos", None, NOW),
             Err(PairError::Wrong)
         );
         assert_eq!(
-            s.pair_device("nonsense", "x", "macos", None, NOW),
+            s.pair_client("nonsense", "x", "macos", None, NOW),
             Err(PairError::Wrong)
         );
         assert!(PairError::Wrong.guessing() && !PairError::Used.guessing());
         // A bad name fails before the code is looked at, and doesn't spend it.
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         assert!(matches!(
-            s.pair_device(&c.code, " \n ", "macos", None, NOW),
+            s.pair_client(&c.code, " \n ", "macos", None, NOW),
             Err(PairError::Invalid(_))
         ));
-        assert!(s.pair_device(&c.code, "ok", "macos", None, NOW).is_ok());
-        assert_eq!(s.devices(NOW).unwrap().len(), 1);
+        assert!(s.pair_client(&c.code, "ok", "macos", None, NOW).is_ok());
+        assert_eq!(s.clients(NOW).unwrap().len(), 1);
     }
 
     #[test]
@@ -788,13 +794,13 @@ mod tests {
     fn tokens_are_checked_in_full_and_revoking_ends_them() {
         let s = store();
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
-        let p = s.pair_device(&c.code, "Mac", "macos", None, NOW).unwrap();
+        let p = s.pair_client(&c.code, "Mac", "macos", None, NOW).unwrap();
         let d = s
             .authenticate(&p.token, Some("127.0.0.1"), NOW + 5)
             .unwrap();
         assert_eq!(
             (d.id.as_str(), d.last_seen_ms, d.last_ip.as_deref()),
-            (p.device.as_str(), NOW + 5, Some("127.0.0.1"))
+            (p.client.as_str(), NOW + 5, Some("127.0.0.1"))
         );
         // One character off, the right id with another secret, nonsense: all unknown.
         let mut wrong = p.token.clone();
@@ -804,10 +810,10 @@ mod tests {
         let (_, other) = new_token().unwrap();
         let forged = format!(
             "{TOKEN_PREFIX}{}_{}",
-            p.device,
+            p.client,
             other.rsplit_once('_').map(|(_, s)| s).unwrap_or("")
         );
-        if token_device(&forged).is_some() {
+        if token_client(&forged).is_some() {
             assert_eq!(s.authenticate(&forged, None, NOW), Err(AuthError::Unknown));
         }
         for bad in [
@@ -823,104 +829,112 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(s.device_paired(&p.device).unwrap());
-        assert!(s.revoke_device(&p.device).unwrap());
-        assert!(!s.device_paired(&p.device).unwrap());
+        assert!(s.client_paired(&p.client).unwrap());
+        assert!(s.revoke_client(&p.client).unwrap());
+        assert!(!s.client_paired(&p.client).unwrap());
         assert_eq!(s.authenticate(&p.token, None, NOW), Err(AuthError::Unknown));
-        assert!(!s.revoke_device(&p.device).unwrap());
+        assert!(!s.revoke_client(&p.client).unwrap());
     }
 
     #[test]
-    fn a_device_can_be_renamed_and_its_name_is_cleaned_as_a_pairings_is() {
+    fn a_client_can_be_renamed_and_its_name_is_cleaned_as_a_pairings_is() {
         let s = store();
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
-        let p = s.pair_device(&c.code, "iPhone", "ios", None, NOW).unwrap();
+        let p = s.pair_client(&c.code, "iPhone", "ios", None, NOW).unwrap();
         let name = |s: &Store| {
-            s.devices(NOW)
+            s.clients(NOW)
                 .unwrap()
                 .into_iter()
-                .find(|d| d.id == p.device)
+                .find(|d| d.id == p.client)
                 .map(|d| d.name)
         };
-        assert!(s.rename_device(&p.device, "  Work\u{7}phone \n").unwrap());
+        assert!(s.rename_client(&p.client, "  Work\u{7}phone \n").unwrap());
         assert_eq!(name(&s).as_deref(), Some("Workphone"));
-        assert!(s.rename_device(&p.device, &"x".repeat(100)).unwrap());
+        assert!(s.rename_client(&p.client, &"x".repeat(100)).unwrap());
         assert_eq!(name(&s).map(|n| n.chars().count()), Some(NAME_MAX));
         // Nothing but spaces: refused, and the name stays.
         assert!(
-            matches!(s.rename_device(&p.device, " \t "), Err(Error::Invalid(e)) if e.contains("name"))
+            matches!(s.rename_client(&p.client, " \t "), Err(Error::Invalid(e)) if e.contains("name"))
         );
         assert_eq!(name(&s).map(|n| n.chars().count()), Some(NAME_MAX));
-        assert!(!s.rename_device("0123456789abcdef", "Other").unwrap());
+        assert!(!s.rename_client("0123456789abcdef", "Other").unwrap());
         // The token still works.
         assert!(s.authenticate(&p.token, None, NOW).is_ok());
     }
 
     #[test]
-    fn a_device_unseen_for_ninety_days_lapses_and_each_connection_moves_that_on() {
+    fn a_client_unseen_for_ninety_days_lapses_and_each_connection_moves_that_on() {
         let s = store();
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
-        let p = s.pair_device(&c.code, "Phone", "ios", None, NOW).unwrap();
+        let p = s.pair_client(&c.code, "Phone", "ios", None, NOW).unwrap();
         let day = 24 * 3600 * 1000;
         // Seen at day 80: good until day 170.
         assert!(s.authenticate(&p.token, None, NOW + 80 * day).is_ok());
         assert!(s.authenticate(&p.token, None, NOW + 169 * day).is_ok());
-        s.touch_device(&p.device, NOW + 200 * day).unwrap();
+        s.touch_client(&p.client, NOW + 200 * day).unwrap();
         assert_eq!(
             s.authenticate(&p.token, None, NOW + 291 * day),
             Err(AuthError::Lapsed)
         );
-        assert!(!s.device_paired(&p.device).unwrap());
-        // `devices` forgets lapsed ones too.
+        assert!(!s.client_paired(&p.client).unwrap());
+        // `clients` forgets lapsed ones too.
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
-        s.pair_device(&c.code, "Old", "linux", None, NOW).unwrap();
-        assert!(s.devices(NOW + 91 * day).unwrap().is_empty());
+        s.pair_client(&c.code, "Old", "linux", None, NOW).unwrap();
+        assert!(s.clients(NOW + 91 * day).unwrap().is_empty());
     }
 
     #[test]
-    fn a_device_may_do_the_narrower_of_what_its_code_allows_and_what_it_asked_for() {
+    fn a_client_may_do_the_narrower_of_what_its_code_allows_and_what_it_asked_for() {
         let s = store();
         let pair = |code_scope: Scope, asked: Scope| {
             let c = s.mint_code_as(CODE_TTL, "cli", code_scope, NOW).unwrap();
             let p = s
-                .pair_device_as(&c.code, "x", "macos", asked, None, NOW)
+                .pair_client_as(&c.code, "x", "macos", asked, None, NOW)
                 .unwrap();
             let d = s.authenticate(&p.token, None, NOW).unwrap();
             assert_eq!(d.scope, p.scope);
             p.scope
         };
         assert_eq!(pair(Scope::Full, Scope::Full), Scope::Full);
-        assert_eq!(pair(Scope::Full, Scope::Agent), Scope::Agent);
-        // An agent's code pairs an agent, whatever the device asks for.
-        assert_eq!(pair(Scope::Agent, Scope::Full), Scope::Agent);
-        assert_eq!(pair(Scope::Agent, Scope::Agent), Scope::Agent);
-        // `pair --list` says which codes are an agent's.
-        let c = s.mint_code_as(CODE_TTL, "cli", Scope::Agent, NOW).unwrap();
+        assert_eq!(pair(Scope::Full, Scope::Assistant), Scope::Assistant);
+        // An assistant's code pairs an assistant, whatever the client asks for.
+        assert_eq!(pair(Scope::Assistant, Scope::Full), Scope::Assistant);
+        assert_eq!(pair(Scope::Assistant, Scope::Assistant), Scope::Assistant);
+        // `pair --list` says which codes are an assistant's.
+        let c = s
+            .mint_code_as(CODE_TTL, "cli", Scope::Assistant, NOW)
+            .unwrap();
         assert!(
             s.unused_codes()
                 .unwrap()
                 .iter()
-                .any(|o| o.id == c.id && o.scope == Scope::Agent)
+                .any(|o| o.id == c.id && o.scope == Scope::Assistant)
         );
-        let listed = s.devices(NOW).unwrap();
-        assert_eq!(listed.iter().filter(|d| d.scope == Scope::Agent).count(), 3);
+        let listed = s.clients(NOW).unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|d| d.scope == Scope::Assistant)
+                .count(),
+            3
+        );
     }
 
     #[test]
-    fn device_names_are_cleaned() {
+    fn client_names_are_cleaned() {
         let s = store();
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         let long = "x".repeat(200);
-        s.pair_device(&c.code, &format!("  Mac\u{7}\n{long}"), "macos", None, NOW)
+        s.pair_client(&c.code, &format!("  Mac\u{7}\n{long}"), "macos", None, NOW)
             .unwrap();
-        let d = &s.devices(NOW).unwrap()[0];
+        let d = &s.clients(NOW).unwrap()[0];
         assert!(d.name.starts_with("Macx") && d.name.chars().count() == NAME_MAX);
     }
 
     #[test]
-    fn a_rebuild_keeps_the_paired_devices_and_the_servers_identity() {
+    fn a_rebuild_keeps_the_paired_clients_and_the_servers_identity() {
         let dir =
-            std::env::temp_dir().join(format!("flotilla-devices-rebuild-{}", std::process::id()));
+            std::env::temp_dir().join(format!("flotilla-clients-rebuild-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let db = dir.join("flotilla.db");
         let (token, agent) = {
@@ -929,26 +943,28 @@ mod tests {
             s.kv_set("server_url", "https://box.tail1.ts.net").unwrap();
             let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
             let mac = s
-                .pair_device(&c.code, "Mac", "macos", None, NOW)
+                .pair_client(&c.code, "Mac", "macos", None, NOW)
                 .unwrap()
                 .token;
-            let c = s.mint_code_as(CODE_TTL, "cli", Scope::Agent, NOW).unwrap();
+            let c = s
+                .mint_code_as(CODE_TTL, "cli", Scope::Assistant, NOW)
+                .unwrap();
             (
                 mac,
-                s.pair_device(&c.code, "Claude Code", "macos", None, NOW)
+                s.pair_client(&c.code, "Claude Code", "macos", None, NOW)
                     .unwrap()
                     .token,
             )
         };
         // A revoke from outside the server, under way as the rebuild starts: the rebuild
-        // waits for it, so it carries the devices as they are after it.
+        // waits for it, so it carries the clients as they are after it.
         let (a, _) = {
             let s = Store::open(&db).unwrap();
             let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
             let p = s
-                .pair_device(&c.code, "Revoked", "macos", None, NOW)
+                .pair_client(&c.code, "Revoked", "macos", None, NOW)
                 .unwrap();
-            (p.device, p.token)
+            (p.client, p.token)
         };
         let held = hold(&db).unwrap();
         let rebuild = std::thread::spawn({
@@ -960,11 +976,11 @@ mod tests {
             !rebuild.is_finished(),
             "the rebuild didn't wait for the revoke"
         );
-        assert!(Store::open(&db).unwrap().revoke_device(&a).unwrap());
+        assert!(Store::open(&db).unwrap().revoke_client(&a).unwrap());
         drop(held);
         let bak = rebuild.join().unwrap();
         assert!(bak.exists());
-        assert!(!Store::open(&db).unwrap().device_paired(&a).unwrap());
+        assert!(!Store::open(&db).unwrap().client_paired(&a).unwrap());
         let s = Store::open(&db).unwrap();
         assert_eq!(
             s.authenticate(&token, None, NOW + 1).unwrap().scope,
@@ -973,7 +989,7 @@ mod tests {
         // An agent stays one: a rebuild can't widen what it may do.
         assert_eq!(
             s.authenticate(&agent, None, NOW + 1).unwrap().scope,
-            Scope::Agent
+            Scope::Assistant
         );
         assert_eq!(s.kv_get("server_id").unwrap().as_deref(), Some("srv_kept"));
         assert_eq!(
@@ -988,26 +1004,28 @@ mod tests {
     #[test]
     fn a_rebuild_keeps_a_sign_in_pending() {
         let dir =
-            std::env::temp_dir().join(format!("flotilla-devices-pending-{}", std::process::id()));
+            std::env::temp_dir().join(format!("flotilla-clients-pending-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let db = dir.join("flotilla.db");
         let (pending, settled) = {
             let s = Store::open(&db).unwrap();
             let mut made = Vec::new();
             for _ in 0..2 {
-                let c = s.mint_code_as(CODE_TTL, "cli", Scope::Agent, NOW).unwrap();
+                let c = s
+                    .mint_code_as(CODE_TTL, "cli", Scope::Assistant, NOW)
+                    .unwrap();
                 made.push(
-                    s.pair_device_noting(
+                    s.pair_client_noting(
                         &c.code,
                         "Grok",
                         "mcp",
-                        Scope::Agent,
+                        Scope::Assistant,
                         None,
                         NOW,
                         Some(SIGN_IN_PENDING),
                     )
                     .unwrap()
-                    .device,
+                    .client,
                 );
             }
             assert!(s.settle_noted(SIGN_IN_PENDING, &made[1]).unwrap());
@@ -1023,10 +1041,10 @@ mod tests {
             s.revoke_noted(SIGN_IN_PENDING, &pending, Some(NOW))
                 .unwrap()
         );
-        assert!(!s.device_paired(&pending).unwrap());
+        assert!(!s.client_paired(&pending).unwrap());
         assert!(
             !s.revoke_noted(SIGN_IN_PENDING, &settled, None).unwrap()
-                && s.device_paired(&settled).unwrap()
+                && s.client_paired(&settled).unwrap()
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

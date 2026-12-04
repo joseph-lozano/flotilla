@@ -98,7 +98,7 @@ fetched with no cookies and no redirects followed:
   for a thread that isn't in the database. A link on a VM its thread has moved off (a fork
   labelled as it) is ended there the same way, since that VM may still serve it; making the
   same port public on the new VM ends it first (refused until boat confirms).
-- **Agents can't**: `Request::agent_refusal` names both requests (any duration), and the MCP
+- **Assistants can't**: `Request::assistant_refusal` names both requests (any duration), and the MCP
   tool's private link says when the owner made it public.
 - **Testing the end:** `FLOTILLA_DEBUG_PUBLIC_SECS=<n>` (10 or more) makes every timed choice
   last that many seconds on that server; it never lengthens one, and Until I stop it is never

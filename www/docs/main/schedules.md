@@ -29,7 +29,7 @@ A cron expression has five fields: minute, hour, day of the month, month and day
 Flotilla runs each schedule by these rules:
 
 - Runs are at least a day apart.
-- Times are in the time zone of the device that set the schedule, and stay on the clock across daylight saving changes. A device in another zone sees *times in* and the zone.
+- Times are in the time zone of the client that set the schedule, and stay on the clock across daylight saving changes. A client in another zone sees *times in* and the zone.
 - If a turn is running in the thread, the run waits until it ends.
 - A run never wakes an archived thread or one whose VM is gone. It pauses the schedule instead, and says why.
 - A run that needs a VM start (a new thread, or waking a stopped VM) goes only if boat.dev has at least 5 starts left this hour. Otherwise it doesn't run, and a repeating schedule waits for its next time.

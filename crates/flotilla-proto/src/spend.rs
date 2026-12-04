@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The agents' use, hour by hour (UTC) over the last 31 days, each hour's tokens priced. Each
-/// device adds the hours up into its own days (`flotilla_model::spend`).
+/// client adds the hours up into its own days (`flotilla_model::spend`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentUsage {
     /// Oldest first.

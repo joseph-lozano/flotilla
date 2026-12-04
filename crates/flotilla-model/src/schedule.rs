@@ -33,7 +33,7 @@ pub fn zone(name: &str) -> Result<TimeZone, String> {
     TimeZone::get(name).map_err(|_| format!("Unknown time zone: {name}"))
 }
 
-/// This device's zone's IANA name, if it has one (else UTC).
+/// This client's zone's IANA name, if it has one (else UTC).
 pub fn here() -> String {
     TimeZone::system().iana_name().unwrap_or("UTC").to_string()
 }
@@ -194,7 +194,7 @@ pub fn when_words(ms: i64, now_ms: i64, zone_name: &str) -> String {
     }
 }
 
-/// A schedule's timing and next run in words, the times in `here` (this device's zone):
+/// A schedule's timing and next run in words, the times in `here` (this client's zone):
 /// "Daily at 09:00 · next tomorrow 09:00", "Once · tomorrow 09:00", "Weekdays at 09:00 ·
 /// paused", "Once · sent today 09:00". A recurring time names its zone when it isn't `here`.
 pub fn summary(s: &flotilla_proto::Schedule, now_ms: i64, here: &str) -> String {

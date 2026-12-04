@@ -7,7 +7,7 @@ pub mod attach;
 pub mod blobs;
 pub mod boat;
 pub mod catalog;
-pub mod devices;
+pub mod clients;
 pub mod doctor;
 pub mod error;
 pub mod event;

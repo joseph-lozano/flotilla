@@ -22,7 +22,7 @@ use serde_json::Value;
 
 /// The WebSocket's path.
 pub const WS_PATH: &str = "/v1/ws";
-/// Where a device swaps a pairing code for its token (`POST`, [`PairRequest`] → [`Paired`]).
+/// Where a client swaps a pairing code for its token (`POST`, [`PairRequest`] → [`Paired`]).
 pub const PAIR_PATH: &str = "/v1/pair";
 /// The header (or `?proto=` on the URL, for a browser) that says which protocol a client
 /// speaks. A server that speaks another answers the upgrade with 426.
@@ -80,8 +80,8 @@ pub struct Hello {
     /// The last answer, progress or note (`n`) it got in this session.
     #[serde(default)]
     pub got: Option<u64>,
-    /// Hold this connection to less than its device may do (`flotilla mcp` asks for
-    /// [`Scope::Agent`] on this machine's socket too). It can only narrow: a device paired as an
+    /// Hold this connection to less than its client may do (`flotilla mcp` asks for
+    /// [`Scope::Assistant`] on this machine's socket too). It can only narrow: a client paired as an
     /// agent stays one whatever this says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
@@ -143,7 +143,7 @@ pub enum Down {
     /// Everything the hello asked for has been sent: what the client shows is live.
     Synced,
     /// The server won't go on with this client (a hello with another protocol or another
-    /// device's session, or this device was revoked): why. The server closes.
+    /// client's session, or this client was revoked): why. The server closes.
     Error {
         msg: String,
     },
@@ -172,10 +172,11 @@ pub struct Welcome {
     #[serde(default)]
     pub seen: Option<ReqId>,
     pub caps: Vec<String>,
-    /// The paired device this connection is, by its token; none for one this machine trusts
-    /// (the server's Unix socket, or the app's own host).
-    #[serde(default)]
-    pub device: Option<String>,
+    /// The paired client this connection is, by its token; none for one this machine trusts
+    /// (the server's Unix socket, or the app's own host). `device` on the wire, its name from
+    /// before clients were called that, which apps of 0.1.0 and older read.
+    #[serde(default, rename = "device")]
+    pub client: Option<String>,
     /// The Flotillas whose databases were imported into this one (`flotilla import`): a
     /// client whose own database has one of these ids knows it moved here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -197,23 +198,29 @@ pub struct Descriptor {
     pub capabilities: Vec<String>,
 }
 
-/// `POST /v1/pair`: a pairing code, and what to call the device it pairs.
+/// `POST /v1/pair`: a pairing code, and what to call the client it pairs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
     pub code: Secret,
-    pub device_name: String,
+    /// `device_name` on the wire, its name from before clients were called that, so a new
+    /// client still pairs with a server of 0.1.0 or older.
+    #[serde(rename = "device_name")]
+    pub client_name: String,
     pub platform: String,
-    /// Pair for less than the code allows (`flotilla connect` asks for [`Scope::Agent`]). The
-    /// device gets the narrower of this and the code's.
+    /// Pair for less than the code allows (`flotilla connect` asks for [`Scope::Assistant`]). The
+    /// client gets the narrower of this and the code's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
 }
 
-/// `POST /v1/pair`'s answer: the new device and its token (sent this once; the server keeps
+/// `POST /v1/pair`'s answer: the new client and its token (sent this once; the server keeps
 /// only its hash), and which server it's for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paired {
-    pub device: String,
+    /// `device` on the wire, its name from before clients were called that, which apps of
+    /// 0.1.0 and older read.
+    #[serde(rename = "device")]
+    pub client: String,
     pub token: Secret,
     pub server: ServerInfo,
 }

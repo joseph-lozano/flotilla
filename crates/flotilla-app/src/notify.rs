@@ -14,7 +14,7 @@
 //! - **Asking (Mac).** Not at launch: when a prompt is first sent (it'll finish later), when
 //!   Notifications is switched on, or else at the first banner, which waits for the answer.
 //! - **The badge** counts the sidebar's Unread threads, so it clears as they're read.
-//! - **Settings → Notifications**, kept in `device.json` (on unless switched off), covers both.
+//! - **Settings → Notifications**, kept in `client.json` (on unless switched off), covers both.
 
 use flotilla_proto::{Activity, Alert, AlertKind, ThreadSummary};
 use gpui_kit::{App, Global, SharedString, SystemNotification};

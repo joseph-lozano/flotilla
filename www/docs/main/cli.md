@@ -1,6 +1,6 @@
 # The CLI
 
-The `flotilla` command runs the server, sets it up and pairs devices. It also starts, follows and manages threads from a terminal. This page lists the common commands; `flotilla --help` and `flotilla <command> --help` have every option.
+The `flotilla` command runs the server, sets it up and pairs clients. It also starts, follows and manages threads from a terminal. This page lists the common commands; `flotilla --help` and `flotilla <command> --help` have every option.
 
 ## Get it
 
@@ -23,7 +23,7 @@ cargo build --release -p flotilla-cli
 cp target/release/flotilla ~/.local/bin/
 ```
 
-It works with the Flotilla on the same machine: through the server or the app when one is running, or on its own when neither is. With `--server <address>`, the thread commands go to another server instead, as an [agent device](agent-api.md).
+It works with the Flotilla on the same machine: through the server or the app when one is running, or on its own when neither is. With `--server <address>`, the thread commands go to another server instead, as an [assistant](agent-api.md).
 
 ## Server
 
@@ -35,8 +35,8 @@ Run these on the machine that serves Flotilla.
 | `flotilla setup` | Set up this machine: the boat.dev key, GitHub, titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link. |
 | `flotilla doctor` | What isn't set up, and what to run to fix it. |
 | `flotilla service install` | Run the server as a systemd user service on Linux. Also `status`, `start`, `stop`, `restart`, `uninstall`. |
-| `flotilla pair` | Make a one-time pairing code, with a link and a QR code. `--agent` for an assistant, `--ttl` for longer than 5 minutes, `--list`, `--revoke`. |
-| `flotilla devices` | List paired devices. `flotilla devices revoke <id>` signs one out. |
+| `flotilla pair` | Make a one-time pairing code, with a link and a QR code. `--assistant` for an assistant, `--ttl` for longer than 5 minutes, `--list`, `--revoke`. |
+| `flotilla clients` | List paired clients. `flotilla clients revoke <id>` signs one out. |
 | `flotilla import <path>` | Bring a Mac's threads to this server. See [Move your Mac's threads](server.md#move-your-macs-threads-to-the-server). |
 
 ## Threads
@@ -71,8 +71,8 @@ For assistants that use Flotilla over MCP.
 | Command | What it does |
 | --- | --- |
 | `flotilla mcp` | Serve Flotilla's tools to an assistant over MCP, on standard input and output. |
-| `flotilla connect <address>` | Pair this machine with a server as an agent device. |
-| `flotilla disconnect <address>` | Sign that agent device out, and forget its token. |
+| `flotilla connect <address>` | Pair this machine with a server as an assistant. |
+| `flotilla disconnect <address>` | Sign that assistant out, and forget its token. |
 
 See [The agent API](agent-api.md).
 
@@ -97,4 +97,4 @@ These work with any command.
 | `--data-dir <dir>` | Use Flotilla's data in this folder, not the default. |
 | `--boat-key-file <file>` | Read the boat.dev key from this file, which only you may read. `BOAT_API_KEY` works too. |
 | `--secrets-dir <dir>` | Keep keys in files here, not in the Keychain (on a Mac) or the data folder (elsewhere). |
-| `--server <address>` | Work with the server at this address, as the agent device `flotilla connect` paired. |
+| `--server <address>` | Work with the server at this address, as the assistant `flotilla connect` paired. |

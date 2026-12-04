@@ -1,8 +1,8 @@
-//! Flotilla for other agents: an MCP server that lets an assistant (Claude Code, OpenClaw,
+//! Flotilla for assistants: an MCP server that lets an assistant (Claude Code, OpenClaw,
 //! Hermes Agent) start threads on a Flotilla server, read them, send follow-ups, wait for a
 //! turn to end and answer an agent's questions. It's a client of the server like the apps are
-//! ([`link::Link`]), as an agent device: the server, not this crate, decides what that may do
-//! (`flotilla_proto::Scope::Agent`). Design and setup: `design/agent-api.md`.
+//! ([`link::Link`]), as an assistant: the server, not this crate, decides what that may do
+//! (`flotilla_proto::Scope::Assistant`). Design and setup: `design/agent-api.md`.
 //!
 //! [`Mcp::handle`] takes one JSON-RPC message and gives the reply to write, whatever carries
 //! them; [`serve_stdio`] carries them over stdin and stdout, a line each (`flotilla mcp`), and
@@ -62,7 +62,7 @@ impl Mcp {
         Mcp::shared(Arc::new(link), None)
     }
 
-    /// One of several sessions on one connection (one device's, over HTTP), each waiting
+    /// One of several sessions on one connection (one client's, over HTTP), each waiting
     /// quietly at most `quiet_wait` seconds.
     pub fn shared(link: Arc<Link>, quiet_wait: Option<u64>) -> Mcp {
         Mcp {

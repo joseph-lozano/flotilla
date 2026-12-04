@@ -13,7 +13,7 @@ Idle VMs stop on their own, so a quiet thread uses no VM time. **Keep running** 
 
 ## Where does my data live?
 
-With the server you use. On **This Mac**, that's your Mac: threads in `~/Library/Application Support/Flotilla`, and your boat.dev key in the Keychain. On Linux, threads are in `~/.local/share/Flotilla` and the key is in a file there only you can read. On a server, both live on the server, with the files you attach and the skills you add. Each device keeps only its own sign-in token.
+With the server you use. On **This Mac**, that's your Mac: threads in `~/Library/Application Support/Flotilla`, and your boat.dev key in the Keychain. On Linux, threads are in `~/.local/share/Flotilla` and the key is in a file there only you can read. On a server, both live on the server, with the files you attach and the skills you add. Each client keeps only its own sign-in token.
 
 Your code lives in each thread's VM on boat.dev, and on GitHub once an agent pushes it.
 
@@ -34,7 +34,7 @@ With a [server](server.md), all of it keeps going.
 
 ## Can I use more than one computer?
 
-Yes. Run a [server](server.md) and pair each Mac and Linux desktop with it; they all see the same threads. Or, as a preview, let other devices connect to the Mac that has your threads: see [Use your Mac as the server](server.md#use-your-mac-as-the-server).
+Yes. Run a [server](server.md) and pair each Mac and Linux desktop with it; they all see the same threads. Or, as a preview, let other clients connect to the Mac that has your threads: see [Use your Mac as the server](server.md#use-your-mac-as-the-server).
 
 ## Messages you might see
 

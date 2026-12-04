@@ -166,7 +166,7 @@ pub struct ProjectDetail {
     pub github_error: Option<String>,
 }
 
-/// Your settings, kept where the engine runs and the same on every device.
+/// Your settings, kept where the engine runs and the same on every client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Defaults for new threads, once chosen.
@@ -316,16 +316,18 @@ pub enum SummaryStatus {
     Failed(String),
 }
 
-/// The devices paired with the server, for Settings → Devices. Which of them is this one, a
-/// client knows from its own pairing (and `welcome.device`).
+/// The clients paired with the server, for Settings → Clients. Which of them is this one, a
+/// client knows from its own pairing (and `welcome.client`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Devices {
-    /// Most recently seen first.
-    pub devices: Vec<DeviceRow>,
+pub struct Clients {
+    /// Most recently seen first. `devices` on the wire, as the view's key is: apps of 0.1.0
+    /// and older read it by that name.
+    #[serde(rename = "devices")]
+    pub clients: Vec<ClientRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeviceRow {
+pub struct ClientRow {
     pub id: String,
     pub name: String,
     /// `macos`, `linux`, `ios`…
@@ -334,7 +336,7 @@ pub struct DeviceRow {
     pub last_seen_ms: i64,
     /// It has a connection open now.
     pub connected: bool,
-    /// What it may do: an agent's (an assistant through `flotilla mcp`) shows as one.
+    /// What it may do: an assistant's (through `flotilla mcp`) shows as one.
     #[serde(default)]
     pub scope: crate::Scope,
 }

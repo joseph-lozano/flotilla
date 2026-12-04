@@ -1,6 +1,6 @@
 [package]
 name = "flotilla-model"
-description = "Flotilla's shared helpers: what a client works out from the wire types (prompts, labels, limits, this device's files), no database or network. serde, chrono, jiff and std only"
+description = "Flotilla's shared helpers: what a client works out from the wire types (prompts, labels, limits, this client's files), no database or network. serde, chrono, jiff and std only"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

@@ -104,7 +104,7 @@ final class Heard: Sendable {
 func isOnline(_ e: ClientEvent) -> Bool { if case .connection(.online) = e { true } else { false } }
 
 func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
-    ["t": "welcome", "proto": 1, "server": ["id": "srv", "version": "0"], "epoch": .string(epoch), "resumed": .bool(resumed), "seen": seen.map(JSON.int) ?? nil, "caps": [], "device": "d"]
+    ["t": "welcome", "proto": 1, "server": ["id": "srv", "version": "0"], "epoch": .string(epoch), "resumed": .bool(resumed), "seen": seen.map(JSON.int) ?? nil, "caps": [], "device": "d"]  // "device": the legacy wire name for the client, kept for compatibility
 }
 
 @Suite(.timeLimit(.minutes(1))) struct ClientBehaviour {
@@ -253,12 +253,12 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         await c.start()
         let s1 = try #require(await server.next())
         _ = await s1.next()
-        await s1.say(["t": "error", "msg": "That session belongs to another device"])
+        await s1.say(["t": "error", "msg": "That session belongs to another client"])
         let e = await heard.first { if case .connection(.refused) = $0 { true } else { false } }
         #expect(e != nil)
         let s2 = try #require(await server.next())
         _ = await s2.next()
-        await s2.say(["t": "error", "msg": "That session belongs to another device"])
+        await s2.say(["t": "error", "msg": "That session belongs to another client"])
         #expect(await server.next() != nil)
         await c.stop()
     }
@@ -273,11 +273,11 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         await s1.say(welcome(resumed: false))
         await s1.say(["t": "synced"])
         #expect(await heard.first(isOnline) != nil)
-        // The server revokes the device on a connection it welcomed.
-        await s1.say(["t": "error", "msg": "This device was removed"])
+        // The server revokes the client on a connection it welcomed.
+        await s1.say(["t": "error", "msg": "This client was removed"])
         let refused = await heard.first { if case .connection = $0 { true } else { false } }
         guard case .connection(.refused(let why))? = refused else { Issue.record("not refused: \(String(describing: refused))"); return }
-        #expect(why == "This device was removed")
+        #expect(why == "This client was removed")
         // It tries again; nothing about the connection is said until it's back (not offline).
         let s2 = try #require(await server.next())
         _ = await s2.next()
@@ -286,9 +286,9 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         let next = await heard.first { if case .connection = $0 { true } else { false } }
         guard case .connection(.online)? = next else { Issue.record("not online: \(String(describing: next))"); return }
         // Welcomed again, the same error is said again.
-        await s2.say(["t": "error", "msg": "This device was removed"])
+        await s2.say(["t": "error", "msg": "This client was removed"])
         let again = await heard.first { if case .connection = $0 { true } else { false } }
-        guard case .connection(.refused("This device was removed"))? = again else { Issue.record("not said again: \(String(describing: again))"); return }
+        guard case .connection(.refused("This client was removed"))? = again else { Issue.record("not said again: \(String(describing: again))"); return }
         #expect(await server.next() != nil)
         await c.stop()
     }

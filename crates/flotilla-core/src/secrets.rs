@@ -1,5 +1,5 @@
 //! Secrets where the engine runs: the boat API key, and the Claude token the summarizer uses
-//! (`claude setup-token`). (A client's device token for each server it's paired with is
+//! (`claude setup-token`). (A client's token for each server it's paired with is
 //! `flotilla_client::tokens`'.) Clients never send the server a secret: `flotilla setup` keeps
 //! them on the server.
 //!

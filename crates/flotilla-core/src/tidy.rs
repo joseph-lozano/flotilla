@@ -50,7 +50,7 @@ pub fn unarchived_ms(store: &Store, thread: &str) -> Option<i64> {
 #[derive(Debug, Clone, Copy)]
 pub struct Seen<'a> {
     pub summary: &'a ThreadSummary,
-    /// Open on some device's screen right now.
+    /// Open on some client's screen right now.
     pub open: bool,
     /// An action on it (a send, a stop…) is under way.
     pub busy: bool,

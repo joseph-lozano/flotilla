@@ -29,7 +29,7 @@ struct Kept {
 
 #[derive(Debug, Default)]
 pub struct Drafts {
-    /// The server shown now (`Device::key`), and its drafts.
+    /// The server shown now (`ClientState::key`), and its drafts.
     here: String,
     kept: Kept,
     /// Other servers', until they're shown again.

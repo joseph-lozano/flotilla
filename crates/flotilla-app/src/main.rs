@@ -11,7 +11,7 @@ mod assets;
 mod attachments;
 mod backend;
 mod branch_picker;
-mod device;
+mod client;
 mod docs;
 mod drafts;
 mod fmt;

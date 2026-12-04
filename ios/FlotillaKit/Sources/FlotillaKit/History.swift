@@ -173,7 +173,7 @@ public struct History: Sendable {
     }
 }
 
-/// Reading what a thread's view leaves out, over the server's HTTP with the device's token.
+/// Reading what a thread's view leaves out, over the server's HTTP with the client's token.
 public enum Reading {
     /// A thread's page of older messages: the one that ends at seq `before`.
     public static func page(server: String, token: String, thread: String, before: Int64, session: URLSession = Uploads.session) async throws(Uploads.Problem) -> HistoryPage {

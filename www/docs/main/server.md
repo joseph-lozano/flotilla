@@ -12,11 +12,11 @@ Agents work in their boat.dev VMs, so a turn keeps going with your laptop shut e
 - notifications to your iPhone, and the iPhone app itself;
 - archiving on merge, and public links ending on time.
 
-A server needs little: outbound HTTPS to boat.dev and GitHub, a few MB of memory, and one database file. Any Linux machine will do. It answers only on its own machine (`127.0.0.1`, port 7777); your devices reach it through [Tailscale](#reach-it-over-tailscale) or a proxy such as [Caddy](#reach-it-from-the-internet-with-caddy).
+A server needs little: outbound HTTPS to boat.dev and GitHub, a few MB of memory, and one database file. Any Linux machine will do. It answers only on its own machine (`127.0.0.1`, port 7777); your clients reach it through [Tailscale](#reach-it-over-tailscale) or a proxy such as [Caddy](#reach-it-from-the-internet-with-caddy).
 
 ## Set it up with an agent
 
-Paste this prompt into Claude Code, Codex or OpenCode on the Linux machine. The agent reads this page, installs the `flotilla` command, runs it as a service and checks it with `flotilla doctor`. You make the boat.dev key, answer `flotilla setup`'s questions and pair your devices, so it never sees a key or a pairing code.
+Paste this prompt into Claude Code, Codex or OpenCode on the Linux machine. The agent reads this page, installs the `flotilla` command, runs it as a service and checks it with `flotilla doctor`. You make the boat.dev key, answer `flotilla setup`'s questions and pair your clients, so it never sees a key or a pairing code.
 
 ```text
 Set up a Flotilla server on this Linux machine for me. It stays on, so hand-offs between agents, scheduled prompts, project setup and my iPhone keep going with my laptop shut. If you aren't running on that machine, ask me how to reach it. Read these first, and where their commands differ from the steps below, use theirs:
@@ -38,7 +38,7 @@ Rules, which always hold, whatever the docs say:
 5. Ask me to run `flotilla setup --tailscale-serve` in my own terminal here. It asks for the key, signs the GitHub CLI in, and offers `claude setup-token`. The pairing link it prints can wait: step 8 makes a new one once the server runs.
 6. Run `flotilla service install`, then ask me to run `sudo loginctl enable-linger $USER`. Check with `flotilla service status`.
 7. Run `flotilla doctor`. It exits 0 when no check fails. For each ✗, run the fix it gives, or ask me if it's mine to do.
-8. Pairing: ask me to run `flotilla pair` here, then open its link on my Mac or Linux desktop and press Connect, or scan its QR code in the iPhone app. Check with `flotilla devices`.
+8. Pairing: ask me to run `flotilla pair` here, then open its link on my Mac or Linux desktop and press Connect, or scan its QR code in the iPhone app. Check with `flotilla clients`.
 
 When you're done, tell me the server's address (doctor's Tailscale line says it), and anything left for me to do.
 ```
@@ -111,7 +111,7 @@ The service finds `gh`, `claude` and `tailscale` where they were when you instal
 
 ## Check it
 
-`flotilla doctor` lists what isn't set up and the command that fixes each. Every connected device shows the same checks in **Settings** under **Server setup**, with **Check again**.
+`flotilla doctor` lists what isn't set up and the command that fixes each. Every connected client shows the same checks in **Settings** under **Server setup**, with **Check again**.
 
 | Check | What it looks at |
 | --- | --- |
@@ -124,9 +124,9 @@ The service finds `gh`, `claude` and `tailscale` where they were when you instal
 | Remote MCP | Whether remote MCP is on, and public. See [remote MCP](agent-api.md#remote-mcp-for-assistants-in-other-clouds). |
 | Other Flotillas | For information: VMs on the same boat.dev account that another Flotilla made. This one leaves them alone. |
 
-## Pair your devices
+## Pair your clients
 
-Each device pairs with a one-time code. On the server, run:
+Each client pairs with a one-time code. On the server, run:
 
 ```
 flotilla pair
@@ -137,21 +137,21 @@ It prints a link and a QR code. Then:
 - **On a Mac or Linux desktop**, open the link, check the address, and press **Connect**. Or pick **Flotilla → Connect to a Server…** (on Linux, **Settings → Server → Connect to a server…**) and paste the link or type the address and code.
 - **On your iPhone**, scan the QR code in the app. See [The iPhone app](iphone.md#pair-with-your-server).
 
-A code works once, for 5 minutes. `flotilla pair --ttl 2h` gives it longer, up to `24h`. `flotilla pair --list` shows codes not used yet, and `--revoke` cancels one. From any paired device, **Add device** in **Settings → Devices** makes a code too, with its QR code and link.
+A code works once, for 5 minutes. `flotilla pair --ttl 2h` gives it longer, up to `24h`. `flotilla pair --list` shows codes not used yet, and `--revoke` cancels one. From any paired app, **Add client** in **Settings → Clients** makes a code too, with its QR code and link.
 
-### Manage devices
+### Manage clients
 
-Each device gets a token of its own, kept in its Keychain on a Mac or iPhone, or in a file only you can read on Linux. **Settings → Devices** lists every device, connected or when it was last seen, with **Rename** and **Revoke**. Revoking signs a device out at once; it has to pair again to connect. On the server, `flotilla devices` lists them and `flotilla devices revoke <id>` signs one out.
+Each client gets a token of its own, kept in its Keychain on a Mac or iPhone, or in a file only you can read on Linux. **Settings → Clients** lists every client, connected or when it was last seen, with **Rename** and **Revoke**. Revoking signs a client out at once; it has to pair again to connect. On the server, `flotilla clients` lists them and `flotilla clients revoke <id>` signs one out.
 
 ### One server per app
 
-Each app pairs with one server. Connecting to another takes its place: the first server's token is deleted, and that server is asked to sign the device out.
+Each app pairs with one server. Connecting to another takes its place: the first server's token is deleted, and that server is asked to sign the app out.
 
 On a Mac or Linux desktop, **Settings → Server** switches between the paired server and **This Mac** (**This computer** on Linux), the app's own server. Only one runs at a time, and what you were typing waits for you in each. **Forget** removes the pairing.
 
 ## Reach it over Tailscale
 
-With Tailscale on the server and your devices, and MagicDNS and HTTPS turned on for your tailnet ([DNS settings](https://login.tailscale.com/admin/dns)), `flotilla setup --tailscale-serve` is all it takes. While the server runs, Tailscale forwards `https://box.tail1234.ts.net` (your machine's name on your tailnet) to it, and pairing links use that address. Only your tailnet can reach it.
+With Tailscale on the server and your other machines, and MagicDNS and HTTPS turned on for your tailnet ([DNS settings](https://login.tailscale.com/admin/dns)), `flotilla setup --tailscale-serve` is all it takes. While the server runs, Tailscale forwards `https://box.tail1234.ts.net` (your machine's name on your tailnet) to it, and pairing links use that address. Only your tailnet can reach it.
 
 - On Linux, let your user change Tailscale's settings once: `sudo tailscale set --operator=$USER`.
 - Flotilla uses Tailscale's port 443 and nothing else, unless you publish [remote MCP](agent-api.md#remote-mcp-for-assistants-in-other-clouds) with Funnel. If something else already serves that port on the machine, Flotilla leaves it alone and says so.
@@ -176,7 +176,7 @@ flotilla.example.com {
 }
 ```
 
-Caddy gets a certificate and passes the app's live connection through on its own. `max_size` is the largest upload Flotilla takes. Only paired devices get in: pairing codes work once, for a short time, and wrong ones are limited for each address.
+Caddy gets a certificate and passes the app's live connection through on its own. `max_size` is the largest upload Flotilla takes. Only paired clients get in: pairing codes work once, for a short time, and wrong ones are limited for each address.
 
 ## Run it in Docker
 
@@ -194,13 +194,13 @@ Everything the server keeps is in the `flotilla` volume, none of it in the image
 
 ## Use your Mac as the server
 
-Without a separate machine, other devices can connect to the Mac that has your threads, while Flotilla is open there. This is a preview.
+Without a separate machine, other clients can connect to the Mac that has your threads, while Flotilla is open there. This is a preview.
 
-1. On that Mac, open **Settings → Devices** and turn on **Let other devices connect**.
+1. On that Mac, open **Settings → Clients** and turn on **Let other clients connect**.
 2. To reach it from your tailnet, also turn on **Over Tailscale**.
-3. Press **Add device** for a pairing code, link and QR code.
+3. Press **Add client** for a pairing code, link and QR code.
 
-When the Mac sleeps or Flotilla quits, the other devices can't reach it.
+When the Mac sleeps or Flotilla quits, the other clients can't reach it.
 
 ## Move your Mac's threads to the server
 
@@ -225,7 +225,7 @@ Your Mac's threads, what you typed, what's unread, projects and settings can mov
 
 4. Open Flotilla on the Mac. The threads are there, on the server.
 
-The server takes over the VMs those threads and projects run on. **This Mac** won't run them again, and says where they went. Devices paired with the Mac pair again with the server. If the server already has threads of its own, `--replace` puts them aside first.
+The server takes over the VMs those threads and projects run on. **This Mac** won't run them again, and says where they went. Clients paired with the Mac pair again with the server. If the server already has threads of its own, `--replace` puts them aside first.
 
 boat.dev lets a key delete only the VMs it made, so the server's key can't delete the Mac's. Deleting one of those threads on the server says so: delete its VM in boat's dashboard, or with the Mac's key, then delete the thread again.
 
