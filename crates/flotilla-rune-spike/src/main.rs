@@ -9,17 +9,18 @@ mod backdrop;
 mod fmt;
 mod server;
 mod theme;
+mod ui;
 
 use add_project::AddProject;
 use flotilla_proto::GhStatus;
-use rune::{App as RuneApp, AppSpec, Cx, El, TextEdit, Transition, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Toast, ToastRegion};
+use rune::{App as RuneApp, AppSpec, Cx, El, TextEdit, Transition, Tx, col, el, icon, row, text};
+use rune_kit::Kit;
 use server::{Reply, Request};
 use std::sync::mpsc::Sender;
 use theme::Theme;
 
-/// How long a toast stays, in seconds.
-const TOAST_SECONDS: f64 = 4.0;
+/// How long a toast stays, in seconds (gpui-component's autohide).
+const TOAST_SECONDS: f64 = 5.0;
 
 pub struct Notice {
     pub id: u64,
@@ -171,52 +172,79 @@ fn poll(s: &mut App, clock: f64, _tx: &mut Tx) -> bool {
     false
 }
 
-/// The dialog, near the top of the window as GPUI's are: it grows downwards as the pick's
-/// details open, rather than from its middle.
-fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, layer: &mut Vec<El>) {
+/// The dialog where gpui-component puts it: a tenth of the way down the window, plus 16 for
+/// each dialog under it (Settings, in Flotilla), so it grows downwards as the pick's details
+/// open rather than from its middle. 600 wide, 16 in, radius 10 on the theme's background.
+/// GPUI's padding starts inside its 1-point border and Rune's border takes no room, so the
+/// insets here are a point more than gpui-component's.
+fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, height: f32, layer: &mut Vec<El>) {
     let close = |s: &mut App| s.close_dialog();
+    // The title 16 down; the ✕ a 24-point ghost button 8 from the corner.
     let header = row()
         .key("header")
         .w_full()
-        .px(16.0)
-        .pt(14.0)
-        .pb(12.0)
-        .center_y()
+        .pt(9.0)
+        .pl(17.0)
+        .pr(9.0)
+        .pb(8.0)
+        .items_start()
         .child(
             text("Add a project")
                 .font(theme::TITLE)
                 .color(t.foreground)
+                .mt(8.0)
                 .grow(1.0)
                 .shrink(),
         )
         .child(
-            IconButton::new(k.glyph.close)
-                .variant(IconButtonVariant::Ghost)
-                .label("Close")
-                .on_press(close)
-                .build(k)
+            ui::Button::icon_only(&ui::X, ui::Look::Ghost)
+                .name("Close")
+                .on_press(move |s: &mut App, _| close(s))
+                .build(k, t)
                 .key("close"),
         );
+    // GPUI's `dialog_shadow`: Tailwind's `shadow-xl`, its blurs read as deviations, so twice
+    // as wide in CSS terms.
+    let shadow = |y: f32, blur: f32, spread: f32| rune::Shadow {
+        y,
+        blur,
+        spread,
+        color: rune::Color::BLACK.alpha(0.1),
+        ..rune::Shadow::default()
+    };
     let panel = col()
         .key("add-project-dialog")
         .role("dialog")
         .label("Add a project")
         .w_full()
         .max_w(600.0)
+        .min_h(96.0)
         .shrink()
-        .min_h(0.0)
-        .radius(12.0)
-        .fill(t.popover)
+        .radius(10.0)
+        .fill(t.background)
         .border(1.0, t.border)
+        .box_shadow(shadow(20.0, 50.0, -5.0))
+        .box_shadow(shadow(8.0, 20.0, -6.0))
         .child(header)
-        .child(add_project::body(d, k, t, now))
+        .child(
+            // gpui-component's content is a scroll area from its first child down: it cuts
+            // off the top of the search field's focus ring, so this does too.
+            el().key("add-project-content")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .clip_rounded(0.0)
+                .px(17.0)
+                .pb(17.0)
+                .child(add_project::body(d, k, t, now)),
+        )
         .token_motion(k.motion.overlay)
         .transition(
             Transition::scale(0.97)
                 .combined(Transition::offset(0.0, -10.0))
                 .combined(Transition::opacity()),
         )
-        .modal(false, close);
+        .modal(true, close);
     layer.push(
         el().key("add-project-scrim")
             .absolute(0.0, 0.0)
@@ -233,10 +261,69 @@ fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, layer: &mut Vec<El>) {
             .w_full()
             .h_full()
             .padding(16.0)
-            .pt(88.0)
+            .pt(height / 10.0 + 16.0)
             .items_center()
-            .child(k.elevate(panel, &k.elevation.overlay)),
+            .child(panel),
     );
+}
+
+/// A toast as gpui-component's `Notification` draws one: 382 wide, 16 from the window's right
+/// and 50 from its top, its icon 16 to the left of the text, sliding down as it fades in.
+fn notice(n: &Notice, t: &Theme) -> El {
+    let (glyph, tint) = if n.ok {
+        (&ui::CIRCLE_CHECK, t.success)
+    } else {
+        (&ui::CIRCLE_X, t.danger)
+    };
+    let shadow = |y: f32, blur: f32, spread: f32| rune::Shadow {
+        y,
+        blur,
+        spread,
+        color: rune::Color::BLACK.alpha(0.1),
+        ..rune::Shadow::default()
+    };
+    // A title over its message, or the message alone.
+    let mut words = col().w_full().pl(24.0);
+    match &n.description {
+        Some(d) => {
+            words = words
+                .child(
+                    text(n.title.clone())
+                        .font(theme::SM_SEMIBOLD)
+                        .color(t.foreground),
+                )
+                .child(
+                    text(d.clone())
+                        .font(theme::SM)
+                        .color(t.foreground)
+                        .wrap()
+                        .w_full(),
+                )
+        }
+        None => words = words.child(text(n.title.clone()).font(theme::SM).color(t.foreground)),
+    }
+    col()
+        .key(format!("toast-{}", n.id))
+        .role("status")
+        .label(n.title.clone())
+        .absolute(0.0, 0.0)
+        .pin(None, Some(50.0), Some(16.0), None)
+        .w(382.0)
+        .px(17.0)
+        .py(15.0)
+        .radius(10.0)
+        .fill(t.popover)
+        .border(1.0, t.border)
+        .box_shadow(shadow(10.0, 15.0, -3.0))
+        .box_shadow(shadow(4.0, 6.0, -4.0))
+        .child(icon(glyph, 16.0).color(tint).absolute(0.0, 0.0).pin(
+            Some(17.0),
+            Some(19.0),
+            None,
+            None,
+        ))
+        .child(words)
+        .transition(Transition::offset(0.0, -96.0).combined(Transition::opacity()))
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -248,22 +335,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = theme::theme(dark);
     let k = theme::kit(&t, dark);
     let now = fmt::now_ms();
+    let (_, height) = cx.window_size();
     let mut layer = Vec::new();
     if let Some(d) = &s.dialog {
-        dialog(d, &k, &t, now, &mut layer);
+        dialog(d, &k, &t, now, height, &mut layer);
     }
     if let Some(toast) = &s.toast {
-        let glyph = if toast.ok {
-            &rune_kit::glyphs::CHECK
-        } else {
-            &rune_kit::glyphs::CIRCLE_X
-        };
-        let mut built =
-            Toast::new(format!("toast-{}", toast.id), toast.title.clone()).icon(&k, glyph);
-        if let Some(d) = &toast.description {
-            built = built.description(d.clone());
-        }
-        layer.push(ToastRegion::new().toast(built.build(&k)).build(&k));
+        layer.push(notice(toast, &t));
     }
     let window = backdrop::view(s, &k, &t, now, cx.chrome_insets().leading);
     rune_kit::root(window, layer)
@@ -272,6 +350,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 // ---- Scenes, for `--snap` ----------------------------------------------------------------
 
 fn signed_in(s: &mut App) {
+    // The search field has focus once it's there, as the dialog's autofocus gives it in a
+    // window that's in front (a headless snap's never is).
+    rune::scene_focus("search", false);
     s.gh = server::signed_in();
     s.outbox.clear();
     if let Some(d) = s.dialog.as_mut() {
@@ -303,6 +384,65 @@ fn picked(s: &mut App) {
             }),
         );
     });
+    s.outbox.clear();
+}
+
+// GPUI's own snapshot seed (`step:seed-repos`, `step:refresh-repos`), for like-for-like
+// comparisons with `flotilla-app --features snapshot`.
+const ACME_CACHED: &str = "2026-10-30T10:00:00Z";
+const ACME_FRESH: &str = "2026-10-30T12:00:00Z";
+
+fn acme_cached(s: &mut App) {
+    signed_in(s);
+    s.dialog_do(|d, _| {
+        d.taken.clear();
+        d.set_cached(server::acme_repos(ACME_CACHED));
+    });
+}
+
+fn acme_loaded(s: &mut App) {
+    acme_cached(s);
+    s.dialog_do(|d, _| d.set_repos(Ok(server::acme_repos(ACME_FRESH)), true, None));
+}
+
+fn acme_taken(s: &mut App) {
+    acme_loaded(s);
+    s.dialog_do(|d, _| {
+        d.taken.insert("acme/webhooks".into());
+    });
+}
+
+fn acme_suggesting(s: &mut App) {
+    acme_taken(s);
+    s.dialog_do(|d, out| {
+        let retry = d.visible().into_iter().find(|r| r.name == "retry-lab");
+        d.pick(retry.unwrap(), out);
+    });
+    s.outbox.clear();
+}
+
+fn acme_suggested(s: &mut App) {
+    acme_suggesting(s);
+    s.dialog_do(|d, _| {
+        d.set_suggestions(
+            "acme/retry-lab",
+            Ok(flotilla_proto::Suggestions {
+                scripts: vec![
+                    flotilla_proto::SetupScript::every("npm ci"),
+                    flotilla_proto::SetupScript {
+                        command: "npm run build".into(),
+                        fresh_only: true,
+                    },
+                ],
+                agents_setup: false,
+            }),
+        )
+    });
+}
+
+fn acme_adding(s: &mut App) {
+    acme_suggested(s);
+    s.dialog_do(|d, out| d.add(out));
     s.outbox.clear();
 }
 
@@ -358,6 +498,55 @@ const SCENES: &[Scene] = &[
         s.dialog_do(|d, _| {
             let e = "gh: HTTP 502 from api.github.com (try again in a moment)";
             d.set_repos(Err(e.into()), true, None)
+        });
+    }),
+    ("checking-again", |s| {
+        s.gh = GhStatus::NotSignedIn {
+            version: "2.83.1".into(),
+        };
+        s.outbox.clear();
+        s.dialog_do(|d, _| {
+            d.gh = GhStatus::NotSignedIn {
+                version: "2.83.1".into(),
+            };
+            d.checking = true;
+        });
+    }),
+    ("acme-cached", acme_cached),
+    ("acme-refresh-failed", |s| {
+        acme_cached(s);
+        s.dialog_do(|d, _| {
+            let e = "gh: HTTP 502 from api.github.com (try again in a moment)";
+            d.set_repos(Err(e.into()), true, None)
+        });
+    }),
+    ("acme-loaded", acme_loaded),
+    ("acme-filtered", |s| {
+        acme_loaded(s);
+        s.dialog_do(|d, _| d.search = TextEdit::new("web"));
+    }),
+    ("acme-no-matches", |s| {
+        acme_loaded(s);
+        s.dialog_do(|d, _| d.search = TextEdit::new("zzz"));
+    }),
+    ("acme-empty", |s| {
+        signed_in(s);
+        s.dialog_do(|d, _| d.set_repos(Ok(Vec::new()), true, None));
+    }),
+    ("acme-taken", acme_taken),
+    ("acme-hover", |s| {
+        acme_taken(s);
+        rune::scene_hover("repo/acme/flotilla-playground");
+    }),
+    ("acme-suggesting", acme_suggesting),
+    ("acme-suggested", acme_suggested),
+    ("acme-adding", acme_adding),
+    ("acme-add-failed", |s| {
+        acme_adding(s);
+        s.dialog_do(|d, _| {
+            d.failed(
+                "boat couldn't clone acme/retry-lab: the deploy key has no access to it.".into(),
+            )
         });
     }),
     ("added", |s| {

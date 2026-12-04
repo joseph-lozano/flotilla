@@ -7,14 +7,11 @@
 
 use crate::server::Request;
 use crate::theme::{self, Theme};
+use crate::ui::{self, Look};
 use crate::{App, fmt};
 use flotilla_proto::{GhStatus, RepoInfo, SetupScript, Suggestions};
-use rune::color::Color;
-use rune::{Cursor, El, Icon, Key, KeyEvent, TextEdit, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{
-    Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, Spinner,
-    TextInput,
-};
+use rune::{Cursor, El, Key, KeyEvent, TextEdit, Transition, Tx, col, el, icon, row, text};
+use rune_kit::{Kit, TextInput};
 use std::collections::HashSet;
 
 pub struct ScriptRow {
@@ -358,13 +355,10 @@ pub fn rebind(
 }
 
 // ---- The view ----------------------------------------------------------------------------
-
-/// lucide's triangle-alert, which the GPUI dialog's error line uses.
-static TRIANGLE_ALERT: Icon = Icon {
-    name: "flotilla-triangle-alert",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></g>"#,
-};
+//
+// As GPUI lays it out: a column 12 apart (`gap_3`) of the search field (32 high), the list or
+// what stands in for it, the pick's details (8 apart), the error and the buttons. Text in
+// `div`s keeps GPUI's default line height (23 for `text_sm`, 19 for `text_xs`).
 
 /// Rows slide down a little as they fade in, and back up as they go.
 fn row_motion() -> Transition {
@@ -375,45 +369,16 @@ fn note(t: &Theme, s: impl Into<String>) -> El {
     text(s.into()).font(theme::XS).color(t.muted)
 }
 
-/// A line that waits on something: a spinner, then what it's waiting for.
-fn waiting(k: &Kit, t: &Theme, key: &str, s: &str) -> El {
-    row()
-        .key(key.to_string())
-        .gap(8.0)
-        .center_y()
-        .py(2.0)
-        .child(Spinner::new().size(14.0).build(k))
-        .child(note(t, s))
-        .transition(Transition::opacity())
-}
-
-/// A button that started something still running: a spinner before what it's doing, as
-/// GPUI's `.loading(true)` draws it.
-fn busy(b: Button, doing: Option<&'static str>, k: &Kit, ink: Color) -> Button {
-    match doing {
-        Some(label) => {
-            let spinner = Spinner::new().size(12.0).color(ink).build(k);
-            b.label_with(move |style, color| {
-                row()
-                    .gap(6.0)
-                    .center_y()
-                    .child(spinner)
-                    .child(text(label).font(style).color(color))
-            })
-        }
-        None => b,
-    }
-}
-
 /// The dialog's body: everything under its title.
 pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
     let loading = d.loading();
     let list: El = match &d.repos {
         // The repos are gh's account's: it says what to do first.
         _ if !d.gh.signed_in() => match d.gh {
-            GhStatus::Unknown => waiting(k, t, "gh-checking", "Checking the GitHub CLI…"),
+            GhStatus::Unknown => note(t, "Checking the GitHub CLI…").key("gh-checking"),
             _ => col()
                 .key("gh")
+                .w_full()
                 .gap(8.0)
                 .child(
                     text(d.gh.message())
@@ -424,22 +389,19 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
                 )
                 .child(
                     row().child(
-                        busy(
-                            Button::new("Check again").variant(ButtonVariant::Outline),
-                            d.checking.then_some("Checking…"),
-                            k,
-                            t.foreground,
-                        )
-                        .control_size(ControlSize::Regular)
-                        .on_press(|s: &mut App| s.dialog_do(|d, out| d.check_gh(out)))
-                        .build(k)
-                        .key("check-gh"),
+                        // GPUI's label stays while it checks: the button only dims and waits.
+                        ui::Button::new("Check again", Look::Outline)
+                            .loading(d.checking)
+                            .on_press(|s: &mut App, _| s.dialog_do(|d, out| d.check_gh(out)))
+                            .build(k, t)
+                            .key("check-gh"),
                     ),
                 ),
         },
-        _ if loading => waiting(k, t, "loading", "Loading your repos…"),
+        _ if loading => note(t, "Loading your repos…").key("loading"),
         Some(Err(e)) => col()
             .key("repos-failed")
+            .w_full()
             .gap(8.0)
             .child(
                 text(e.clone())
@@ -450,11 +412,9 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
             )
             .child(
                 row().child(
-                    Button::new("Try again")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Regular)
-                        .on_press(|s: &mut App| s.dialog_do(|d, out| d.retry(out)))
-                        .build(k)
+                    ui::Button::new("Try again", Look::Outline)
+                        .on_press(|s: &mut App, _| s.dialog_do(|d, out| d.retry(out)))
+                        .build(k, t)
                         .key("retry-repos"),
                 ),
             ),
@@ -464,14 +424,7 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
 
     let search = d.gh.signed_in().then(|| {
         let suffix = if d.refreshing && !loading {
-            Some(
-                row()
-                    .key("refreshing")
-                    .gap(6.0)
-                    .center_y()
-                    .child(Spinner::new().size(12.0).build(k))
-                    .child(note(t, "Refreshing…")),
-            )
+            Some(note(t, "Refreshing…").key("refreshing"))
         } else {
             d.refresh_failed.as_ref().map(|e| {
                 note(t, "Couldn't refresh")
@@ -480,9 +433,13 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
             })
         };
         let mut input = TextInput::new(&d.search)
+            .plain()
             .placeholder("Search your repos")
             .width(None)
-            .leading_icon(&rune_kit::glyphs::SEARCH)
+            .height(30.0)
+            .text_style(theme::INPUT)
+            .leading_icon(&ui::SEARCH)
+            .leading_icon_size(14.0)
             .label("Search your repos")
             .animate_edit_layout()
             .on_edit(|s: &mut App| s.search_edit())
@@ -506,17 +463,19 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
         if let Some(suffix) = suffix {
             input = input.trailing(suffix);
         }
-        input.build(k).key("search").autofocus()
+        let field = input.build(k).key("search").autofocus();
+        ui::field_box(field, t, d.search.focused, false).key("search-box")
     });
 
     let details = d.selected.as_ref().map(|repo| details(d, repo, k, t));
     let error = d.error.as_ref().map(|e| {
+        // `h_flex().gap_1().items_start()`, the icon `xsmall` (12) 2 down.
         row()
             .key("error")
             .w_full()
-            .gap(6.0)
+            .gap(4.0)
             .items_start()
-            .child(icon(&TRIANGLE_ALERT, 14.0).color(t.danger).mt(3.0))
+            .child(icon(&ui::TRIANGLE_ALERT, 12.0).color(t.danger).mt(2.0))
             .child(
                 text(e.clone())
                     .font(theme::SM)
@@ -534,30 +493,25 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
         .gap(8.0)
         .justify_end()
         .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Regular)
-                .on_press(|s: &mut App| s.close_dialog())
-                .build(k)
+            ui::Button::new("Cancel", Look::Outline)
+                .on_press(|s: &mut App, _| s.close_dialog())
+                .build(k, t)
                 .key("cancel"),
         )
         .child(
-            busy(
-                Button::new("Add project").variant(ButtonVariant::Contrast),
-                d.adding.then_some("Adding…"),
-                k,
-                t.primary_fg,
+            ui::Button::new(
+                if d.adding { "Adding…" } else { "Add project" },
+                Look::Primary,
             )
-            .control_size(ControlSize::Regular)
-            // Not dimmed while adding: it's busy, not unavailable (a second press does nothing).
-            .disabled(!d.can_add() && !d.adding)
-            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+            .loading(d.adding)
+            // As GPUI's: disabled while it adds, too.
+            .disabled(!d.can_add())
+            .on_press(|s: &mut App, tx: &mut Tx| {
                 s.dialog_do(|d, out| d.add(out));
                 tx.request_poll();
             })
-            .build(k)
-            .key("add")
-            .default_button(),
+            .build(k, t)
+            .key("add"),
         );
 
     col()
@@ -565,8 +519,6 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
         .w_full()
         .shrink()
         .min_h(0.0)
-        .px(16.0)
-        .pb(16.0)
         .gap(12.0)
         .children(search)
         .child(list)
@@ -575,18 +527,18 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
         .child(actions)
 }
 
-fn repo_list(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
+fn repo_list(d: &AddProject, _k: &Kit, t: &Theme, now: i64) -> El {
     let rows = d.visible();
     let empty = rows.is_empty();
     let query = !d.search.text.trim().is_empty();
+    // `max_h(220)`, `rounded_md`, `border_1`, `p_1`; the rows touch.
     let mut list = col()
         .key("repo-list")
         .w_full()
         .max_h(220.0)
-        .radius(k.radius.md)
+        .radius(ui::RADIUS)
         .border(1.0, t.border)
-        .padding(4.0)
-        .gap(2.0);
+        .padding(5.0);
     for (i, r) in rows.into_iter().enumerate() {
         let taken = d.is_taken(&r);
         let selected = d.selected.as_ref().is_some_and(|s| same_repo(s, &r));
@@ -606,6 +558,7 @@ fn repo_list(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
             "{}{branch}{when}",
             if r.private { "private" } else { "public" }
         );
+        // `h_flex().gap_2().px_2().py_1().rounded_md()`.
         let mut e = row()
             .key(row_key(&r))
             .role("option")
@@ -615,7 +568,7 @@ fn repo_list(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
             .px(8.0)
             .py(4.0)
             .center_y()
-            .radius(k.radius.md)
+            .radius(ui::RADIUS)
             .child(
                 text(r.full_name())
                     .font(theme::SM_SEMIBOLD)
@@ -626,7 +579,9 @@ fn repo_list(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
                     .font(theme::XS)
                     .color(t.muted)
                     .truncate()
-                    .grow(1.0),
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
             )
             // Each list's rows come in one after another; a filter brings back only a few.
             .transition(row_motion())
@@ -638,7 +593,7 @@ fn repo_list(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
             e = e.opacity(0.5).child(note(t, "added"));
         } else {
             if !selected {
-                e = e.hover(t.hover).cursor(Cursor::Pointer);
+                e = e.hover_fill(t.hover).cursor(Cursor::Pointer);
             }
             e = e.on_press(move |s: &mut App| s.dialog_do(|d, out| d.pick(r.clone(), out)));
         }
@@ -659,7 +614,7 @@ fn repo_list(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
 
 fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
     let hint = if d.suggesting {
-        waiting(k, t, "suggesting", "Suggesting scripts…")
+        note(t, "Suggesting scripts…").key("suggesting")
     } else if d.agents_setup {
         note(t, "Runs .agents/setup. Scripts here run first.").key("hint-agents")
     } else {
@@ -668,8 +623,11 @@ fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
     let rows = d.scripts.iter().map(|r| {
         let id = r.id;
         let input = TextInput::new(&r.edit)
+            .plain()
             .placeholder("e.g. npm ci")
             .width(None)
+            .height(22.0)
+            .text_style(theme::INPUT)
             .label("Setup script")
             .on_edit(move |s: &mut App| s.script_edit(id))
             .on_submit(|s: &mut App, tx: &mut Tx| {
@@ -678,26 +636,30 @@ fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
             })
             .build(k)
             .key(format!("script/{id}/input"));
+        // `h_flex().gap_2()`: the field grows, then the checkbox and a ghost ✕.
         row()
             .key(format!("script/{id}"))
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(el().grow(1.0).shrink().min_w(0.0).child(input))
+            .child(el().grow(1.0).shrink().min_w(0.0).child(ui::field_box(
+                input,
+                t,
+                r.edit.focused,
+                true,
+            )))
             .child(
-                Checkbox::new(r.fresh_only)
-                    .label("From scratch only")
-                    .on_toggle(move |s: &mut App| s.dialog_do(|d, _| d.toggle_fresh_only(id)))
-                    .build(k)
-                    .key(format!("script/{id}/fresh")),
+                ui::checkbox("From scratch only", r.fresh_only, t, move |s: &mut App| {
+                    s.dialog_do(|d, _| d.toggle_fresh_only(id))
+                })
+                .key(format!("script/{id}/fresh")),
             )
             .child(
-                IconButton::new(k.glyph.close)
-                    .variant(IconButtonVariant::Ghost)
-                    .label("Remove")
+                ui::Button::icon_only(&ui::X, Look::Ghost)
+                    .size(ui::Size::XSmall)
                     .help("Remove")
-                    .on_press(move |s: &mut App| s.dialog_do(|d, _| d.remove_script(id)))
-                    .build(k)
+                    .on_press(move |s: &mut App, _| s.dialog_do(|d, _| d.remove_script(id)))
+                    .build(k, t)
                     .key(format!("script/{id}/remove")),
             )
             .transition(row_motion())
@@ -721,20 +683,18 @@ fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
         .children(rows)
         .child(
             row().child(
-                Button::new("Add a script")
-                    .icon(&rune_kit::glyphs::PLUS)
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Regular)
+                ui::Button::new("Add a script", Look::Ghost)
+                    .icon(&ui::PLUS)
                     .disabled(d.suggesting)
                     // The new row's field takes focus, to type in.
-                    .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    .on_press(|s: &mut App, tx: &mut Tx| {
                         let mut id = None;
                         s.dialog_do(|d, _| id = Some(d.add_script()));
                         if let Some(id) = id {
                             tx.focus(format!("script/{id}/input"), false);
                         }
                     })
-                    .build(k)
+                    .build(k, t)
                     .key("add-script"),
             ),
         )

@@ -12,12 +12,24 @@ pub struct Theme {
     pub muted: Color,
     pub popover: Color,
     pub border: Color,
-    pub input_border: Color,
+    /// A field's or outline button's border (`input`).
+    pub input: Color,
+    /// A field's or outline button's fill (`input_background()`: `background` in light, `input`
+    /// at 30% in dark).
+    pub input_bg: Color,
     pub ring: Color,
     /// A picked row.
     pub accent: Color,
-    /// A row under the pointer.
+    /// A row under the pointer (`secondary`).
     pub hover: Color,
+    /// An outline button under the pointer, and held (`input` at 50% and 70%).
+    pub outline_hover: Color,
+    pub outline_active: Color,
+    /// A ghost button under the pointer (`accent`, at 50% in dark), and held.
+    pub ghost_hover: Color,
+    pub ghost_active: Color,
+    /// A disabled button's label (`muted_foreground` at 50%).
+    pub disabled_fg: Color,
     pub danger: Color,
     pub success: Color,
     pub overlay: Color,
@@ -34,6 +46,25 @@ fn c(s: &str) -> Color {
 }
 
 pub fn theme(dark: bool) -> Theme {
+    let t = palette(dark);
+    let input_bg = if dark {
+        t.input.alpha(0.3)
+    } else {
+        t.background
+    };
+    Theme {
+        input_bg,
+        outline_hover: t.input.alpha(0.5),
+        outline_active: t.input.alpha(0.7),
+        ghost_hover: if dark { t.accent.alpha(0.5) } else { t.accent },
+        ghost_active: t.input.alpha(0.7),
+        disabled_fg: t.muted.alpha(0.5),
+        ..t
+    }
+}
+
+/// Flotilla Day and Night's own colours; `theme` derives the rest as gpui-component does.
+fn palette(dark: bool) -> Theme {
     if dark {
         Theme {
             background: c("#1D1322"),
@@ -41,10 +72,10 @@ pub fn theme(dark: bool) -> Theme {
             muted: c("#A898AE"),
             popover: c("#251929"),
             border: c("#33243A"),
-            input_border: c("#3E2D46"),
+            input: c("#3E2D46"),
             ring: c("#C2A7E2"),
             accent: c("#2C1F32"),
-            hover: c("#261A2B"),
+            hover: c("#2C1F32"),
             danger: c("#F37173"),
             success: c("#6ACB92"),
             overlay: c("#0B060DA6"),
@@ -54,6 +85,12 @@ pub fn theme(dark: bool) -> Theme {
             primary_fg: c("#241629"),
             primary_hover: c("#CEB8E8"),
             primary_active: c("#B597DA"),
+            input_bg: Color::TRANSPARENT,
+            outline_hover: Color::TRANSPARENT,
+            outline_active: Color::TRANSPARENT,
+            ghost_hover: Color::TRANSPARENT,
+            ghost_active: Color::TRANSPARENT,
+            disabled_fg: Color::TRANSPARENT,
         }
     } else {
         Theme {
@@ -62,10 +99,10 @@ pub fn theme(dark: bool) -> Theme {
             muted: c("#6C5C73"),
             popover: c("#FFFFFF"),
             border: c("#E7DEEB"),
-            input_border: c("#DACEE0"),
+            input: c("#DACEE0"),
             ring: c("#8E6CB8"),
             accent: c("#EFE7F2"),
-            hover: c("#F3EDF5"),
+            hover: c("#EFE7F2"),
             danger: c("#C93D47"),
             success: c("#1E7F48"),
             overlay: c("#2416293D"),
@@ -75,6 +112,12 @@ pub fn theme(dark: bool) -> Theme {
             primary_fg: c("#FFFFFF"),
             primary_hover: c("#432A4A"),
             primary_active: c("#24152A"),
+            input_bg: Color::TRANSPARENT,
+            outline_hover: Color::TRANSPARENT,
+            outline_active: Color::TRANSPARENT,
+            ghost_hover: Color::TRANSPARENT,
+            ghost_active: Color::TRANSPARENT,
+            disabled_fg: Color::TRANSPARENT,
         }
     }
 }
@@ -90,7 +133,9 @@ pub fn kit(t: &Theme, dark: bool) -> Kit {
     (p.page, p.bg_base, p.layer_01) = (t.background, t.background, t.popover);
     (p.text_base, p.text_strong, p.icon_base) = (t.foreground, t.foreground, t.foreground);
     (p.text_muted, p.text_weak, p.icon_muted) = (t.muted, t.muted, t.muted);
-    (p.border_base, p.border_weak, p.border_muted) = (t.border, t.border, t.input_border);
+    // A field's placeholder is `muted_foreground` in GPUI.
+    p.text_faint = t.muted;
+    (p.border_base, p.border_weak, p.border_muted) = (t.border, t.border, t.input);
     p.border_focus = t.ring;
     p.bg_accent = t.accent;
     p.scrim = t.overlay;
@@ -101,9 +146,16 @@ pub fn kit(t: &Theme, dark: bool) -> Kit {
     k
 }
 
-/// gpui's `text_sm` and `text_xs`, which the GPUI dialog uses.
-pub const SM: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
-pub const SM_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
-pub const XS: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-pub const XS_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
-pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(22.0);
+/// gpui's `text_sm` and `text_xs`, which the GPUI dialog uses. GPUI's default line height is
+/// the golden ratio, rounded to whole pixels: 23 for 14 points, 19 for 12.
+pub const SM: TextStyle = TextStyle::new(14.0, 400.0).lh(23.0);
+pub const SM_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(23.0);
+pub const XS: TextStyle = TextStyle::new(12.0, 400.0).lh(19.0);
+pub const XS_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(19.0);
+/// gpui-component's dialog title: `text_base`, semibold, line height 1.25.
+pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(20.0);
+/// gpui-component sets line height 1.25 on buttons, inputs and checkbox labels.
+pub const BUTTON_SM: TextStyle = TextStyle::new(14.0, 400.0).lh(17.5);
+pub const BUTTON_XS: TextStyle = TextStyle::new(12.0, 400.0).lh(15.0);
+pub const INPUT: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
+pub const CHECKBOX: TextStyle = TextStyle::new(14.0, 400.0).lh(17.5);

@@ -183,6 +183,22 @@ fn suggest(repo: &str) -> Result<Suggestions, String> {
     })
 }
 
+/// GPUI's snapshot seed (`AddProjectView::snapshot_repos`): three private `acme` repos on
+/// `main`, pushed at `pushed`, so the two dialogs compare like for like.
+pub fn acme_repos(pushed: &str) -> Vec<RepoInfo> {
+    ["flotilla-playground", "retry-lab", "webhooks"]
+        .into_iter()
+        .map(|name| RepoInfo {
+            owner: "acme".into(),
+            name: name.into(),
+            private: true,
+            default_branch: "main".into(),
+            pushed_at: Some(pushed.into()),
+            description: None,
+        })
+        .collect()
+}
+
 /// The account's repos, newest push first, pushed relative to `now`.
 pub fn repos(now: i64) -> Vec<RepoInfo> {
     let hour = 3_600_000;
