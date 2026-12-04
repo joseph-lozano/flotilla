@@ -56,7 +56,7 @@ pub fn mcp_config(url: &str, token: &str) -> String {
 
 /// The `claude` to run: `FLOTILLA_CLAUDE`, else the one on `PATH`. This crate's own tests
 /// never run Claude Code: theirs ends at once without answering.
-fn claude_bin() -> String {
+pub(crate) fn claude_bin() -> String {
     if cfg!(test) {
         return "true".into();
     }
