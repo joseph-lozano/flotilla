@@ -26,6 +26,7 @@ cargo run                                    # the window, over the stand-in ser
 SPIKE_FAIL_REPOS=1 cargo run                 # the first repo list fails, to try Try again
 cargo run -- --list-scenes                   # checking-gh, loading, loaded, picked, adding, …
 cargo run -- --snap out.png --scene picked --settle --size 1180x780
+cargo run -- --snap out.png --scene acme-suggested --settle --size 1180x780 --scale 1
 cargo run -- --tree tree.json --scene loaded # element + accessibility tree
 ```
 
@@ -52,9 +53,10 @@ plain `struct AddProject` the app owns, a view function over it, and handlers th
 `&mut App`. Nothing needs notifying: `view` re-runs after any handler or `AppHandle::update`.
 Where GPUI emits an `AddProjectEvent` for the app to turn into a request, the Rune version pushes
 the request onto an outbox that the app's `poll` sends. The state, its methods and its rules are
-the GPUI view's nearly line for line (`src/add_project.rs`: 743 lines before its tests, against
+the GPUI view's nearly line for line (`src/add_project.rs`: 705 lines before its tests, against
 GPUI's 683, which include 60 lines of snapshot hooks Rune doesn't need). Each script row's
-`Entity<InputState>` becomes a plain `TextEdit` in the state.
+`Entity<InputState>` becomes a plain `TextEdit` in the state. gpui-component's controls, as the
+dialog uses them, are `src/ui.rs` (350 lines).
 
 What took thought:
 
@@ -65,10 +67,49 @@ What took thought:
 - **Theme.** `Kit::from_palette` alone gave a pink light mode. `src/theme.rs` seeds it from
   Flotilla Day and Night and then sets the tokens the dialog shows to the theme's own colours.
   A full migration would map all of `flotilla-theme.json` this way.
-- **Focus.** `El::autofocus` names what a modal focuses when it opens; a row added later takes
-  focus through `Tx::focus`.
-- **Busy buttons.** rune-kit's `ButtonVariant::Loading` is a quiet skin without a spinner;
-  `Button::label_with` puts one in.
+- **Controls.** rune-kit's buttons, fields and checkbox carry OpenCode's look (filled fields,
+  sheen and shadows on buttons, a fainter disabled state), and its `TextInput` paints the caret
+  in the text's colour. `src/ui.rs` builds gpui-component's from Rune's primitives (`row`,
+  `text_input`, `hover_fill`, `focus_ring`, `box_shadow`): about 350 lines for the three. A
+  migration would grow this into the app's own small kit, as gpui-component is today.
+- **Borders.** A Rune border takes no layout space (GPUI's does, border-box), so a bordered
+  thing's padding is one point more than gpui-component's to put its content in the same place.
+- **Focus.** `El::autofocus` names what a modal focuses when it opens; a field that shows later
+  (the search, once gh signs in) or a row added later takes it through `Tx::focus`. A button
+  that takes focus from the keyboard only (`keyboard_focus_only`) and leaves it where it was
+  on a click (`preserve_focus_on_press`) is gpui-component's button.
+- **Dismissal.** The modal is the full-window layer, so the scrim hears its own clicks and can
+  leave the title bar's 34 points alone, as gpui-component does.
+- **Tooltips.** `Cx::help_look` restyles every `El::help` tooltip in one place.
+- **Busy buttons.** A spinner before the label (`ui::Button::loading`).
+
+## Parity with GPUI
+
+Compared state by state with `flotilla-app --features snapshot` under Xvfb at 1180×780, light
+and dark: GPUI driven by its snapshot script (plus a few local, uncommitted steps to inject
+suggestions, errors and taken repos), the spike by its `acme-*` scenes (GPUI's own three repos)
+and `--script`, both windows by `xdotool`. With the same typeface (DejaVu Sans, set by hand),
+every box lands within a pixel of GPUI's; the differences left:
+
+- **Typeface.** GPUI uses `.SystemUIFont` (SF on macOS, fontconfig's sans on Linux); Rune
+  draws its bundled Inter and has no system UI family (`Family::SystemMono` exists, a
+  `SystemSans` doesn't). Text is the same size but a little narrower, so a label's button is too.
+- **Extras kept:** springs on the dialog, scrim and rows (GPUI slides the dialog down over
+  250 ms); a spinner on busy buttons (GPUI dims them and shows one only where the button has an
+  icon); Up and Down move the pick from the search field (they do nothing in GPUI).
+- **Where GPUI is wrong, the spike isn't:**
+  - With no cached list, a failed first fetch shows "No repos on this GitHub account" and
+    "Couldn't refresh" instead of the error and Try again (the server's empty cache reads as a
+    list). The spike takes an empty cache as none.
+  - Enter adds the project even with Cancel focused. Here a focused button takes its own Enter;
+    elsewhere Enter adds, as in GPUI.
+  - The content's scroll area cuts the top off the search field's focus ring.
+  - The toast draws under Settings' scrim (Settings is a dialog in GPUI). In the spike Settings
+    is part of the window behind the dialog, so the toast is on top.
+- **Placement:** a tooltip is centred on its element; GPUI hangs a `div`'s at the pointer.
+- **Linux only:** GPUI draws subpixel (coloured) text antialiasing here, Rune greyscale; under
+  Xvfb with no window manager the window has no focus until clicked, so the search field's
+  ring shows only then.
 
 The backend fits as it is. Today `backend.rs` pushes `ServerMsg`s into a `smol` channel that a
 `cx.spawn_in` loop drains. Under Rune a thread drains it and calls

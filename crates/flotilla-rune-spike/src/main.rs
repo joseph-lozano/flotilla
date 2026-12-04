@@ -136,7 +136,14 @@ impl App {
         match reply {
             Reply::Gh(gh) => {
                 self.gh = gh.clone();
+                let search_appears =
+                    gh.signed_in() && self.dialog.as_ref().is_some_and(|d| !d.gh.signed_in());
                 self.dialog_do(|d, out| d.set_gh(gh, out));
+                // The search field shows once gh is signed in: it takes focus, as it had it
+                // from the start in GPUI.
+                if search_appears {
+                    tx.focus("search", false);
+                }
             }
             Reply::Cached(list) => self.dialog_do(|d, _| d.set_cached(list)),
             Reply::Repos { repos, done, login } => {
@@ -358,6 +365,8 @@ fn tooltip_look(t: &Theme, dark: bool) -> rune::HelpLook {
         .radius(ui::RADIUS)
         .padding(9.0, 3.0)
         .font(theme::SM)
+        // One line however long, as gpui-component's.
+        .max_width(None)
         .gap(12.0)
         .margin(4.0)
         .delay(0.5)

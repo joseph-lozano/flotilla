@@ -144,6 +144,13 @@ impl AddProject {
         if matches!(self.repos, Some(Ok(_))) && !self.refreshing {
             return;
         }
+        // No list last time: the server says so with an empty one. Taken as a list, a first
+        // fetch that failed would read as a failed refresh of it ("No repos on this GitHub
+        // account", "Couldn't refresh") instead of the error and Try again. (GPUI's dialog
+        // does that.)
+        if repos.is_empty() {
+            return;
+        }
         self.repos = Some(Ok(repos));
         self.cached = true;
         self.refreshing = true;
@@ -430,6 +437,8 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
                 note(t, "Couldn't refresh")
                     .key("refresh-failed")
                     .help(e.clone())
+                    // GPUI hangs a `div`'s tooltip under the pointer, not over it.
+                    .help_side(rune::Side::Bottom)
             })
         };
         let field = ui::editor(&d.search, "Search your repos", "Search your repos", t)
@@ -502,7 +511,11 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
                 tx.request_poll();
             })
             .build(k, t)
-            .key("add"),
+            .key("add")
+            // Enter where nothing else takes it (a field submits, a focused button presses
+            // itself) adds, as GPUI's dialog does. GPUI adds even with Cancel focused; here
+            // Cancel takes its own Enter.
+            .default_button(),
         );
 
     col()
@@ -814,6 +827,21 @@ mod tests {
         // A list for the last account, arriving late, is dropped.
         d.set_repos(Ok(repos(0)), true, Some(crate::server::LOGIN));
         assert!(d.repos.is_none());
+    }
+
+    #[test]
+    fn with_no_cache_a_failed_first_fetch_offers_try_again() {
+        let mut d = AddProject::new(HashSet::new(), signed_in());
+        // No list last time.
+        d.set_cached(Vec::new());
+        assert!(d.loading());
+        d.set_repos(Err("gh: HTTP 502".into()), true, None);
+        assert!(matches!(&d.repos, Some(Err(e)) if e == "gh: HTTP 502"));
+        assert!(d.refresh_failed.is_none());
+        let mut out = Vec::new();
+        d.retry(&mut out);
+        assert!(d.loading());
+        assert_eq!(out, [Request::ListRepos]);
     }
 
     #[test]
