@@ -16,6 +16,7 @@ pub const DEV_SCHEME: &str = "flotilla-dev";
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// Everything a device does: the Mac, Linux and iPhone apps.

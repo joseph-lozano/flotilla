@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 /// The agents' use, hour by hour (UTC) over the last 31 days, each hour's tokens priced. Each
 /// device adds the hours up into its own days (`flotilla_model::spend`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct AgentUsage {
     /// Oldest first.
     pub hours: Vec<UsageHour>,
@@ -23,6 +24,7 @@ pub struct AgentUsage {
 /// speed (requests priced at a long context's rates, or whose cost the harness gave, are kept
 /// apart): they add up.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct UsageHour {
     /// The quarter hour's start (ms since the epoch, on a quarter hour in UTC, so every time
     /// zone's days begin at one; from servers before them, on the hour).
@@ -44,6 +46,7 @@ pub struct UsageHour {
 /// Tokens by kind, as T3 counts them. Input is only what wasn't read from the cache; output
 /// includes reasoning, which is also counted apart.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct TokenTotals {
     pub input: u64,
     pub cache_read: u64,
@@ -72,6 +75,7 @@ impl TokenTotals {
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Speed {
     #[default]
@@ -104,6 +108,7 @@ impl Speed {
 /// harness gave at Fast for a model with no public price); `saved` what reading from the cache
 /// saved over sending it all as input. Neither is added to the whole again.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct UsageCost {
     pub input: f64,
     pub cache_read: f64,

@@ -34,6 +34,7 @@ pub const CAPABILITIES: &[&str] = &["deltas", "resume", "progress", "blobs"];
 
 /// Client → server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Up {
     /// First, once per connection.
@@ -62,6 +63,7 @@ pub enum Up {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Hello {
     pub proto: u32,
     /// `flotilla-desktop`, `flotilla-cli`…
@@ -89,6 +91,7 @@ pub struct Hello {
 
 /// A view a client subscribes to, and the revision of it it holds (none: send it whole).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Held {
     #[serde(flatten)]
     pub view: ViewKey,
@@ -98,6 +101,7 @@ pub struct Held {
 
 /// Server → client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Down {
     Welcome(Welcome),
@@ -160,6 +164,7 @@ impl Down {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Welcome {
     pub proto: u32,
     pub server: ServerInfo,
@@ -183,6 +188,7 @@ pub struct Welcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ServerInfo {
     /// Kept with the database, so it's the same across restarts.
     pub id: String,
@@ -191,6 +197,7 @@ pub struct ServerInfo {
 
 /// `GET /.well-known/flotilla`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Descriptor {
     pub server: ServerInfo,
     pub protocol: u32,
@@ -199,6 +206,7 @@ pub struct Descriptor {
 
 /// `POST /v1/pair`: a pairing code, and what to call the device it pairs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PairRequest {
     pub code: Secret,
     pub device_name: String,
@@ -212,6 +220,7 @@ pub struct PairRequest {
 /// `POST /v1/pair`'s answer: the new device and its token (sent this once; the server keeps
 /// only its hash), and which server it's for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Paired {
     pub device: String,
     pub token: Secret,
@@ -220,6 +229,7 @@ pub struct Paired {
 
 /// `PUT /v1/blobs`' answer: the stored file's id (from its contents) and size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Blob {
     pub id: String,
     pub size: u64,
@@ -227,6 +237,7 @@ pub struct Blob {
 
 /// One change in a delta, on the view's JSON (see `crate::delta`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     /// A field, replaced whole.

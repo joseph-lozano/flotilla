@@ -9,6 +9,7 @@ pub const MIN_GH: (u32, u32) = (2, 81);
 
 /// A GitHub repo Flotilla starts threads in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Project {
     pub id: String,
     pub owner: String,
@@ -49,6 +50,7 @@ impl Project {
 /// One run of a project's setup scripts on a new commit, preparing the VM its new threads
 /// copy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct SetupRun {
     pub id: String,
     pub project_id: String,
@@ -76,6 +78,7 @@ impl SetupRun {
 
 /// A setup script for a project: run in the repo's folder, in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct SetupScript {
     pub command: String,
     /// Run only when setting up from scratch (a fresh clone), not on every update.
@@ -93,6 +96,7 @@ impl SetupScript {
 
 /// What Add project suggests for a repo.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Suggestions {
     pub scripts: Vec<SetupScript>,
     /// The repo has `.agents/setup`, which runs in every setup anyway.
@@ -101,6 +105,7 @@ pub struct Suggestions {
 
 /// A repo gh's account can see.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct RepoInfo {
     pub owner: String,
     pub name: String,
@@ -118,6 +123,7 @@ impl RepoInfo {
 
 /// An open pull request a thread could start on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct OpenPr {
     pub number: i64,
     pub title: String,
@@ -132,6 +138,7 @@ pub struct OpenPr {
 
 /// A project's open pull requests and branches, for New thread's branch picker.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct BranchChoices {
     pub prs: Vec<OpenPr>,
     pub branches: Vec<String>,
@@ -139,6 +146,7 @@ pub struct BranchChoices {
 
 /// What gh can do for Flotilla, where the engine runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub enum GhStatus {
     /// Not looked yet.
     Unknown,
@@ -189,6 +197,7 @@ impl GhStatus {
 
 /// A check on a pull request's head commit, reduced to what Flotilla shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Check {
     pub name: String,
     /// `pass`, `fail` or `pending`.
@@ -201,6 +210,7 @@ pub struct Check {
 
 /// A thread's pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PullRequest {
     pub number: i64,
     pub url: String,

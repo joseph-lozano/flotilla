@@ -44,6 +44,7 @@ const LEAD: usize = 24;
 
 /// What a hit is: a thread's title, or one of its messages (as `Message::kind` says it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum HitKind {
     Title,
@@ -76,6 +77,7 @@ impl HitKind {
 /// One thing a search found: a thread by its title (or PR, branch, project), or a thread by
 /// its messages, as its best one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct SearchHit {
     pub thread: String,
     /// The thread's title.
@@ -674,6 +676,7 @@ const PICK_PREFIX: usize = 3;
 /// How often and how recently a thread was opened, and what it was last opened for from a
 /// search: kept by the server ([`record_open`]), so every device ranks by the same.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Opens {
     /// The last open that counted (ms).
     pub at: i64,
@@ -689,6 +692,7 @@ impl Eq for Opens {}
 
 /// A query a thread was opened for from a search, as [`picked_query`] has it, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct SearchPick {
     pub query: String,
     pub at: i64,

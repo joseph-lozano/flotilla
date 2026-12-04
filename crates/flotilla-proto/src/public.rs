@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// How long a link stays public.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PublicFor {
     Hour,
@@ -59,6 +60,7 @@ impl PublicFor {
 
 /// A port's link while anyone may open it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PublicLink {
     pub port: u16,
     /// The link, with no token.

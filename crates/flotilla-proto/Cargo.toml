@@ -6,8 +6,16 @@ version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# `JsonSchema` for every wire type, to publish the protocol (`crate::schema`).
+schema = ["dep:schemars"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+schemars = { workspace = true, optional = true }
 unicode-normalization = "0.1.26"
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+
+[dev-dependencies]
+schemars.workspace = true
