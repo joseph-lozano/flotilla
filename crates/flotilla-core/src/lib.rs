@@ -22,7 +22,6 @@ pub mod orchestrate;
 pub mod owner;
 pub mod prices;
 pub mod projects;
-pub mod provision;
 pub mod public;
 pub mod push;
 pub mod remote_mcp;

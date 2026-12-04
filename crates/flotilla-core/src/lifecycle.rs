@@ -1947,9 +1947,6 @@ impl Core {
         if !unasked && !keeps_archive {
             self.store.set_archived(thread_id, false)?;
         }
-        // The agent's files (the `flotilla` command, the instructions) go in first when the VM
-        // lacks what it should have now, so it waits for the VM even on a first prompt.
-        let provision = crate::provision::needed(&self.store, thread_id);
         // The agent works in the VM through its tools: the VM must be up.
         let mut t = self.ensure_up(thread_id, by)?;
         let sandbox_id = Self::sandbox_id(&t)?;
@@ -1963,14 +1960,6 @@ impl Core {
                 .and_then(|p| self.store.project(p).ok().flatten())
                 .map(|p| p.dir().to_string()),
         };
-        // Without them the agent would run missing your instructions and skills: the prompt
-        // waits for them (one more try, for a VM still settling after it came up).
-        if provision
-            && crate::provision::write(&self.boat, &self.store, thread_id, &sandbox_id).is_err()
-        {
-            sleep(Duration::from_secs(2));
-            crate::provision::write(&self.boat, &self.store, thread_id, &sandbox_id)?;
-        }
         may(&self.store)?;
         // OpenCode drops a prompt that starts with an unknown /name: keep that one plain text.
         let known: Vec<String> = crate::mentions::stored(&self.store, thread_id)
