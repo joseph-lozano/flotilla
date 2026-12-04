@@ -111,7 +111,7 @@ pub fn command(l: &Launch) -> Command {
 }
 
 /// What the agent is told about where it works, then the repo's own instructions.
-pub fn system_prompt(vm: &ThreadVm, instructions: &str) -> String {
+pub fn system_prompt(vm: &ThreadVm, yours: &str, instructions: &str) -> String {
     let repo = vm
         .repo
         .as_deref()
@@ -127,6 +127,10 @@ pub fn system_prompt(vm: &ThreadVm, instructions: &str) -> String {
          Flotilla thread by its id. The `flotilla` command in the VM (run with vm_bash) still \
          asks the user, hands work to other agents and so on."
     );
+    if !yours.trim().is_empty() {
+        s.push_str("\n\n# Your user's instructions (from Flotilla's Settings)\n\n");
+        s.push_str(yours.trim());
+    }
     if !instructions.trim().is_empty() {
         s.push_str("\n\n# The repo's instructions\n\n");
         s.push_str(instructions.trim());

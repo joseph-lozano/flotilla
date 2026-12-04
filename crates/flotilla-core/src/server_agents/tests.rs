@@ -268,3 +268,53 @@ fn only_the_agents_that_run_on_the_server_are_offered() {
         ["claude-code"]
     );
 }
+
+#[test]
+fn your_skills_go_in_claude_codes_folder_and_change_with_settings() {
+    let dir = Tmp::new();
+    let db = dir.path().join("flotilla.db");
+    let store = crate::store::Store::open(&db).unwrap();
+    let a = Arc::new(ServerAgents::new(&db, BoatClient::new("k".into()).unwrap()));
+    // A skill folder, packed as a client packs it.
+    let pack = |name: &str, body: &str| {
+        let src = dir.path().join(format!("src-{name}"));
+        std::fs::create_dir_all(src.join(name)).unwrap();
+        std::fs::write(src.join(name).join("SKILL.md"), body).unwrap();
+        let out = std::process::Command::new("tar")
+            .args(["-czf", "-", "-C"])
+            .arg(&src)
+            .arg(name)
+            .output()
+            .unwrap();
+        let blob = crate::blobs::Blobs::beside(&db).put(&out.stdout).unwrap();
+        crate::skills::put(
+            &store,
+            crate::skills::UserSkill {
+                name: name.into(),
+                description: String::new(),
+                blob: blob.id,
+                size: out.stdout.len() as u64,
+                folder: src,
+                from: None,
+                from_name: String::new(),
+                added_ms: 0,
+            },
+        )
+        .unwrap();
+    };
+    pack("deploy", "# Deploy");
+    a.put_skills(&store).unwrap();
+    let skills = a.claude_config_dir().join("skills");
+    assert_eq!(
+        std::fs::read_to_string(skills.join("deploy/SKILL.md")).unwrap(),
+        "# Deploy"
+    );
+    // Claude Code's own skill of another name is left alone; one removed in Settings goes.
+    std::fs::create_dir_all(skills.join("mine")).unwrap();
+    crate::skills::remove(&store, "deploy").unwrap();
+    pack("review", "# Review");
+    a.put_skills(&store).unwrap();
+    assert!(!skills.join("deploy").exists());
+    assert!(skills.join("review/SKILL.md").exists());
+    assert!(skills.join("mine").exists());
+}

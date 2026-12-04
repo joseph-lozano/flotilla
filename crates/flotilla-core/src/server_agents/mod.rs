@@ -197,6 +197,9 @@ pub struct ServerAgents {
     boat: BoatClient,
     convs: Mutex<HashMap<String, Arc<Mutex<Conv>>>>,
     mcp: OnceLock<std::result::Result<mcp::Endpoint, String>>,
+    /// Held while your skills are put in Claude Code's folder, so two turns starting at once
+    /// don't both do it.
+    skills: Mutex<()>,
 }
 
 type BoatResult<T> = std::result::Result<T, BoatError>;
@@ -225,6 +228,7 @@ impl ServerAgents {
             boat,
             convs: Mutex::new(HashMap::new()),
             mcp: OnceLock::new(),
+            skills: Mutex::new(()),
         }
     }
 
@@ -238,6 +242,86 @@ impl ServerAgents {
     /// VM). Claude Code keeps its session under `projects/` by this path.
     pub fn work_dir(&self, conversation_id: &str) -> PathBuf {
         self.dir.join(conversation_id).join("work")
+    }
+
+    /// Your skills from Settings, in Claude Code's folder on the server (`skills/`): put there
+    /// again only when they've changed. The ones Flotilla put there before are listed in
+    /// `flotilla-skills.txt` and cleared first; a skill of the same name already there (Claude
+    /// Code's own) is left alone, as provisioning a VM did.
+    pub fn put_skills(&self, store: &crate::store::Store) -> std::result::Result<(), String> {
+        let _held = self.skills.lock().unwrap_or_else(|e| e.into_inner());
+        let config = self.claude_config_dir();
+        let dir = config.join("skills");
+        let (list, stamp_file) = (
+            config.join("flotilla-skills.txt"),
+            config.join("flotilla-skills.stamp"),
+        );
+        let chosen = crate::skills::chosen(store);
+        let stamp: String = chosen
+            .iter()
+            .map(|s| format!("{} {}\n", s.name, s.blob))
+            .collect();
+        if std::fs::read_to_string(&stamp_file).ok().as_deref() == Some(stamp.as_str()) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for n in std::fs::read_to_string(&list).unwrap_or_default().lines() {
+            if crate::skills::valid_name(n) {
+                let _ = std::fs::remove_dir_all(dir.join(n));
+            }
+        }
+        let _ = std::fs::write(&list, "");
+        let new = config.join("skills.new");
+        let _ = std::fs::remove_dir_all(&new);
+        std::fs::create_dir_all(&new).map_err(|e| e.to_string())?;
+        let blobs = crate::blobs::Blobs::beside(&self.db);
+        let mut why = None;
+        for s in &chosen {
+            let bytes = match blobs.read(&s.blob) {
+                Ok(b) => b,
+                Err(e) => {
+                    why.get_or_insert(format!("{}: {e}", s.name));
+                    continue;
+                }
+            };
+            let mut tar = std::process::Command::new("tar")
+                .args(["-xzf", "-", "-C"])
+                .arg(&new)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("tar: {e}"))?;
+            if let Some(mut w) = tar.stdin.take() {
+                let _ = w.write_all(&bytes);
+            }
+            if !tar.wait().is_ok_and(|s| s.success()) {
+                why.get_or_insert(format!("{}: couldn't unpack it", s.name));
+            }
+        }
+        let mut put = String::new();
+        for entry in std::fs::read_dir(&new)
+            .map_err(|e| e.to_string())?
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !entry.path().is_dir()
+                || !crate::skills::valid_name(&name)
+                || dir.join(&name).exists()
+            {
+                continue;
+            }
+            // Listed first: one that fails to move is still ours to clear next time.
+            put.push_str(&name);
+            put.push('\n');
+            let _ = std::fs::write(&list, &put);
+            let _ = std::fs::rename(entry.path(), dir.join(&name));
+        }
+        let _ = std::fs::remove_dir_all(&new);
+        match why {
+            Some(w) => Err(w),
+            None => std::fs::write(&stamp_file, stamp).map_err(|e| e.to_string()),
+        }
     }
 
     /// The Claude Code session a conversation runs in, once its first turn has started.
@@ -419,13 +503,23 @@ impl ServerAgents {
         let vm = c.meta.vm.clone();
         let token = endpoint.open(vm.clone());
         let instructions = tools::repo_instructions(&self.boat, &vm);
+        // Yours from Settings: your instructions in its prompt, your skills in its folder.
+        let yours = match crate::store::Store::open(&self.db) {
+            Ok(store) => {
+                if let Err(e) = self.put_skills(&store) {
+                    eprintln!("[server-agents] couldn't put your skills in place: {e}");
+                }
+                crate::skills::instructions(&store)
+            }
+            Err(_) => String::new(),
+        };
         let launch = claude::Launch {
             model: req.model,
             effort: req.reasoning_effort,
             session: c.meta.session.as_deref(),
             mcp_url: endpoint.url(),
             mcp_token: &token,
-            system_prompt: claude::system_prompt(&vm, &instructions),
+            system_prompt: claude::system_prompt(&vm, &yours, &instructions),
             work: &c.path("work"),
             config_dir: &self.claude_config_dir(),
             token: crate::secrets::claude_token().ok().flatten(),
