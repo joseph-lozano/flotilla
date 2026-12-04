@@ -250,6 +250,8 @@ pub fn poll_thread(
     // 4. Check turn status.
     let stopped = matches!(thread.state, ThreadState::Stopped | ThreadState::Expired);
     let mut statuses_changed = false;
+    // Turns boat says failed, still unsettled: their reply is looked for now, not after the grace.
+    let mut failed_now = Vec::new();
     for mut turn in store.unsettled_turns(thread_id)? {
         let prompt_event = store.event(thread_id, &turn.prompt_id)?;
         let event_status = prompt_event
@@ -278,6 +280,9 @@ pub fn poll_thread(
                     if run.done && !turn.done {
                         turn.done = true;
                         turn.done_at = Some(now_iso());
+                    }
+                    if run.done && run.status == "failed" {
+                        failed_now.push(turn.prompt_id.clone());
                     }
                 }
                 // A stopped VM runs nothing, so whatever boat recorded is final.
@@ -310,9 +315,18 @@ pub fn poll_thread(
     }
 
     // A turn that failed with nothing said: boat can file why (an agent's expired sign-in)
-    // outside the thread's conversation. Find it by the turn's id, once, as the turn settles.
+    // outside the thread's conversation, at once. Find it by the turn's id as soon as boat says
+    // the turn failed (each poll until it's there), and last as the turn settles.
+    let mut asked = out.settled_turns.clone();
+    asked.extend(
+        failed_now
+            .iter()
+            .filter(|t| !asked.contains(t))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
     let silent: Vec<(String, String)> = store
-        .failed_without_reply(thread_id, &out.settled_turns)?
+        .failed_without_reply(thread_id, &asked)?
         .into_iter()
         .map(|t| (t.prompt_id, t.created_at))
         .collect();
@@ -323,6 +337,17 @@ pub fn poll_thread(
                 // Settled now: a later full read of the conversation won't have them.
                 store.settle_events(thread_id, &found)?;
                 out.changed = true;
+                // Its reply is what the grace waits for: the turn is over.
+                for mut turn in store.unsettled_turns(thread_id)? {
+                    if found
+                        .iter()
+                        .any(|e| e.task_id.as_deref() == Some(&turn.prompt_id))
+                    {
+                        turn.settled = true;
+                        store.update_turn(&turn)?;
+                        out.settled_turns.push(turn.prompt_id);
+                    }
+                }
             }
             Ok(_) => {}
             Err(e) => out.warnings.push(format!("failed turn's reply: {e}")),

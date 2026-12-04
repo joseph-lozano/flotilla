@@ -1439,10 +1439,6 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
     // Sent, then failed at once: boat has nothing in the thread's conversation, and says why
     // in another one.
     store.insert_turn(THREAD, "t1", "queued").unwrap();
-    let mut t = store.turns(THREAD).unwrap().remove(0);
-    t.done = true;
-    t.done_at = Some("2020-01-01T00:00:00Z".into());
-    store.update_turn(&t).unwrap();
     fake.runs
         .borrow_mut()
         .insert("t1".into(), ("failed".into(), true));
@@ -1457,8 +1453,10 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
         "taskId": "side", "conversationId": "elsewhere", "data": {"content": "not ours", "model": "m"},
     }));
     let mut live = LiveState::default();
+    // Shown on the first poll that sees it failed, not after the grace.
     let out = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert_eq!(out.settled_turns, vec!["t1".to_string()]);
+    assert!(!out.active);
     let msgs = store.messages(THREAD).unwrap();
     let notice = msgs.iter().find(|m| m.kind == "notice").expect("a notice");
     assert_eq!(
