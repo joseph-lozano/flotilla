@@ -34,7 +34,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 pub use mcp::Session;
 
@@ -98,7 +99,16 @@ struct Running {
     sent: usize,
     answered: usize,
     interrupted: bool,
+    /// When it last printed anything, and when it last answered.
+    last_output: Instant,
+    last_answer: Option<Instant>,
 }
+
+/// After an answer, how long it may stay quiet before it's taken to be done: Claude Code may
+/// fold a steer into the turn it's in, answering once for both.
+const QUIET_AFTER_ANSWER: Duration = Duration::from_secs(5);
+/// How long a new prompt waits for a turn that's ending.
+const ENDING_WAIT: Duration = Duration::from_secs(20);
 
 struct Conv {
     id: String,
@@ -336,14 +346,7 @@ impl ServerAgents {
             Some(id) => self.conv(id)?,
             None => self.new_conv(place, req.provider)?,
         };
-        let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
-        if c.running.is_some() {
-            return Err(err(
-                409,
-                "turn_running",
-                "A turn is running: steer it, or wait for it to end",
-            ));
-        }
+        let mut c = ending(&conv)?;
         let prompt_id = format!("{}.{}", c.id, uuid::Uuid::new_v4().simple());
         let ts = c.stamp();
         let files: Vec<Value> = req
@@ -433,7 +436,36 @@ impl ServerAgents {
             sent: 1,
             answered: 0,
             interrupted: false,
+            last_output: Instant::now(),
+            last_answer: None,
         });
+        // Its input closes once it has answered and gone quiet, so it can end.
+        let watched = self
+            .convs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&c.id)
+            .cloned();
+        if let Some(watched) = watched {
+            let _ = std::thread::Builder::new()
+                .name("flotilla-agent-quiet".into())
+                .spawn(move || {
+                    loop {
+                        std::thread::sleep(Duration::from_millis(500));
+                        let mut c = watched.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(r) = c.running.as_mut() else {
+                            return;
+                        };
+                        if r.stdin.is_some()
+                            && r.last_answer.is_some_and(|a| {
+                                r.last_output <= a && a.elapsed() >= QUIET_AFTER_ANSWER
+                            })
+                        {
+                            r.stdin = None;
+                        }
+                    }
+                });
+        }
         let errors = Arc::new(Mutex::new(String::new()));
         if let Some(stderr) = stderr {
             let errors = errors.clone();
@@ -490,6 +522,9 @@ impl ServerAgents {
                     continue;
                 };
                 let mut c = conv.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(r) = c.running.as_mut() {
+                    r.last_output = Instant::now();
+                }
                 let now = c.stamp();
                 let out = turn.apply(&v, now);
                 if let Some(s) = out.session
@@ -506,6 +541,7 @@ impl ServerAgents {
                     let close = match c.running.as_mut() {
                         Some(r) => {
                             r.answered += 1;
+                            r.last_answer = Some(Instant::now());
                             r.answered >= r.sent
                         }
                         None => true,
@@ -671,6 +707,28 @@ impl ServerAgents {
             last_prompt_preview: None,
             current: true,
         })
+    }
+}
+
+/// The conversation, once no turn runs in it: a turn that's ending (its input closed) is
+/// waited for; one still running is boat's `turn_running`.
+fn ending(conv: &Mutex<Conv>) -> BoatResult<MutexGuard<'_, Conv>> {
+    let start = Instant::now();
+    loop {
+        let c = conv.lock().unwrap_or_else(|e| e.into_inner());
+        match &c.running {
+            None => return Ok(c),
+            Some(r) if r.stdin.is_some() || start.elapsed() > ENDING_WAIT => {
+                return Err(err(
+                    409,
+                    "turn_running",
+                    "A turn is running: steer it, or wait for it to end",
+                ));
+            }
+            Some(_) => {}
+        }
+        drop(c);
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 

@@ -229,3 +229,157 @@ fn claude_on_the_server_works_in_the_vm() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = Path::new("");
 }
+
+/// A "VM" with a repo, the stand-in boat, and the server's agents for it.
+fn setup() -> (
+    PathBuf,
+    PathBuf,
+    Arc<server_agents::ServerAgents>,
+    Place,
+    String,
+) {
+    let root = scratch();
+    let home = root.join("vm-home");
+    let repo = home.join("demo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let url = fake_boat(home);
+    let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
+    let agents = server_agents::shared(&root.join("flotilla.db"), &boat);
+    let place = Place {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_local".into(),
+        repo: Some("demo".into()),
+    };
+    let model = std::env::var("FLOTILLA_LIVE_MODEL").unwrap_or_else(|_| "haiku".into());
+    (root, repo, agents, place, model)
+}
+
+fn ask<'a>(model: &'a str, conv: Option<&'a str>, prompt: &'a str) -> PromptRequest<'a> {
+    PromptRequest {
+        provider: "claude-code",
+        model,
+        reasoning_effort: None,
+        fast: false,
+        conversation_id: conv,
+        prompt,
+        attachments: &[],
+    }
+}
+
+#[test]
+#[ignore = "runs Claude Code for real: needs the claude CLI and a sign-in"]
+fn a_subagent_uses_the_vm_tools_too() {
+    let (root, _repo, agents, place, model) = setup();
+    let r = agents
+        .prompt(
+            place,
+            &ask(
+                &model,
+                None,
+                "Use the Task tool to start one subagent (general-purpose) whose job is: run `wc -l notes.txt` with the vm_bash tool and report the number. Then reply with the number it reported.",
+            ),
+        )
+        .unwrap();
+    assert_eq!(wait(&agents, &r.prompt_id), "finished");
+    let evs = events(&agents, &r.conversation_id);
+    let used = tools_used(&evs);
+    println!("tools used: {used:?}");
+    // Claude Code calls its subagent tool `Agent` (`Task` in `--tools`).
+    assert!(
+        used.iter().any(|u| u == "Agent" || u == "Task"),
+        "no subagent: {used:?}"
+    );
+    assert!(
+        used.iter().any(|u| u == "vm_bash"),
+        "the subagent didn't reach the VM: {used:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "runs Claude Code for real: needs the claude CLI and a sign-in"]
+fn interrupt_then_carry_on() {
+    let (root, _repo, agents, place, model) = setup();
+    let r = agents
+        .prompt(
+            place.clone(),
+            &ask(
+                &model,
+                None,
+                "Run `sleep 60 && echo done` with vm_bash (timeout_seconds 120), then reply with what it printed.",
+            ),
+        )
+        .unwrap();
+    // Until its tool call is under way.
+    let start = Instant::now();
+    while !tools_used(&events(&agents, &r.conversation_id))
+        .iter()
+        .any(|u| u == "vm_bash")
+    {
+        assert!(start.elapsed() < Duration::from_secs(60), "no tool call");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    agents.interrupt(&r.conversation_id).unwrap();
+    assert_eq!(wait(&agents, &r.prompt_id), "interrupted");
+
+    let next = agents
+        .prompt(
+            place,
+            &ask(
+                &model,
+                Some(&r.conversation_id),
+                "Reply with just the word: ready",
+            ),
+        )
+        .unwrap();
+    assert_eq!(wait(&agents, &next.prompt_id), "finished");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "runs Claude Code for real: needs the claude CLI and a sign-in"]
+fn a_steer_is_answered_in_the_same_turn() {
+    let (root, _repo, agents, place, model) = setup();
+    let r = agents
+        .prompt(
+            place,
+            &ask(
+                &model,
+                None,
+                "Run `sleep 8 && echo first` with vm_bash, then reply with what it printed.",
+            ),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let steer = agents
+        .steer(
+            &r.conversation_id,
+            "Also, after that, reply with the word: STEERED",
+        )
+        .unwrap();
+    assert_eq!(steer.mode.as_deref(), Some("queued"));
+    assert_eq!(wait(&agents, &r.prompt_id), "finished");
+    let evs = events(&agents, &r.conversation_id);
+    assert!(evs.iter().any(|e| e["type"] == "steer"));
+    let said: String = evs
+        .iter()
+        .filter(|e| e["type"] == "response")
+        .filter_map(|e| e.pointer("/data/content").and_then(Value::as_str))
+        .collect();
+    println!("said: {said}");
+    assert!(
+        said.contains("STEERED"),
+        "the steer wasn't answered: {said}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
