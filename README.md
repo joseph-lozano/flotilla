@@ -147,7 +147,7 @@ open target/release/Flotilla.app
 ```sh
 sudo apt install build-essential cmake pkg-config libfontconfig-dev libxkbcommon-x11-dev dpkg-dev imagemagick
 script/bundle-linux
-sudo apt install ./target/release/flotilla_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).deb
 ```
 
 Then open Flotilla from your apps.

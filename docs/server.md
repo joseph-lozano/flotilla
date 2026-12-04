@@ -256,7 +256,7 @@ On any other distribution, use the AppImage from the [latest release](https://gi
 ```sh
 sudo apt install build-essential cmake pkg-config libfontconfig-dev libxkbcommon-x11-dev dpkg-dev imagemagick
 script/bundle-linux
-sudo apt install ./target/release/flotilla_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).deb
 ```
 
 This installs `flotilla-app`, its icon, and `com.useflotilla.flotilla.desktop`, which opens `flotilla://` pairing links. apt brings what it needs to run: Vulkan or EGL from your graphics driver, `xdg-utils` and `desktop-file-utils`. `script/bundle-linux --dev` builds Flotilla Dev, which installs beside it.

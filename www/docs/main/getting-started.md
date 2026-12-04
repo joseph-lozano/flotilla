@@ -81,7 +81,7 @@ sudo apt install build-essential cmake pkg-config libfontconfig-dev libxkbcommon
 git clone https://github.com/joseph-lozano/flotilla.git
 cd flotilla
 script/bundle-linux
-sudo apt install ./target/release/flotilla_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).deb
 ```
 
 ## Connect boat.dev
