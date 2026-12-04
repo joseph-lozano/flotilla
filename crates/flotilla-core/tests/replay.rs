@@ -1487,3 +1487,23 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
             .any(|m| m.kind == "notice")
     );
 }
+
+#[test]
+fn a_failed_turn_boat_recorded_anything_for_isnt_discarded() {
+    let store = store_with_thread();
+    store.insert_turn(THREAD, "t1", "failed").unwrap();
+    let mut t = store.turns(THREAD).unwrap().remove(0);
+    (t.done, t.settled) = (true, true);
+    store.update_turn(&t).unwrap();
+    // A reply in the thread's own conversation: the agent ran, so its turn is history.
+    let e = RawEvent::from_value(
+        json!({"id": "r", "type": "response", "timestamp": 1, "taskId": "t1", "conversationId": "conv", "data": {"content": "partway", "model": "m"}}),
+    );
+    store.apply_events(THREAD, &[e], false).unwrap();
+    assert!(!store.discard_failed_turn(THREAD, "t1").unwrap());
+    assert_eq!(store.turns(THREAD).unwrap().len(), 1);
+    assert_eq!(store.events(THREAD).unwrap().len(), 1);
+    // Nor one that didn't fail.
+    store.insert_turn(THREAD, "t2", "finished").unwrap();
+    assert!(!store.discard_failed_turn(THREAD, "t2").unwrap());
+}
