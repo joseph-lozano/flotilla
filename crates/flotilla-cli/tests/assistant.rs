@@ -155,7 +155,7 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
     assert_eq!(kept.len(), 1);
     let token = std::fs::read_to_string(kept[0].path()).unwrap();
     assert!(
-        token.starts_with("fdt_") && !out.contains(token.trim()) && !err.contains(token.trim())
+        token.starts_with("fct_") && !out.contains(token.trim()) && !err.contains(token.trim())
     );
     // Thread commands through --server: reading works, deleting is refused by the server.
     let args = mine(&["--server", &url, "threads"]);
@@ -270,16 +270,9 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
             .any(|l| l.contains("Test assistant") && l.matches("assistant").count() == 2),
         "{out}"
     );
-    // The names from before clients and assistants were called that still work, hidden.
-    let (old, _, ok) = run(&["devices", "--data-dir", &server_dir]);
-    assert!(ok && old == out, "{old}");
-    let (old, err, ok) = run(&["pair", "--agent", "--data-dir", &server_dir]);
-    assert!(ok && old.contains("Assistant pairing code: "), "{old}{err}");
-    let (help, _, _) = run(&["--help"]);
-    assert!(
-        help.contains("clients") && !help.contains("devices"),
-        "{help}"
-    );
+    // One name for each: `--assistant`, not the `--agent` it was called before.
+    let (_, err, ok) = run(&["pair", "--agent", "--data-dir", &server_dir]);
+    assert!(!ok && err.contains("--agent"), "{err}");
     // Signed out: the token's gone here, and the client there.
     let args = mine(&["disconnect", &url]);
     let (out, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());

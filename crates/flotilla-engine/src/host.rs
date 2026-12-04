@@ -6714,7 +6714,7 @@ mod tests {
             Box::new(move |r| g1.lock().unwrap().push(r)),
         ));
         f.state.take(In::Auth(
-            s("fdt_0123456789abcdef_nope"),
+            s("fct_0123456789abcdef_nope"),
             None,
             Box::new(move |r| g2.lock().unwrap().push(r)),
         ));

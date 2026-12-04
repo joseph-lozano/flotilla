@@ -336,9 +336,7 @@ pub enum SummaryStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Clients {
-    /// Most recently seen first. `devices` on the wire, as the view's key is: apps of 0.1.0
-    /// and older read it by that name.
-    #[serde(rename = "devices")]
+    /// Most recently seen first.
     pub clients: Vec<ClientRow>,
 }
 

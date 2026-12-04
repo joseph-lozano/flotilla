@@ -13,12 +13,11 @@ use flotilla_model::secrets::{read_private, write_private};
 use std::path::PathBuf;
 
 /// The Keychain service client tokens are kept under (one item per server, by its id), and the
-/// folder they're kept in without one. `device`: its name from before clients were called
-/// that, kept so the tokens already kept are still found (CONTEXT.md).
+/// folder they're kept in without one.
 pub fn client_token_service() -> &'static str {
     match flavor::get() {
-        Flavor::Release => "flotilla-device",
-        Flavor::Dev => "flotilla-dev-device",
+        Flavor::Release => "flotilla-client",
+        Flavor::Dev => "flotilla-dev-client",
     }
 }
 

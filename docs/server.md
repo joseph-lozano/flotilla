@@ -261,7 +261,7 @@ sudo apt install ./target/release/flotilla_0.1.0_$(dpkg --print-architecture).de
 
 This installs `flotilla-app`, its icon, and `com.useflotilla.flotilla.desktop`, which opens `flotilla://` pairing links. apt brings what it needs to run: Vulkan or EGL from your graphics driver, `xdg-utils` and `desktop-file-utils`. `script/bundle-linux --dev` builds Flotilla Dev, which installs beside it.
 
-**Pair it** with a link from `flotilla pair`: open it on the Linux machine (or run `xdg-open '<link>'`), check the address, and press Connect. The app keeps its token in `~/.config/Flotilla/flotilla-device/`, readable only by you.
+**Pair it** with a link from `flotilla pair`: open it on the Linux machine (or run `xdg-open '<link>'`), check the address, and press Connect. The app keeps its token in `~/.config/Flotilla/flotilla-client/`, readable only by you.
 
 **This computer** keeps its threads in `~/.local/share/Flotilla`, and the boat key you paste in a file there only you can read. That's also where a server on the same machine keeps its data, and only one Flotilla can use a database at a time: on a machine running `flotilla service`, connect the app to that server instead.
 

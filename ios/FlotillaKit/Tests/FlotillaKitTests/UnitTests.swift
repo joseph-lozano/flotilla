@@ -115,11 +115,11 @@ import Testing
         #expect(r.rev(th) == 3)
     }
 
-    @Test func `a client paired as an assistant reads as one, by either name for its scope`() throws {
-        // "agent" is the legacy wire name for the assistant scope (CONTEXT.md, Legacy names).
-        let j = try JSON(parsing: #"{"devices":[{"id":"a","name":"Claude Code","platform":"macos","paired_ms":1,"last_seen_ms":2,"connected":true,"scope":"agent"},{"id":"b","name":"iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"full"},{"id":"c","name":"OpenClaw","platform":"linux","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"assistant"}]}"#)
+    @Test func `a client paired as an assistant reads as one, and only by its scope's name`() throws {
+        // "agent", the assistant scope's name before, isn't read: that client is a full one.
+        let j = try JSON(parsing: #"{"clients":[{"id":"a","name":"Claude Code","platform":"macos","paired_ms":1,"last_seen_ms":2,"connected":true,"scope":"agent"},{"id":"b","name":"iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"full"},{"id":"c","name":"OpenClaw","platform":"linux","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"assistant"}]}"#)
         guard case .clients(let list) = try ServerView(key: .clients, data: j) else { Issue.record("not clients"); return }
-        #expect(list.map { $0.assistant } == [true, false, true])
+        #expect(list.map { $0.assistant } == [false, false, true])
     }
 
     @Test func `views come in Rust's order`() {
@@ -359,7 +359,7 @@ import Testing
     }
 
     @Test func `a token never shows in a description`() {
-        let p = Pairing.Paired(client: "d1", token: "fdt_0123456789abcdef_secret", server: ServerInfo(id: "s", version: "1"))
+        let p = Pairing.Paired(client: "d1", token: "fct_0123456789abcdef_secret", server: ServerInfo(id: "s", version: "1"))
         #expect(!String(describing: p).contains("secret"))
         #expect(!String(reflecting: p).contains("secret"))
         #expect(!String(describing: Pairing.Target(server: "https://x", code: "ABCDEFGHJKMN")).contains("ABCD"))

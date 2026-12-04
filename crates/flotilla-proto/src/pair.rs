@@ -27,12 +27,6 @@ pub enum Scope {
     /// questions, interrupts, archives and opens previews. Nothing else: no deleting, merging,
     /// settings, keys, projects or clients (but signing itself out), and no uploads. Its
     /// reading a thread doesn't mark it read.
-    ///
-    /// On the wire it's still `agent`, its name before assistants were called that: a server
-    /// from before reads a hello's scope strictly, and so does an app's Clients list.
-    /// `assistant` is read too. Send `assistant` once servers and apps from before the rename
-    /// (0.1.0 and older) are gone.
-    #[serde(rename = "agent", alias = "assistant")]
     Assistant,
 }
 
@@ -44,12 +38,9 @@ impl Scope {
         }
     }
 
-    /// As stored: anything but `assistant` is a full client's (the column's default). `agent`,
-    /// its old name, is read too: migration 18 rewrote the stored ones, but a client from before
-    /// may still send it. Stop reading it once servers and apps from before the rename (0.1.0
-    /// and older) are gone.
+    /// As stored: anything but `assistant` is a full client's (the column's default).
     pub fn parse(s: &str) -> Scope {
-        if s == "assistant" || s == "agent" {
+        if s == "assistant" {
             Scope::Assistant
         } else {
             Scope::Full
@@ -314,18 +305,19 @@ mod tests {
         assert_eq!(Scope::Assistant.narrowest(Scope::Full), Scope::Assistant);
         assert_eq!(Scope::Full.narrowest(Scope::Full), Scope::Full);
         assert_eq!(Scope::parse("assistant"), Scope::Assistant);
-        assert_eq!(Scope::parse("agent"), Scope::Assistant);
         assert_eq!(Scope::Assistant.as_str(), "assistant");
         assert_eq!(Scope::parse("full"), Scope::Full);
         assert_eq!(Scope::parse(""), Scope::Full);
-        // The wire keeps the old name for now, and reads both.
         assert_eq!(
             serde_json::to_string(&Scope::Assistant).unwrap(),
-            "\"agent\""
+            "\"assistant\""
         );
-        for s in ["\"agent\"", "\"assistant\""] {
-            assert_eq!(serde_json::from_str::<Scope>(s).unwrap(), Scope::Assistant);
-        }
+        assert_eq!(
+            serde_json::from_str::<Scope>("\"assistant\"").unwrap(),
+            Scope::Assistant
+        );
+        // `agent`, an assistant's name before, isn't read.
+        assert!(serde_json::from_str::<Scope>("\"agent\"").is_err());
     }
 
     #[test]

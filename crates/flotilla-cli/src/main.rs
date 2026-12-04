@@ -234,9 +234,7 @@ enum Admin {
         ttl: Option<String>,
         /// A code that pairs only an assistant (with `flotilla connect`): it can read, start
         /// and follow threads, not delete, merge or change settings
-        // `--agent`, its name from before assistants were called that, still works, hidden:
-        // remove the alias once 0.1.0 is long gone.
-        #[arg(long, alias = "agent", conflicts_with_all = ["list", "revoke"])]
+        #[arg(long, conflicts_with_all = ["list", "revoke"])]
         assistant: bool,
         /// With --assistant: make the assistant now and print its token, once, for one that
         /// sends it as a header to remote MCP (Authorization: Bearer …)
@@ -253,9 +251,6 @@ enum Admin {
         revoke: Option<String>,
     },
     /// The clients paired with this server: `list` (the default), or `revoke <id>`
-    // `flotilla devices`, its name from before clients were called that, still works, hidden:
-    // remove the alias once 0.1.0 is long gone.
-    #[command(alias = "devices")]
     Clients {
         #[command(subcommand)]
         cmd: Option<ClientsCmd>,

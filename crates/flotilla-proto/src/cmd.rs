@@ -199,23 +199,15 @@ pub enum Request {
     ReadAgentUsage,
     /// A one-time code (and its link) that pairs another client with this server, valid for
     /// `ttl_secs` (default 5 minutes). Answers `Code`.
-    ///
-    /// The `devices.*` names here are these requests' names from before clients were called
-    /// that, still read from apps of 0.1.0 and older. Remove the aliases once those are gone.
-    #[serde(rename = "clients.pair", alias = "devices.pair")]
+    #[serde(rename = "clients.pair")]
     PairCode { ttl_secs: Option<u64> },
     /// Forget a paired client: its token stops working and its connections close.
-    #[serde(rename = "clients.revoke", alias = "devices.revoke")]
+    #[serde(rename = "clients.revoke")]
     RevokeClient(String),
     /// Name a paired client: what Clients lists it as. (A phone can't tell the server its own
     /// name, so it pairs as "iPhone" unless it's named.)
-    #[serde(rename = "clients.rename", alias = "devices.rename")]
-    RenameClient {
-        /// `device` from apps of 0.1.0 and older.
-        #[serde(alias = "device")]
-        client: String,
-        name: String,
-    },
+    #[serde(rename = "clients.rename")]
+    RenameClient { client: String, name: String },
     /// Send this client notifications through Apple's push service, in place of any token it
     /// registered before. Only a paired client (a phone) registers.
     #[serde(rename = "push.register")]

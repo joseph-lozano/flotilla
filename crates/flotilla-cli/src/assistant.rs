@@ -15,21 +15,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The Keychain service assistants' tokens are kept under (apart from the app's own client
-/// tokens, so connecting an assistant never replaces the app's pairing). `agent`: its name from
-/// before assistants were called that, kept so tokens already kept are still found.
+/// tokens, so connecting an assistant never replaces the app's pairing).
 #[cfg(target_os = "macos")]
 fn service() -> &'static str {
     match flotilla_model::flavor::get() {
-        flotilla_model::flavor::Flavor::Release => "flotilla-agent",
-        flotilla_model::flavor::Flavor::Dev => "flotilla-dev-agent",
+        flotilla_model::flavor::Flavor::Release => "flotilla-assistant",
+        flotilla_model::flavor::Flavor::Dev => "flotilla-dev-assistant",
     }
 }
 
 /// A server's address as kept: what's safe for a Keychain account or a file name (its bytes
-/// in hex, so no two addresses share one). `agent-`, as [`service`] is, for tokens kept before.
+/// in hex, so no two addresses share one).
 fn account(url: &str) -> String {
     let hex: String = url.bytes().map(|b| format!("{b:02x}")).collect();
-    format!("agent-{hex}")
+    format!("assistant-{hex}")
 }
 
 /// Where the token for `url` is kept.
@@ -294,10 +293,10 @@ mod tests {
             Paths::resolve(Some(dir.join("data")), None, Some(dir.join("secrets"))).unwrap();
         let url = "https://box.tail1234.ts.net";
         assert_eq!(load(&paths, url).unwrap(), None);
-        save(&paths, url, "fdt_0123456789abcdef_secret").unwrap();
+        save(&paths, url, "fct_0123456789abcdef_secret").unwrap();
         assert_eq!(
             load(&paths, url).unwrap().as_deref(),
-            Some("fdt_0123456789abcdef_secret")
+            Some("fct_0123456789abcdef_secret")
         );
         assert_eq!(load(&paths, "https://other.tail1234.ts.net").unwrap(), None);
         #[cfg(unix)]

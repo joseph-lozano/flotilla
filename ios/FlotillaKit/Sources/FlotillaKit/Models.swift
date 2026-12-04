@@ -939,10 +939,7 @@ public struct ClientRow: Sendable, Hashable, Identifiable {
         pairedMs = j.optInt("paired_ms") ?? 0
         lastSeenMs = j.optInt("last_seen_ms") ?? 0
         connected = j.flag("connected")
-        // "agent" is the legacy wire name for the assistant scope, which servers still send for
-        // a release (CONTEXT.md, Legacy names): read both.
-        let scope = j.optStr("scope")
-        assistant = scope == "assistant" || scope == "agent"
+        assistant = j.optStr("scope") == "assistant"
     }
 }
 
@@ -1023,8 +1020,7 @@ public enum ServerView: Sendable, Hashable {
             self = .settings(try ServerSettings(json: data))
         case .clients:
             guard data.object != nil else { throw ReadError("not a clients view") }
-            // "devices": the legacy wire name for the list, kept for compatibility (CONTEXT.md).
-            self = .clients(try data.list("devices").map { (d: JSON) throws(ReadError) in try ClientRow(json: d) })
+            self = .clients(try data.list("clients").map { (d: JSON) throws(ReadError) in try ClientRow(json: d) })
         case .schedules:
             guard data.object != nil else { throw ReadError("not a schedules view") }
             // One this version can't read is left out, not the whole view.
