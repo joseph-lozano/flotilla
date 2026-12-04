@@ -261,10 +261,7 @@ mod tests {
                 assert_eq!(started(&m), None);
             }
         }
-        assert_eq!(
-            started(&tool("delegate", input, "task is required")),
-            None
-        );
+        assert_eq!(started(&tool("delegate", input, "task is required")), None);
     }
 
     #[test]

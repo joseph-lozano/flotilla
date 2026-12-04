@@ -446,10 +446,14 @@ impl ServerAgents {
         vm: ThreadVm,
         req: &PromptRequest,
     ) -> BoatResult<PromptResponse> {
-        self.prompt_as(vm, &PromptRequest {
-            conversation_id: None,
-            ..*req
-        }, true)
+        self.prompt_as(
+            vm,
+            &PromptRequest {
+                conversation_id: None,
+                ..*req
+            },
+            true,
+        )
     }
 
     fn prompt_as(

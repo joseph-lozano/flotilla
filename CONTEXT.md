@@ -12,7 +12,7 @@ ubiquitous language). When you name a type, a function, a flag, a column or a la
 | **Assistant** | An outside agent (Claude Code, OpenClaw, Hermes…) using Flotilla through `flotilla mcp`: a client limited to `Scope::Assistant` (`flotilla pair --assistant`, `flotilla connect`). | agent, agent device, MCP client (except for OAuth's own "client", below) |
 | **Agent** | A coding agent (Claude Code, Codex, OpenCode) working in a thread. Only this. It runs in the thread's VM, or, with agents on the server, on the server itself, with its tools in the VM. | assistant, harness (in what users see) |
 | **Agents on the server** | A thread whose agent runs on the server (`server_agents`), with every tool it uses running on a runner (for now, the thread's VM). Experimental: `FLOTILLA_AGENTS_ON=server`. | local agents, server runner |
-| **Agent tools** | The tools the server gives an agent on the server, through its own MCP server named `flotilla`: `vm_bash`, `vm_read`, `vm_write`, `vm_edit`, `vm_grep`, `vm_glob`, `read_thread`. One token per turn, for one thread. Not `flotilla mcp`, which is for assistants. | the MCP (ambiguous), assistant tools |
+| **Agent tools** | The tools the server gives an agent on the server, through its own MCP server named `flotilla`: `vm_bash`, `vm_read`, `vm_write`, `vm_edit`, `vm_grep`, `vm_glob`, `read_thread`, and the hand-off tools `agent`, `delegate`, `message`, `cancel` with `ask` (not for an agent another one started in the VM). One token per turn, for one thread. Not `flotilla mcp`, which is for assistants. | the MCP (ambiguous), assistant tools |
 | **Thread** | One agent's work: its messages, its VM, its branch and pull request. | conversation, session, chat |
 | **Project** | A repo the user works on, with its setup and a prepared VM its threads start from. | environment (that's boat's), repo (when you mean the project), template |
 | **Setup** | What a project runs to prepare its VM (`.agents/setup`), and that prepared state. | template, environment |
@@ -108,4 +108,4 @@ Users see the first name; the code says the second.
 - **Server setup → doctor.** `Doctor`, `doctor.run`; `flotilla doctor` shows it. "Setup" here
   is the server's checks, not a project's setup.
 - **Machine size → machine_type.** boat's field name (`machineType`).
-- **Question → ask.** `asks`, `thread.answer`; agents run `flotilla ask`, so this one may stay.
+- **Question → ask.** `asks`, `thread.answer`; agents call the `ask` tool, so this one may stay.

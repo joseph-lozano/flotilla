@@ -451,10 +451,14 @@ fn not_found() -> String {
 
 /// The `claude` binary. Apps opened from Finder don't get the shell's PATH, so the usual
 /// install locations are checked too (not by the CLI or a server: see `tools`).
-/// `FLOTILLA_CLAUDE` overrides.
+/// `FLOTILLA_CLAUDE` overrides. Tests (this crate's, and other crates' with its `testing`
+/// feature on) find only that one: none unless it's set, as for the live tests.
 pub fn find_claude() -> Option<PathBuf> {
     if let Some(p) = crate::tools::named("FLOTILLA_CLAUDE") {
         return p;
+    }
+    if cfg!(any(test, feature = "testing")) {
+        return None;
     }
     if !crate::tools::beyond_path() {
         return crate::tools::on_path("claude");
@@ -673,7 +677,7 @@ mod tests {
 
     /// The real CLI and default model name branches short, in kebab case, within the budget.
     #[test]
-    #[ignore = "runs the local claude CLI, which uses the user's Claude login"]
+    #[ignore = "runs the claude CLI FLOTILLA_CLAUDE names, which uses the user's Claude login"]
     fn live_branch_names_are_short() {
         let s = Summarizer::new(DEFAULT_MODEL).unwrap();
         for prompt in [
@@ -698,7 +702,7 @@ mod tests {
     /// The real CLI and default model on replies that went wrong before: a one-liner that got
     /// answered instead of summarised, and a long one summarised as "Assistant gave…".
     #[test]
-    #[ignore = "runs the local claude CLI, which uses the user's Claude login"]
+    #[ignore = "runs the claude CLI FLOTILLA_CLAUDE names, which uses the user's Claude login"]
     fn live_reply_previews_lead_with_the_content() {
         let s = Summarizer::new(DEFAULT_MODEL).unwrap();
         let replies = [

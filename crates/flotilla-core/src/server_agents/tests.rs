@@ -218,7 +218,9 @@ fn events_page_like_boat_and_survive_a_restart() {
 fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let conv = a.new_conv(ThreadVm::default(), "claude-code", false).unwrap();
+    let conv = a
+        .new_conv(ThreadVm::default(), "claude-code", false)
+        .unwrap();
     let (conv_id, prompt_id) = {
         let mut c = conv.lock().unwrap();
         let ts = c.stamp();
@@ -240,7 +242,9 @@ fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
 fn no_running_turn_to_steer_or_unknown_conversation() {
     let dir = Tmp::new();
     let a = agents(dir.path());
-    let conv = a.new_conv(ThreadVm::default(), "claude-code", false).unwrap();
+    let conv = a
+        .new_conv(ThreadVm::default(), "claude-code", false)
+        .unwrap();
     let id = conv.lock().unwrap().id.clone();
     assert!(a.steer(&id, "and also").unwrap_err().is("no_running_turn"));
     assert!(
@@ -347,7 +351,10 @@ fn hand_off_tools_make_requests() {
     let made = a.take_requests();
     assert_eq!(made.len(), 5);
     assert!(a.take_requests().is_empty(), "taken once");
-    for (r, call) in made.iter().zip(["toolu_1", "toolu_2", "toolu_3", "toolu_4", "toolu_5"]) {
+    for (r, call) in made
+        .iter()
+        .zip(["toolu_1", "toolu_2", "toolu_3", "toolu_4", "toolu_5"])
+    {
         assert_eq!(
             (r.thread_id.as_str(), r.turn.as_str(), r.call.as_deref()),
             ("t1", "server-c.p1", Some(call))
@@ -366,12 +373,20 @@ fn hand_off_tools_make_requests() {
         panic!("{:?}", made[0])
     };
     assert_eq!(
-        (agent.as_str(), model.as_str(), title.as_str(), task.as_str()),
+        (
+            agent.as_str(),
+            model.as_str(),
+            title.as_str(),
+            task.as_str()
+        ),
         ("claude-code", "opus", "Tests", "Add tests")
     );
     assert_eq!(said, crate::orchestrate::started_text("delegate", id));
     assert!(said.contains("new message starting with [flotilla]"));
-    let Request::Agent { id, agent, task, .. } = &made[1].request else {
+    let Request::Agent {
+        id, agent, task, ..
+    } = &made[1].request
+    else {
         panic!("{:?}", made[1])
     };
     assert_eq!((agent.as_str(), task.as_str()), ("", "Review it"));
@@ -463,7 +478,13 @@ fn a_request_wakes_the_engine() {
     let woken = Arc::new(Mutex::new(Vec::new()));
     let w = woken.clone();
     a.on_request(move |t| w.lock().unwrap().push(t.to_string()));
-    call(&tools, &session(true), "cancel", json!({"to": "c1"}), "toolu_1");
+    call(
+        &tools,
+        &session(true),
+        "cancel",
+        json!({"to": "c1"}),
+        "toolu_1",
+    );
     assert_eq!(*woken.lock().unwrap(), ["t1"]);
 }
 

@@ -75,8 +75,7 @@ fn n(args: &Value, k: &str) -> Option<u64> {
 /// The tools, as `tools/list` gives them: with the hand-off tools and `ask`, or without.
 pub fn list(hand_offs: bool) -> Value {
     let mut tools = vm_tools();
-    if hand_offs && let (Some(all), Value::Array(more)) = (tools.as_array_mut(), hand_off_tools())
-    {
+    if hand_offs && let (Some(all), Value::Array(more)) = (tools.as_array_mut(), hand_off_tools()) {
         all.extend(more);
     }
     tools
@@ -515,7 +514,9 @@ pub fn request(name: &str, args: &Value) -> Result<(Request, String), String> {
         "agent" | "delegate" => {
             let task = s(args, "task").unwrap_or("").trim_end().to_string();
             if task.trim().is_empty() {
-                return Err("task is required: the whole task, for an agent that sees only it".into());
+                return Err(
+                    "task is required: the whole task, for an agent that sees only it".into(),
+                );
             }
             let agent = text("agent");
             if !agent.is_empty() && !super::supports(&agent) {
@@ -526,9 +527,21 @@ pub fn request(name: &str, args: &Value) -> Result<(Request, String), String> {
             let (model, title) = (text("model"), text("title"));
             let said = orch::started_text(name, &id);
             let request = if name == "agent" {
-                Request::Agent { id, agent, model, title, task }
+                Request::Agent {
+                    id,
+                    agent,
+                    model,
+                    title,
+                    task,
+                }
             } else {
-                Request::Delegate { id, agent, model, title, task }
+                Request::Delegate {
+                    id,
+                    agent,
+                    model,
+                    title,
+                    task,
+                }
             };
             Ok((request, said))
         }
