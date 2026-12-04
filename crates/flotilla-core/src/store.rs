@@ -3099,6 +3099,54 @@ impl Store {
         Ok(out)
     }
 
+    /// Forget a turn that failed before boat ran anything: what's kept of it is only the turn
+    /// and the replies found outside the thread's conversation (`sync::STRAY`, an agent's
+    /// expired sign-in). A turn boat has anything else for is kept. Whether it went.
+    pub fn discard_failed_turn(&self, thread_id: &str, prompt_id: &str) -> Result<bool> {
+        let tx = self.write()?;
+        let failed: bool = tx
+            .query_row(
+                "SELECT status='failed' AND settled FROM turns WHERE thread_id=?1 AND prompt_id=?2",
+                params![thread_id, prompt_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !failed {
+            return Ok(false);
+        }
+        let events: Vec<(String, String)> = {
+            let mut st = tx.prepare(
+                "SELECT key, raw_json FROM events WHERE thread_id=?1 AND (task_id=?2 OR key=?2)",
+            )?;
+            st.query_map(params![thread_id, prompt_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        for (_, raw) in &events {
+            if RawEvent::from_json(raw)?
+                .raw
+                .get(crate::sync::STRAY)
+                .is_none()
+            {
+                return Ok(false);
+            }
+        }
+        for (key, _) in &events {
+            tx.execute(
+                "DELETE FROM events WHERE thread_id=?1 AND key=?2",
+                params![thread_id, key],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM turns WHERE thread_id=?1 AND prompt_id=?2",
+            params![thread_id, prompt_id],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn delete_sent_prompt(&self, thread_id: &str, id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM sent_prompts WHERE thread_id=?1 AND id=?2",

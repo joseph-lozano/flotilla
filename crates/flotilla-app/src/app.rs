@@ -3760,6 +3760,12 @@ impl FlotillaApp {
                             f.path = PathBuf::new();
                         }
                     }
+                    // In its place, not beside it: the failed one (and why) goes, as Send again
+                    // lets go of a message boat never got. The new one fails or not on its own.
+                    this.ask(Request::DiscardUnsent {
+                        thread: thread.clone(),
+                        id: id.clone(),
+                    });
                     this.send_message(thread.clone(), sent.text, files, window, cx);
                 }
                 ThreadViewEvent::Unsent {
