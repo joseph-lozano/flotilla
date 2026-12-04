@@ -318,3 +318,32 @@ fn your_skills_go_in_claude_codes_folder_and_change_with_settings() {
     assert!(skills.join("review/SKILL.md").exists());
     assert!(skills.join("mine").exists());
 }
+
+#[test]
+fn only_the_repos_skills_commands_and_subagents_come_from_the_vm() {
+    use base64::Engine as _;
+    let b = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let listing = [
+        format!(".claude/skills/deploy/SKILL.md\t{}", b("# Deploy")),
+        format!(".claude/commands/ping.md\t{}", b("ping")),
+        format!(".claude/agents/reviewer.md\t{}", b("review")),
+        // Anything else of the repo's, or a way out of the working folder, isn't written.
+        format!(".claude/settings.json\t{}", b("{\"hooks\":{}}")),
+        format!(".claude/skills/../../../../etc/x\t{}", b("no")),
+        format!("/etc/passwd\t{}", b("no")),
+        format!(".claude/skills/./x/SKILL.md\t{}", b("no")),
+        "garbage without a tab".to_string(),
+    ]
+    .join("\n");
+    let files = super::tools::parse_repo_claude_files(&listing);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            ".claude/skills/deploy/SKILL.md",
+            ".claude/commands/ping.md",
+            ".claude/agents/reviewer.md"
+        ]
+    );
+    assert_eq!(files[0].1, b"# Deploy");
+}

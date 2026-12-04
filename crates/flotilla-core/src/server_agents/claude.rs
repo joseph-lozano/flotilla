@@ -79,8 +79,10 @@ pub fn command(l: &Launch) -> Command {
         "--strict-mcp-config",
         "--mcp-config",
         &mcp_config(&l.mcp_url, l.mcp_token),
+        // `project`: the repo's skills, commands and subagents, which are all its working
+        // folder holds (its settings never are).
         "--setting-sources",
-        "user",
+        "user,project",
         "--model",
         &model_arg(l.model),
         "--append-system-prompt",

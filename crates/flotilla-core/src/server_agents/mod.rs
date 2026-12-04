@@ -14,7 +14,8 @@
 //!
 //! The agent can't run anything on the server: Claude Code's own tools are off except the
 //! ones that run nothing here (subagents, skills, web search), its settings are its own
-//! (`CLAUDE_CONFIG_DIR`, so no one's hooks or plugins), and its working folder is empty.
+//! (`CLAUDE_CONFIG_DIR`, so no one's hooks or plugins), and its working folder holds only the
+//! repo's skills, commands and subagents, copied from the VM each turn (never its settings).
 //! Its only way to touch files or run commands is the `flotilla` MCP server, which runs each
 //! call in the thread's VM.
 
@@ -534,6 +535,17 @@ impl ServerAgents {
         let vm = c.meta.vm.clone();
         let token = endpoint.open(vm.clone());
         let instructions = tools::repo_instructions(&self.boat, &vm);
+        // The repo's own skills, commands and subagents, fresh each turn, in its working folder
+        // (where Claude Code reads a project's): written here, never anything else of the repo's.
+        let work = c.path("work");
+        let _ = std::fs::remove_dir_all(work.join(".claude"));
+        for (path, bytes) in tools::repo_claude_files(&self.boat, &vm) {
+            let to = work.join(&path);
+            if let Some(dir) = to.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&to, bytes);
+        }
         // Yours from Settings: your instructions in its prompt, your skills in its folder.
         let yours = match crate::store::Store::open(&self.db) {
             Ok(store) => {

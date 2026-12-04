@@ -444,3 +444,66 @@ pub fn repo_instructions(boat: &BoatClient, vm: &ThreadVm) -> String {
     .map(|r| r.stdout)
     .unwrap_or_default()
 }
+
+/// The folders of the repo's own that Claude Code on the server reads from its working folder:
+/// skills, commands and subagents. Never settings, hooks or MCP servers.
+pub const REPO_CLAUDE_DIRS: &[&str] = &[".claude/skills", ".claude/commands", ".claude/agents"];
+/// The most of them copied to the server: files, and bytes in all.
+const REPO_CLAUDE_FILES: usize = 500;
+const REPO_CLAUDE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The repo's skills, commands and subagents, read from the VM: each regular file (symlinks
+/// aren't followed) as `path\tbase64`, one a line.
+pub fn repo_claude_files(boat: &BoatClient, vm: &ThreadVm) -> Vec<(String, Vec<u8>)> {
+    let dirs: Vec<String> = REPO_CLAUDE_DIRS.iter().map(|d| sh_quote(d)).collect();
+    let script = format!(
+        "for x in {}; do [ -d \"$x\" ] && find \"$x\" -type f -size -1024k; done | head -n {REPO_CLAUDE_FILES} | \
+         while IFS= read -r f; do printf '%s\\t%s\\n' \"$f\" \"$(base64 -w0 < \"$f\")\"; done; true",
+        dirs.join(" ")
+    );
+    let Ok(out) = boat.exec(
+        &vm.sandbox_id,
+        &in_repo(vm.repo.as_deref(), &script),
+        None,
+        30,
+    ) else {
+        return Vec::new();
+    };
+    parse_repo_claude_files(&out.stdout)
+}
+
+/// [`repo_claude_files`]'s lines, keeping only what's safe to write on the server: relative
+/// paths under [`REPO_CLAUDE_DIRS`], nothing but plain names in them, within the limits. The
+/// VM is the agent's to change, so none of this is trusted.
+pub fn parse_repo_claude_files(listing: &str) -> Vec<(String, Vec<u8>)> {
+    use std::path::{Component, Path};
+    let mut out = Vec::new();
+    let mut total = 0;
+    for line in listing.lines() {
+        let Some((path, b64)) = line.split_once('\t') else {
+            continue;
+        };
+        // Each piece of the path a plain name, as written (`Path` would quietly drop a `.`).
+        let safe = REPO_CLAUDE_DIRS
+            .iter()
+            .any(|d| path.starts_with(&format!("{d}/")))
+            && path
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+            && Path::new(path)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
+        if !safe || out.len() >= REPO_CLAUDE_FILES {
+            continue;
+        }
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
+            continue;
+        };
+        total += bytes.len();
+        if total > REPO_CLAUDE_BYTES {
+            break;
+        }
+        out.push((path.to_string(), bytes));
+    }
+    out
+}
