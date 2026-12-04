@@ -30,6 +30,9 @@ pub struct Theme {
     pub ghost_active: Color,
     /// A disabled button's label (`muted_foreground` at 50%).
     pub disabled_fg: Color,
+    /// A field's caret and selected text.
+    pub caret: Color,
+    pub selection: Color,
     pub danger: Color,
     pub success: Color,
     pub overlay: Color,
@@ -85,6 +88,8 @@ fn palette(dark: bool) -> Theme {
             primary_fg: c("#241629"),
             primary_hover: c("#CEB8E8"),
             primary_active: c("#B597DA"),
+            caret: c("#C2A7E2"),
+            selection: c("#C2A7E255"),
             input_bg: Color::TRANSPARENT,
             outline_hover: Color::TRANSPARENT,
             outline_active: Color::TRANSPARENT,
@@ -112,6 +117,8 @@ fn palette(dark: bool) -> Theme {
             primary_fg: c("#FFFFFF"),
             primary_hover: c("#432A4A"),
             primary_active: c("#24152A"),
+            caret: c("#311E36"),
+            selection: c("#C2A7E266"),
             input_bg: Color::TRANSPARENT,
             outline_hover: Color::TRANSPARENT,
             outline_active: Color::TRANSPARENT,

@@ -11,7 +11,7 @@ use crate::ui::{self, Look};
 use crate::{App, fmt};
 use flotilla_proto::{GhStatus, RepoInfo, SetupScript, Suggestions};
 use rune::{Cursor, El, Key, KeyEvent, TextEdit, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::Kit;
 use std::collections::HashSet;
 
 pub struct ScriptRow {
@@ -432,22 +432,14 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
                     .help(e.clone())
             })
         };
-        let mut input = TextInput::new(&d.search)
-            .plain()
-            .placeholder("Search your repos")
-            .width(None)
-            .height(30.0)
-            .text_style(theme::INPUT)
-            .leading_icon(&ui::SEARCH)
-            .leading_icon_size(14.0)
-            .label("Search your repos")
+        let field = ui::editor(&d.search, "Search your repos", "Search your repos", t)
             .animate_edit_layout()
             .on_edit(|s: &mut App| s.search_edit())
             .on_submit(|s: &mut App, tx: &mut Tx| {
                 s.dialog_do(|d, out| d.enter(true, out));
                 tx.request_poll();
             })
-            .on_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
                 let by = match ev.key {
                     Key::Down => 1,
                     Key::Up => -1,
@@ -459,12 +451,11 @@ pub fn body(d: &AddProject, k: &Kit, t: &Theme, now: i64) -> El {
                     tx.scroll_into_view(key);
                 }
                 true
-            });
-        if let Some(suffix) = suffix {
-            input = input.trailing(suffix);
-        }
-        let field = input.build(k).key("search").autofocus();
-        ui::field_box(field, t, d.search.focused, false).key("search-box")
+            })
+            .key("search")
+            .autofocus();
+        ui::field_box(field, Some(&ui::SEARCH), suffix, t, d.search.focused, false)
+            .key("search-box")
     });
 
     let details = d.selected.as_ref().map(|repo| details(d, repo, k, t));
@@ -595,7 +586,10 @@ fn repo_list(d: &AddProject, _k: &Kit, t: &Theme, now: i64) -> El {
             if !selected {
                 e = e.hover_fill(t.hover).cursor(Cursor::Pointer);
             }
-            e = e.on_press(move |s: &mut App| s.dialog_do(|d, out| d.pick(r.clone(), out)));
+            // As in GPUI, picking leaves the search field focused, to type on or press Enter.
+            e = e
+                .preserve_focus_on_press(true)
+                .on_press(move |s: &mut App| s.dialog_do(|d, out| d.pick(r.clone(), out)));
         }
         list = list.child(e);
     }
@@ -622,19 +616,12 @@ fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
     };
     let rows = d.scripts.iter().map(|r| {
         let id = r.id;
-        let input = TextInput::new(&r.edit)
-            .plain()
-            .placeholder("e.g. npm ci")
-            .width(None)
-            .height(22.0)
-            .text_style(theme::INPUT)
-            .label("Setup script")
+        let input = ui::editor(&r.edit, "e.g. npm ci", "Setup script", t)
             .on_edit(move |s: &mut App| s.script_edit(id))
             .on_submit(|s: &mut App, tx: &mut Tx| {
                 s.dialog_do(|d, out| d.enter(false, out));
                 tx.request_poll();
             })
-            .build(k)
             .key(format!("script/{id}/input"));
         // `h_flex().gap_2()`: the field grows, then the checkbox and a ghost ✕.
         row()
@@ -644,6 +631,8 @@ fn details(d: &AddProject, repo: &RepoInfo, k: &Kit, t: &Theme) -> El {
             .center_y()
             .child(el().grow(1.0).shrink().min_w(0.0).child(ui::field_box(
                 input,
+                None,
+                None,
                 t,
                 r.edit.focused,
                 true,

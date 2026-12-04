@@ -19,6 +19,10 @@ use server::{Reply, Request};
 use std::sync::mpsc::Sender;
 use theme::Theme;
 
+/// gpui-component's `TITLE_BAR_HEIGHT`: a click on a dialog's scrim this near the window's
+/// top doesn't close it.
+const TITLE_BAR: f32 = 34.0;
+
 /// How long a toast stays, in seconds (gpui-component's autohide).
 const TOAST_SECONDS: f64 = 5.0;
 
@@ -225,15 +229,16 @@ fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, height: f32, layer: &mut
         .border(1.0, t.border)
         .box_shadow(shadow(20.0, 50.0, -5.0))
         .box_shadow(shadow(8.0, 20.0, -6.0))
+        // A click on the dialog's own ground leaves focus where it is, as in GPUI.
+        .preserve_focus_on_press(true)
         .child(header)
         .child(
-            // gpui-component's content is a scroll area from its first child down: it cuts
-            // off the top of the search field's focus ring, so this does too.
+            // (gpui-component's content is a scroll area from its first child down, which
+            // cuts off the top of the search field's focus ring. That's a bug, not copied.)
             el().key("add-project-content")
                 .w_full()
                 .shrink()
                 .min_h(0.0)
-                .clip_rounded(0.0)
                 .px(17.0)
                 .pb(17.0)
                 .child(add_project::body(d, k, t, now)),
@@ -244,7 +249,8 @@ fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, height: f32, layer: &mut
                 .combined(Transition::offset(0.0, -10.0))
                 .combined(Transition::opacity()),
         )
-        .modal(true, close);
+        // A press on the dialog's own ground stays there (the layer round it closes it).
+        .on_press(|_: &mut App| {});
     layer.push(
         el().key("add-project-scrim")
             .absolute(0.0, 0.0)
@@ -263,7 +269,15 @@ fn dialog(d: &AddProject, k: &Kit, t: &Theme, now: i64, height: f32, layer: &mut
             .padding(16.0)
             .pt(height / 10.0 + 16.0)
             .items_center()
-            .child(panel),
+            .child(panel)
+            // Escape closes it, and so does a click on the scrim, as gpui-component's does,
+            // but not one in the top 34 points: that's the title bar's, for moving the window.
+            .modal(false, close)
+            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                if tx.press_point().is_none_or(|p| p.window_y >= TITLE_BAR) {
+                    s.close_dialog();
+                }
+            }),
     );
 }
 
@@ -326,6 +340,34 @@ fn notice(n: &Notice, t: &Theme) -> El {
         .transition(Transition::offset(0.0, -96.0).combined(Transition::opacity()))
 }
 
+/// gpui-component's `Tooltip`: `text_sm` on the popover's colours with its border, radius 6,
+/// 8 by 2 in, `shadow_md`, 12 above its element (below if there's no room), after half a
+/// second, fading in over 150 ms.
+fn tooltip_look(t: &Theme, dark: bool) -> rune::HelpLook {
+    let shadow = |y: f32, blur: f32, spread: f32| rune::Shadow {
+        y,
+        blur,
+        spread,
+        color: rune::Color::BLACK.alpha(0.1),
+        ..rune::Shadow::default()
+    };
+    rune::HelpLook::system(dark)
+        .fill(t.popover)
+        .ink(t.foreground)
+        .ring(1.0, t.border)
+        .radius(ui::RADIUS)
+        .padding(9.0, 3.0)
+        .font(theme::SM)
+        .gap(12.0)
+        .margin(4.0)
+        .delay(0.5)
+        .skip_delay(0.3)
+        .fade(0.15, 0.15, 1.0)
+        .side(rune::Side::Top)
+        // Tailwind's `shadow-md`, its blurs read as deviations as GPUI does.
+        .shadows([shadow(4.0, 12.0, -1.0), shadow(2.0, 8.0, -2.0)])
+}
+
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = match s.appearance {
         1 => false,
@@ -335,6 +377,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = theme::theme(dark);
     let k = theme::kit(&t, dark);
     let now = fmt::now_ms();
+    cx.help_look(tooltip_look(&t, dark));
     let (_, height) = cx.window_size();
     let mut layer = Vec::new();
     if let Some(d) = &s.dialog {

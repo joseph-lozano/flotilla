@@ -14,7 +14,7 @@
 
 use crate::App;
 use crate::theme::{self, Theme};
-use rune::{Cursor, El, Icon, Shadow, Tx, el, icon, row, text};
+use rune::{Cursor, El, Icon, Shadow, TextEdit, Tx, el, icon, row, text, text_input};
 use rune_kit::{Kit, Spinner};
 
 /// lucide, as gpui-kit-assets 0.8.1 ships it (`assets/icons/*.svg`).
@@ -236,7 +236,11 @@ impl Button {
             e = e
                 .hover_fill(hover)
                 .press_fill(press)
+                // gpui-component's buttons take focus from the keyboard only: a click leaves it
+                // where it was (in the field being typed in, say).
                 .focusable(true)
+                .keyboard_focus_only()
+                .preserve_focus_on_press(true)
                 .focus_ring(3.0, 0.0, t.ring.alpha(0.5));
             if bordered {
                 e = e.focus_border(t.ring);
@@ -251,20 +255,56 @@ impl Button {
     }
 }
 
-/// gpui-component's `Input` round a plain rune-kit `TextInput` (`field`): its border, its
-/// background, and its focus ring while `focused`. `small` is 24 high, else 32.
-pub fn field_box(field: El, t: &Theme, focused: bool, small: bool) -> El {
+/// The editor inside a gpui-component `Input`: one line of `text_sm` at line height 1.25, the
+/// placeholder in `muted_foreground`, the caret and selection in the theme's `caret` and
+/// `selection` (rune-kit's `TextInput` paints its caret in the text's colour). Chain its
+/// `on_edit`, `on_submit` and `on_input_key`, then put it in a [`field_box`].
+pub fn editor(edit: &TextEdit, placeholder: &str, label: &str, t: &Theme) -> El {
+    text_input(edit, theme::INPUT)
+        .single_line()
+        .color(t.foreground)
+        .placeholder(placeholder, t.muted)
+        .caret(t.caret, t.selection)
+        .label(label.to_string())
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+}
+
+/// A gpui-component `Input` round `editor`: 32 high (24 `small`), 10 in (8 `small`), its
+/// prefix icon and suffix 6 from the text (4 `small`), a 1-point `input` border, and once
+/// focused a `ring` border with a 3-point band of it at half strength outside.
+pub fn field_box(
+    editor: El,
+    prefix: Option<&'static Icon>,
+    suffix: Option<El>,
+    t: &Theme,
+    focused: bool,
+    small: bool,
+) -> El {
+    let (h, pad, gap) = if small {
+        (24.0, 8.0, 4.0)
+    } else {
+        (32.0, 10.0, 6.0)
+    };
     let mut e = row()
+        .role("textbox")
         .w_full()
-        .h(if small { 24.0 } else { 32.0 })
+        .h(h)
+        .px(pad + 1.0)
+        .gap(gap)
         .center_y()
-        // Text 9 in (8 of padding past the border), the search icon 11 (10 past it): a plain
-        // `TextInput` keeps 8 before either itself.
-        .px(if small { 1.0 } else { 3.0 })
         .radius(RADIUS)
         .fill(t.input_bg)
         .border(1.0, if focused { t.ring } else { t.input })
-        .child(field);
+        .cursor(Cursor::Text);
+    if let Some(i) = prefix {
+        e = e.child(icon(i, 14.0).color(t.muted).key("prefix").a11y_hidden());
+    }
+    e = e.child(editor);
+    if let Some(s) = suffix {
+        e = e.child(row().key("suffix").center_y().child(s));
+    }
     if focused {
         e = e.box_shadow(ring_band(t));
     }
@@ -296,6 +336,8 @@ pub fn checkbox(label: &str, checked: bool, t: &Theme, toggle: impl Fn(&mut App)
         .radius(RADIUS * 0.5)
         .cursor(Cursor::Default)
         .focusable(true)
+        .keyboard_focus_only()
+        .preserve_focus_on_press(true)
         .focus_ring(3.0, 0.0, t.ring.alpha(0.5))
         .child(b)
         .child(
