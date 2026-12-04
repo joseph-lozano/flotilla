@@ -74,6 +74,9 @@ pub struct Summarizer {
     model: String,
     /// `claude setup-token`'s token, if one is kept.
     token: Option<String>,
+    /// Run as an agent on the server runs (the doctor's check that agents can): its own empty
+    /// `CLAUDE_CONFIG_DIR`, and nothing of this process's environment but the basics.
+    as_agent: bool,
 }
 
 impl std::fmt::Debug for Summarizer {
@@ -82,6 +85,7 @@ impl std::fmt::Debug for Summarizer {
             .field("claude", &self.claude)
             .field("model", &self.model)
             .field("token", &self.token.is_some())
+            .field("as_agent", &self.as_agent)
             .finish()
     }
 }
@@ -99,7 +103,18 @@ impl Summarizer {
             claude,
             model: model.trim().to_string(),
             token,
+            as_agent: false,
         })
+    }
+
+    /// With `token` and nothing else, as an agent on the server signs in: its [`test`]
+    /// says whether agents can run (`crate::doctor::agents`).
+    ///
+    /// [`test`]: Summarizer::test
+    pub fn as_agent(token: &str) -> Result<Summarizer> {
+        let mut s = Summarizer::with_token(DEFAULT_MODEL, Some(token.to_string()))?;
+        s.as_agent = true;
+        Ok(s)
     }
 
     /// Whether summaries work: any answer to a tiny prompt says so.
@@ -184,7 +199,23 @@ impl Summarizer {
         max_words: usize,
     ) -> Result<String> {
         let workdir = Workdir::new()?;
-        let mut child = Command::new(&self.claude)
+        let mut command = Command::new(&self.claude);
+        // Kept until it's done: removed when dropped.
+        let mut _config = None;
+        if self.as_agent {
+            let config = Workdir::new()?;
+            command
+                .env_clear()
+                .envs(
+                    crate::server_agents::PASSED_ENV
+                        .iter()
+                        .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
+                )
+                .env("CLAUDE_CONFIG_DIR", &config.0)
+                .env("DISABLE_AUTOUPDATER", "1");
+            _config = Some(config);
+        }
+        let mut child = command
             .args([
                 "-p",
                 "--model",
@@ -600,6 +631,7 @@ mod tests {
             claude: ok,
             model: "haiku".into(),
             token: None,
+            as_agent: false,
         };
         assert_eq!(
             s.title("add backoff").unwrap(),
@@ -609,6 +641,7 @@ mod tests {
             claude: bad,
             model: "nope".into(),
             token: Some("sk-ant-oat01-x".into()),
+            as_agent: false,
         };
         let err = s.reply("A reply long enough to be summarised rather than shown as it is.\n\nWith a second paragraph.").unwrap_err().to_string();
         assert!(err.contains("issue with the selected model"), "{err}");
@@ -634,6 +667,7 @@ mod tests {
             claude,
             model: "haiku".into(),
             token: None,
+            as_agent: false,
         };
         // `branch`: the answer as it is, not shortened to fit a title.
         let first = s.branch("x").unwrap();
@@ -645,6 +679,39 @@ mod tests {
         assert!(ran.contains("flotilla-summary-"), "{ran}");
         assert_ne!(first, second);
         assert!(!Path::new(ran).exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Run as an agent on the server runs (the agents check): with the token, in a
+    /// `CLAUDE_CONFIG_DIR` of its own that's empty and gone afterwards, and with nothing of
+    /// this process's environment but the basics.
+    #[test]
+    fn as_an_agent_its_own_empty_config_and_only_the_token() {
+        let dir =
+            std::env::temp_dir().join(format!("flotilla-fake-claude-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = dir.join("claude");
+        // Cargo sets CARGO_MANIFEST_DIR for the tests: the agent mustn't see it.
+        std::fs::write(&claude, "#!/bin/sh\ncat >/dev/null\necho \"$CLAUDE_CONFIG_DIR $(/bin/ls -A \"$CLAUDE_CONFIG_DIR\" | wc -l | tr -d ' ') $CLAUDE_CODE_OAUTH_TOKEN [$CARGO_MANIFEST_DIR]\"\n").unwrap();
+        Command::new("chmod")
+            .arg("+x")
+            .arg(&claude)
+            .status()
+            .unwrap();
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let s = Summarizer {
+            claude,
+            model: DEFAULT_MODEL.into(),
+            token: Some("sk-ant-oat01-x".into()),
+            as_agent: true,
+        };
+        let said = s.branch("x").unwrap();
+        let [config, files, token, env] = said.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{said}")
+        };
+        assert!(config.contains("flotilla-summary-"), "{said}");
+        assert_eq!((files, token, env), ("0", "sk-ant-oat01-x", "[]"), "{said}");
+        assert!(!Path::new(config).exists());
         std::fs::remove_dir_all(dir).ok();
     }
 

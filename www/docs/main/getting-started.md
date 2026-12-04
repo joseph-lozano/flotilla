@@ -24,7 +24,7 @@ Rules, which always hold, whatever the docs say:
    With no downloads, build from source as "Install the app" says. That needs Rust (`cargo --version`), and Xcode on a Mac (`xcode-select -p` points into Xcode.app) or the packages it lists on Linux.
 3. Ask me to open Flotilla. With no key yet, it shows Connect to boat.
 4. The boat.dev key: give me the `boat api-key create` command from "Connect boat.dev" to run in my own terminal. Don't run it yourself. I paste the key into the app and press Save.
-5. The Claude sign-in: follow "Sign Claude Code in". Give me the commands to run in my own terminal; don't run them yourself.
+5. The Claude sign-in: follow "Sign Claude Code in". Give me `claude setup-token` to run in my own terminal; don't run it yourself. I paste the token it prints into the app, under the Agents check in Settings, and press Save.
 6. Ask me to open Settings and read you the Setup checks. Help me fix any that fail; one that's Off is fine. I press Check again.
 7. Ask me to start a first thread: ⌘N (Ctrl+N on Linux), a small task, Enter. Ask whether the reply came.
 
@@ -90,7 +90,7 @@ sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).de
 Flotilla uses a boat.dev API key to start and run VMs. Make one with every permission Flotilla uses:
 
 ```
-boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
+boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
 ```
 
 Then add it to the app:
@@ -108,7 +108,9 @@ The agents run on the server, which is the app itself until you use a [server](s
 claude setup-token
 ```
 
-Then keep it where the app finds it. With [the `flotilla` command](cli.md#get-it), run `flotilla setup`: it offers to run `claude setup-token` for you, and keeps the token in your login Keychain on a Mac, or in a file only you can read on Linux. The app also takes it from `CLAUDE_CODE_OAUTH_TOKEN`. With a server, sign Claude Code in there instead: see [Claude Code on the server](server.md#claude-code-on-the-server).
+Then give it to the app: open **Settings**, find the **Agents** check under **Setup**, paste the token under **Claude token** and press **Save**. Until there's one, the setup shows where **New thread** would be, with the same field. The app keeps the token in your login Keychain on a Mac, or in a file only you can read on Linux, and checks that the agents can sign in with it. **Replace** takes a new one, and **Remove** deletes it; the token itself is never shown.
+
+With [the `flotilla` command](cli.md#get-it), `flotilla setup` does the same from a terminal: it offers to run `claude setup-token` for you and keeps the token. The app also takes it from `CLAUDE_CODE_OAUTH_TOKEN`. With a server, sign Claude Code in there instead: see [Claude Code on the server](server.md#claude-code-on-the-server).
 
 The token stays where the agents run and never goes into a VM. The agents use it for every thread, and the **Agents** tab in [Usage](threads.md#usage-and-limits) shows that account's limits.
 

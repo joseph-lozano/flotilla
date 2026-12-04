@@ -156,10 +156,10 @@ Then open Flotilla from your apps.
 **Connect boat.dev.** Make an API key with everything Flotilla uses, and paste it into Settings. It's kept in your macOS Keychain, or on Linux in a file only you can read.
 
 ```sh
-boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
+boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
 ```
 
-**Sign Claude Code in.** Make a token with `claude setup-token`. `flotilla setup` keeps it in your Keychain (on Linux, in a file only you can read), where the app finds it; `CLAUDE_CODE_OAUTH_TOKEN` works too.
+**Sign Claude Code in.** Make a token with `claude setup-token`, and paste it into Settings, under the Agents check: the agents can't run without it. It's kept in your Keychain (on Linux, in a file only you can read). `flotilla setup` can keep it too, and `CLAUDE_CODE_OAUTH_TOKEN` works as well.
 
 Then press ⌘N and tell an agent what to do. [Getting started](https://useflotilla.com/docs/main/getting-started.html) in the docs walks through it.
 

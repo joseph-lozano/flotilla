@@ -19,6 +19,9 @@ pub const BUILT_IN_TOOLS: &str = "Task,Skill,WebSearch";
 /// The MCP server's name, as Claude Code prefixes its tools (`mcp__flotilla__vm_bash`).
 pub const MCP_SERVER: &str = "flotilla";
 
+/// All of the server's environment an agent gets: nothing of its secrets.
+pub const PASSED_ENV: &[&str] = &["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TERM"];
+
 pub struct Launch<'a> {
     pub model: &'a str,
     pub effort: Option<&'a str>,
@@ -59,7 +62,9 @@ pub fn mcp_config(url: &str, token: &str) -> String {
     .to_string()
 }
 
-/// The `claude` to run: `FLOTILLA_CLAUDE`, else the one on `PATH`. Tests never run Claude
+/// The `claude` to run: `FLOTILLA_CLAUDE`, else the one the setup checks find (on `PATH`, and
+/// for the app the usual install places too: `crate::summarize::find_claude`), else `claude`
+/// on `PATH`. Tests never run Claude
 /// Code (this crate's, and other crates' with its `testing` feature on): theirs is
 /// [`stand_in`].
 pub(crate) fn claude_bin() -> String {
@@ -69,7 +74,10 @@ pub(crate) fn claude_bin() -> String {
     }
     #[cfg(not(any(test, feature = "testing")))]
     {
-        std::env::var("FLOTILLA_CLAUDE").unwrap_or_else(|_| "claude".into())
+        std::env::var("FLOTILLA_CLAUDE")
+            .ok()
+            .or_else(|| crate::summarize::find_claude().map(|p| p.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "claude".into())
     }
 }
 
@@ -148,7 +156,7 @@ pub fn command(l: &Launch) -> Command {
     }
     // Its environment is only what it needs: nothing of the server's own secrets.
     c.env_clear();
-    for k in ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TERM"] {
+    for k in PASSED_ENV {
         if let Some(v) = std::env::var_os(k) {
             c.env(k, v);
         }

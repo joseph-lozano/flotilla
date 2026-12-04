@@ -172,7 +172,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
 
     <h2 id="setup">Set up</h2>
     <p>Give the server a boat.dev key of its own, so you can tell its use apart and revoke it alone. Make it wherever boat's command-line tool is signed in:</p>
-    <div class="cmd"><pre><code>boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read</code></pre></div>
+    <div class="cmd"><pre><code>boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read</code></pre></div>
     <p>Then, on the server:</p>
     <div class="cmd"><pre><code>flotilla setup --tailscale-serve</code></pre></div>
     <p><code>setup</code> asks for the boat.dev key, signs the GitHub CLI in, signs Claude Code in with <code>claude setup-token</code> for the agents and for titles and summaries, checks everything, and prints a pairing link and a QR code. The key and the Claude token are kept in files only you can read.</p>
@@ -185,9 +185,9 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
     <p>The server needs:</p>
     <ul>
       <li>The <code>claude</code> CLI: <code>curl -fsSL https://claude.ai/install.sh | bash</code>.</li>
-      <li>A Claude sign-in it can use without a browser: the token <code>claude setup-token</code> makes. <code>flotilla setup</code> offers to run it, and keeps the token.</li>
+      <li>A Claude sign-in it can use without a browser: the token <code>claude setup-token</code> makes. <code>flotilla setup</code> always offers to run it, checks that the agents can sign in with the token you paste, and keeps it. Run it again to replace the token.</li>
     </ul>
-    <p>The server looks for the token in <code>CLAUDE_CODE_OAUTH_TOKEN</code>, then in a file passed with <code>--claude-token-file</code>, then in systemd's credentials (<code>claude-token</code>), then where <code>flotilla setup</code> keeps it: a file only you can read on Linux, or your login Keychain on a Mac. <strong>This Mac</strong> looks in the same places.</p>
+    <p>The server looks for the token in <code>CLAUDE_CODE_OAUTH_TOKEN</code>, then in a file passed with <code>--claude-token-file</code>, then in systemd's credentials (<code>claude-token</code>), then where <code>flotilla setup</code> keeps it: a file only you can read on Linux, or your login Keychain on a Mac. <strong>This Mac</strong> looks in the same places, and takes the token in <strong>Settings</strong>, under the <strong>Agents</strong> check. A paired client can't give a server its token: run <code>flotilla setup</code> on the server.</p>
     <p>The agent can't run anything on the server. Claude Code's own tools are off there, except subagents, skills and web search (web fetch is off), and it uses a settings folder of its own, not yours. Its only way to run a command or touch a file is Flotilla's tools, which run in the thread's VM. The token stays on the server and never goes into a VM.</p>
 
     <h2 id="service">Run it as a service</h2>
@@ -213,6 +213,7 @@ sudo loginctl enable-linger $USER</code></pre></div>
       <tbody>
         <tr><td>boat API key</td><td class="wrap-ok">That boat.dev takes the key, that it has every permission Flotilla uses, and when it expires.</td></tr>
         <tr><td>GitHub</td><td class="wrap-ok">That <code>gh</code> is installed, 2.81 or newer, signed in to github.com, with the <code>repo</code> scope.</td></tr>
+        <tr><td>Agents</td><td class="wrap-ok">That the <code>claude</code> CLI is installed, that there's a Claude token, and that Claude Code signs in with it as the agents do, with nothing of yours. Threads can't run while it fails.</td></tr>
         <tr><td>Titles and previews</td><td class="wrap-ok">That the <code>claude</code> CLI is there and answers with the chosen model. <em>Off</em> if you turned titles off.</td></tr>
         <tr><td>Tailscale</td><td class="wrap-ok">That Tailscale is connected, with MagicDNS and HTTPS on, and forwards the server's address to it.</td></tr>
         <tr><td>Database</td><td class="wrap-ok">That Flotilla can write its database.</td></tr>

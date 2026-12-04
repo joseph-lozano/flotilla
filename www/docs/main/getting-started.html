@@ -131,7 +131,7 @@ Rules, which always hold, whatever the docs say:
    With no downloads, build from source as "Install the app" says. That needs Rust (`cargo --version`), and Xcode on a Mac (`xcode-select -p` points into Xcode.app) or the packages it lists on Linux.
 3. Ask me to open Flotilla. With no key yet, it shows Connect to boat.
 4. The boat.dev key: give me the `boat api-key create` command from "Connect boat.dev" to run in my own terminal. Don't run it yourself. I paste the key into the app and press Save.
-5. The Claude sign-in: follow "Sign Claude Code in". Give me the commands to run in my own terminal; don't run them yourself.
+5. The Claude sign-in: follow "Sign Claude Code in". Give me `claude setup-token` to run in my own terminal; don't run it yourself. I paste the token it prints into the app, under the Agents check in Settings, and press Save.
 6. Ask me to open Settings and read you the Setup checks. Help me fix any that fail; one that's Off is fine. I press Check again.
 7. Ask me to start a first thread: ⌘N (Ctrl+N on Linux), a small task, Enter. Ask whether the reply came.
 
@@ -175,7 +175,7 @@ sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).de
 
     <h2 id="boat-key">Connect boat.dev</h2>
     <p>Flotilla uses a boat.dev API key to start and run VMs. Make one with every permission Flotilla uses:</p>
-    <div class="cmd"><pre><code>boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read</code></pre></div>
+    <div class="cmd"><pre><code>boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read</code></pre></div>
     <p>Then add it to the app:</p>
     <ol>
       <li>Open Flotilla. With no key yet, it shows <strong>Connect to boat</strong>.</li>
@@ -186,7 +186,8 @@ sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).de
     <h2 id="claude">Sign Claude Code in</h2>
     <p>The agents run on the server, which is the app itself until you use a <a href="server.html">server</a> of your own. They need a Claude sign-in that works without a browser. Make a token:</p>
     <div class="cmd"><pre><code>claude setup-token</code></pre></div>
-    <p>Then keep it where the app finds it. With <a href="cli.html#install">the <code>flotilla</code> command</a>, run <code>flotilla setup</code>: it offers to run <code>claude setup-token</code> for you, and keeps the token in your login Keychain on a Mac, or in a file only you can read on Linux. The app also takes it from <code>CLAUDE_CODE_OAUTH_TOKEN</code>. With a server, sign Claude Code in there instead: see <a href="server.html#claude">Claude Code on the server</a>.</p>
+    <p>Then give it to the app: open <strong>Settings</strong>, find the <strong>Agents</strong> check under <strong>Setup</strong>, paste the token under <strong>Claude token</strong> and press <strong>Save</strong>. Until there's one, the setup shows where <strong>New thread</strong> would be, with the same field. The app keeps the token in your login Keychain on a Mac, or in a file only you can read on Linux, and checks that the agents can sign in with it. <strong>Replace</strong> takes a new one, and <strong>Remove</strong> deletes it; the token itself is never shown.</p>
+    <p>With <a href="cli.html#install">the <code>flotilla</code> command</a>, <code>flotilla setup</code> does the same from a terminal: it offers to run <code>claude setup-token</code> for you and keeps the token. The app also takes it from <code>CLAUDE_CODE_OAUTH_TOKEN</code>. With a server, sign Claude Code in there instead: see <a href="server.html#claude">Claude Code on the server</a>.</p>
     <p>The token stays where the agents run and never goes into a VM. The agents use it for every thread, and the <strong>Agents</strong> tab in <a href="threads.html#usage">Usage</a> shows that account's limits.</p>
 
     <h2 id="first-thread">Start your first thread</h2>

@@ -1,6 +1,7 @@
 //! `flotilla doctor`: what isn't set up where the engine runs, and what to run there to fix it.
 //! The boat key works and can do what Flotilla does; gh is signed in with the scopes it needs;
-//! summaries work; Tailscale serves the server (when it's set up to); the database is writable;
+//! agents can run on the server (the claude CLI, and a Claude token it signs in with); summaries
+//! work; Tailscale serves the server (when it's set up to); the database is writable;
 //! remote MCP, an optional part that's off unless it's turned on, is public when it's on.
 //! The same checks run when the engine starts (a server logs them), now and then, and when a
 //! client asks (`doctor.run`), and every client's Settings shows them.
@@ -27,7 +28,6 @@ pub const BOAT_ACTIONS: &[&str] = &[
     "sandbox.resume",
     "sandbox.fork",
     "sandbox.delete-own",
-    "agent.prompt",
     "exec",
     "host",
     "snapshot.read",
@@ -66,6 +66,12 @@ pub enum ClaudeError {
     Failed(String),
 }
 
+/// How to install the claude CLI.
+pub const CLAUDE_INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+
+/// What makes a Claude token, which agents on the server sign in with.
+pub const CLAUDE_SETUP_TOKEN: &str = "claude setup-token";
+
 /// What the checks ask the world. [`System`] asks it for real.
 pub trait Probe {
     /// The boat key and where it's kept.
@@ -81,8 +87,13 @@ pub trait Probe {
     fn github_user(&self, token: &str) -> Result<TokenUser, TokenError>;
     /// Whether `GH_TOKEN` is what's used.
     fn github_env(&self) -> Option<&'static str>;
-    /// Whether a `claude setup-token` token is kept.
-    fn claude_token(&self) -> Result<bool, String>;
+    /// The `claude setup-token` token and where it's kept, if there's one.
+    fn claude_token(&self) -> Result<Option<(String, Source)>, String>;
+    /// Whether the claude CLI is installed.
+    fn claude_found(&self) -> bool;
+    /// A tiny headless run of Claude Code as an agent on the server runs: with `token`, its
+    /// own empty `CLAUDE_CONFIG_DIR`, and nothing of the server's environment.
+    fn agents(&self, token: &str) -> Result<(), ClaudeError>;
     /// A tiny summary with `model`.
     fn summaries(&self, model: &str) -> Result<(), ClaudeError>;
     fn tailscale(&self) -> Result<tailscale::Status, String>;
@@ -114,8 +125,8 @@ pub struct At {
     pub serving: Option<u16>,
     /// Remote MCP's port, while it listens: published, if it's set up to be.
     pub mcp: Option<u16>,
-    /// The app on This Mac, not a server: its fixes are its own (the key goes in Settings,
-    /// claude signs in as you), not `flotilla setup`.
+    /// The app on This Mac, not a server: its fixes are its own (the boat key and the Claude
+    /// token go in Settings, summaries' claude signs in as you), not `flotilla setup`.
     pub app: bool,
     /// The database while its server holds it: checks still going when the server stops
     /// leave it alone (they're off its thread). `Gate::default()` where nothing stops.
@@ -167,6 +178,7 @@ pub fn run(probe: &dyn Probe, at: &At) -> Doctor {
     let mut checks = vec![
         boat_check,
         github(probe),
+        agents(probe, at.app),
         claude_for(probe, model.trim(), at.app),
     ];
     if at.tailscale {
@@ -453,6 +465,74 @@ pub fn github(probe: &dyn Probe) -> Diagnosis {
     }
 }
 
+/// Whether agents can run on the server: the claude CLI is installed, there's a Claude token
+/// (`claude setup-token`'s), and Claude Code signs in with it as an agent's does. Threads can't
+/// run without them: every turn would fail.
+pub fn agents(probe: &dyn Probe, app: bool) -> Diagnosis {
+    let token = probe.claude_token();
+    let fix = token_fix(app);
+    if !probe.claude_found() {
+        let mut fixes = vec![CLAUDE_INSTALL];
+        if !matches!(token, Ok(Some(_))) {
+            fixes.extend(fix);
+        }
+        return says(
+            CheckOf::Agents,
+            Health::Fail,
+            "The claude CLI isn't installed: agents can't run",
+            &fixes,
+        );
+    }
+    match token {
+        Ok(Some((token, source))) => claude_token_for(probe, &token, &source, app),
+        Ok(None) => says(
+            CheckOf::Agents,
+            Health::Fail,
+            "No Claude token: agents can't run",
+            fix,
+        ),
+        Err(e) => says(CheckOf::Agents, Health::Fail, e, &[]),
+    }
+}
+
+/// Whether agents can sign in with `token` (from `source`): `flotilla setup` checks one before
+/// it keeps it.
+pub fn claude_token(probe: &dyn Probe, token: &str, source: &Source) -> Diagnosis {
+    claude_token_for(probe, token, source, false)
+}
+
+fn claude_token_for(probe: &dyn Probe, token: &str, source: &Source, app: bool) -> Diagnosis {
+    let from = format!("Claude token from {source}");
+    match probe.agents(token) {
+        Ok(()) => says(CheckOf::Agents, Health::Ok, format!("Ready · {from}"), &[]),
+        Err(ClaudeError::NotFound) => says(
+            CheckOf::Agents,
+            Health::Fail,
+            "The claude CLI isn't installed: agents can't run",
+            &[CLAUDE_INSTALL],
+        ),
+        // Too slow to say (or no network): not a failure.
+        Err(ClaudeError::Failed(e)) if e.contains("took longer than") => says(
+            CheckOf::Agents,
+            Health::Warn,
+            format!("Claude Code didn't answer in time ({from}): {e}"),
+            &[],
+        ),
+        Err(ClaudeError::Failed(e)) => says(
+            CheckOf::Agents,
+            Health::Fail,
+            format!("Agents can't sign in with the {from}: {e}"),
+            token_fix(app),
+        ),
+    }
+}
+
+/// How to give the server a Claude token: on This Mac, make one and paste it in Settings;
+/// on a server, `flotilla setup` makes one and keeps it.
+fn token_fix(app: bool) -> &'static [&'static str] {
+    if app { &[CLAUDE_SETUP_TOKEN] } else { &[SETUP] }
+}
+
 /// Whether summaries work with `model` ("": they're off).
 pub fn claude(probe: &dyn Probe, model: &str) -> Diagnosis {
     claude_for(probe, model, false)
@@ -464,11 +544,10 @@ fn claude_for(probe: &dyn Probe, model: &str, app: bool) -> Diagnosis {
     if model.is_empty() {
         return says(CheckOf::Claude, Health::Off, "Off", &[]);
     }
-    let token = probe.claude_token();
-    let with = match &token {
-        Ok(true) => "the setup-token token",
-        Ok(false) => "claude's own sign-in",
-        Err(e) => return says(CheckOf::Claude, Health::Fail, e.clone(), &[]),
+    let with = match probe.claude_token() {
+        Ok(Some(_)) => "the Claude token",
+        Ok(None) => "claude's own sign-in",
+        Err(e) => return says(CheckOf::Claude, Health::Fail, e, &[]),
     };
     match probe.summaries(model) {
         Ok(()) => says(
@@ -481,7 +560,7 @@ fn claude_for(probe: &dyn Probe, model: &str, app: bool) -> Diagnosis {
             CheckOf::Claude,
             Health::Fail,
             "The claude CLI isn't installed",
-            &["curl -fsSL https://claude.ai/install.sh | bash", fix],
+            &[CLAUDE_INSTALL, fix],
         ),
         // Too slow to say: not a failure.
         Err(ClaudeError::Failed(e)) if e.contains("took longer than") => says(
@@ -818,10 +897,21 @@ impl Probe for System {
         crate::github::env_token().map(|(_, var)| var)
     }
 
-    fn claude_token(&self) -> Result<bool, String> {
-        crate::secrets::claude_token()
-            .map(|t| t.is_some())
-            .map_err(|e| e.to_string())
+    fn claude_token(&self) -> Result<Option<(String, Source)>, String> {
+        crate::secrets::claude_token_from().map_err(|e| e.to_string())
+    }
+
+    fn claude_found(&self) -> bool {
+        crate::summarize::find_claude().is_some()
+    }
+
+    fn agents(&self, token: &str) -> Result<(), ClaudeError> {
+        if crate::summarize::find_claude().is_none() {
+            return Err(ClaudeError::NotFound);
+        }
+        crate::summarize::Summarizer::as_agent(token)
+            .and_then(|s| s.test())
+            .map_err(|e| ClaudeError::Failed(e.to_string()))
     }
 
     fn summaries(&self, model: &str) -> Result<(), ClaudeError> {
@@ -903,6 +993,8 @@ mod tests {
         user: Result<TokenUser, TokenError>,
         env: Option<&'static str>,
         token: bool,
+        claude: bool,
+        agents: Result<(), ClaudeError>,
         summaries: Result<(), ClaudeError>,
         tailscale: Result<tailscale::Status, String>,
         port_use: Result<tailscale::Use, String>,
@@ -912,6 +1004,7 @@ mod tests {
     }
 
     const KEY: &str = "boat_7qiLX-3secretmlrf";
+    const TOKEN: &str = "sk-ant-oat01-secrettoken";
 
     fn key_row(actions: &[&str]) -> Value {
         json!({"apiKeys": [
@@ -937,6 +1030,8 @@ mod tests {
             }),
             env: None,
             token: true,
+            claude: true,
+            agents: Ok(()),
             summaries: Ok(()),
             tailscale: Ok(tailscale::Status {
                 running: true,
@@ -985,8 +1080,18 @@ mod tests {
         fn github_env(&self) -> Option<&'static str> {
             self.env
         }
-        fn claude_token(&self) -> Result<bool, String> {
-            Ok(self.token)
+        fn claude_token(&self) -> Result<Option<(String, Source)>, String> {
+            Ok(self
+                .token
+                .then(|| (TOKEN.to_string(), Source::Keychain("flotilla"))))
+        }
+        fn claude_found(&self) -> bool {
+            self.claude
+        }
+        fn agents(&self, token: &str) -> Result<(), ClaudeError> {
+            assert!(self.claude, "claude isn't installed: nothing to run");
+            assert_eq!(token, TOKEN);
+            self.agents.clone()
         }
         fn summaries(&self, _: &str) -> Result<(), ClaudeError> {
             self.summaries.clone()
@@ -1201,6 +1306,7 @@ mod tests {
             [
                 CheckOf::BoatKey,
                 CheckOf::GitHub,
+                CheckOf::Agents,
                 CheckOf::Claude,
                 CheckOf::Tailscale,
                 CheckOf::Database,
@@ -1209,20 +1315,23 @@ mod tests {
             ]
         );
         assert_eq!(lines(&d).last().unwrap(), "- Remote MCP: Off");
-        assert_eq!(d.tally(), (6, 6));
+        assert_eq!(d.tally(), (7, 7));
         assert_eq!(d.checks[0].says, "Works · ends …mlrf · from the Keychain");
-        assert_eq!(d.checks[5].says, "Own key ABC123DEFG · team DEF123GHIJ");
+        assert_eq!(d.checks[6].says, "Own key ABC123DEFG · team DEF123GHIJ");
         assert_eq!(d.checks[1].says, "Signed in as acme (gh 2.81.0)");
+        assert_eq!(d.checks[2].says, "Ready · Claude token from the Keychain");
         assert_eq!(
-            d.checks[2].says,
-            "Work with claude-haiku-5-5 · the setup-token token"
+            d.checks[3].says,
+            "Work with claude-haiku-5-5 · the Claude token"
         );
-        assert_eq!(d.checks[3].says, "Serving https://laptop.tail1.ts.net");
-        // Never the key itself.
+        assert_eq!(d.checks[4].says, "Serving https://laptop.tail1.ts.net");
+        // Never the key or the token itself.
         assert!(!lines(&d).join("\n").contains(KEY));
+        assert!(!lines(&d).join("\n").contains(TOKEN));
         // The app on This Mac: no Tailscale, and its own fixes (the key goes in Settings).
         let mut p = good();
         p.key = Ok(None);
+        p.token = false;
         p.summaries = Err(ClaudeError::Failed("Please run /login".into()));
         let d = run(
             &p,
@@ -1241,7 +1350,9 @@ mod tests {
                 .any(|c| c.check == CheckOf::Tailscale || c.check == CheckOf::Mcp)
         );
         assert_eq!(d.checks[0].fix, [boat_key_command()]);
-        assert_eq!(d.checks[2].fix, ["claude auth login"]);
+        // The Claude token goes in Settings too: made with `claude setup-token`.
+        assert_eq!(d.checks[2].fix, ["claude setup-token"]);
+        assert_eq!(d.checks[3].fix, ["claude auth login"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1453,6 +1564,91 @@ mod tests {
         assert_eq!(one(&p, CheckOf::GitHub).health, Health::Warn);
     }
 
+    /// Agents need the claude CLI and a Claude token they can sign in with: threads can't run
+    /// without them, and each failure says what to run (on This Mac, the token goes in
+    /// Settings; on a server, `flotilla setup` makes and keeps one).
+    #[test]
+    fn agents_failures_say_what_to_run() {
+        let agents_of = |p: &Fake| one(p, CheckOf::Agents);
+        let c = agents_of(&good());
+        assert_eq!(c.health, Health::Ok);
+        assert!(CheckOf::Agents.threads_need());
+
+        // No claude at all: install it, then give it a token.
+        let mut p = good();
+        p.claude = false;
+        p.token = false;
+        let c = agents_of(&p);
+        assert_eq!(
+            (c.health, c.says.as_str()),
+            (
+                Health::Fail,
+                "The claude CLI isn't installed: agents can't run"
+            )
+        );
+        assert_eq!(c.fix, [CLAUDE_INSTALL, SETUP]);
+        let d = Doctor {
+            checks: vec![c],
+            at_ms: 0,
+        };
+        assert!(d.stops_threads());
+        // With a token kept already, only the install.
+        p.token = true;
+        assert_eq!(agents_of(&p).fix, [CLAUDE_INSTALL]);
+
+        // No token: `flotilla setup` makes one, on a server; never claude's own sign-in.
+        let mut p = good();
+        p.token = false;
+        let c = agents_of(&p);
+        assert_eq!(
+            (c.health, c.says.as_str(), c.fix.as_slice()),
+            (
+                Health::Fail,
+                "No Claude token: agents can't run",
+                [SETUP.to_string()].as_slice()
+            )
+        );
+        // On This Mac: made with `claude setup-token`, pasted in Settings.
+        assert_eq!(agents(&p, true).fix, [CLAUDE_SETUP_TOKEN]);
+
+        // A token Claude Code won't sign in with: a new one.
+        let mut p = good();
+        p.agents = Err(ClaudeError::Failed(
+            "`claude --model claude-haiku-5-5` failed: Invalid bearer token sk-ant-oat01-secrettoken"
+                .into(),
+        ));
+        let c = agents_of(&p);
+        assert_eq!(c.health, Health::Fail);
+        assert!(
+            c.says
+                .starts_with("Agents can't sign in with the Claude token from the Keychain: "),
+            "{}",
+            c.says
+        );
+        // What claude printed is shown to every client: a token in it isn't.
+        assert!(!c.says.contains("secrettoken"), "{}", c.says);
+        assert_eq!(c.fix, [SETUP]);
+        assert_eq!(
+            claude_token_for(&p, TOKEN, &Source::Pasted, true).fix,
+            [CLAUDE_SETUP_TOKEN]
+        );
+
+        // Too slow (or no network): a warning, not a stop.
+        let mut p = good();
+        p.agents = Err(ClaudeError::Failed("`claude` took longer than 30s".into()));
+        assert_eq!(agents_of(&p).health, Health::Warn);
+
+        // A token checked before it's kept (`flotilla setup`) says where it came from.
+        let c = claude_token(&good(), TOKEN, &Source::Env("CLAUDE_CODE_OAUTH_TOKEN"));
+        assert_eq!(
+            (c.health, c.says.as_str()),
+            (
+                Health::Ok,
+                "Ready · Claude token from CLAUDE_CODE_OAUTH_TOKEN"
+            )
+        );
+    }
+
     #[test]
     fn claude_failures_say_what_to_run() {
         let mut p = good();
@@ -1511,7 +1707,7 @@ mod tests {
                 gate: Default::default(),
             },
         );
-        assert_eq!((d.checks[2].health, d.ok()), (Health::Off, true));
+        assert_eq!((d.checks[3].health, d.ok()), (Health::Off, true));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1619,7 +1815,7 @@ mod tests {
             },
         );
         assert_eq!(
-            (d.checks[3].health, d.checks[3].fix.as_slice()),
+            (d.checks[4].health, d.checks[4].fix.as_slice()),
             (
                 Health::Off,
                 ["flotilla setup --tailscale-serve".to_string()].as_slice()
@@ -1643,7 +1839,7 @@ mod tests {
             },
         );
         assert_eq!(
-            (d.checks[3].health, d.checks[3].says.as_str()),
+            (d.checks[4].health, d.checks[4].says.as_str()),
             (Health::Ok, "Ready to serve https://laptop.tail1.ts.net")
         );
         std::fs::remove_dir_all(dir).unwrap();

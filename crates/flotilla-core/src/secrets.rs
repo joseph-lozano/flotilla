@@ -1,7 +1,8 @@
-//! Secrets where the engine runs: the boat API key, and the Claude token the summarizer uses
-//! (`claude setup-token`). (A client's token for each server it's paired with is
-//! `flotilla_client::tokens`'.) Clients never send the server a secret: `flotilla setup` keeps
-//! them on the server.
+//! Secrets where the engine runs: the boat API key, and the Claude token (`claude setup-token`)
+//! that agents on the server sign in with, and the summarizer too. (A client's token for each
+//! server it's paired with is `flotilla_client::tokens`'.) A paired client never sends the
+//! server a secret: `flotilla setup` keeps them on the server, and the app keeps its own
+//! server's (This Mac) from Settings.
 //!
 //! **Where the engine's secrets come from**, the first found winning ([`SecretStore::get`]):
 //! 1. the environment: `BOAT_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`;
@@ -252,6 +253,22 @@ impl SecretStore {
         .get(name)
     }
 
+    /// Remove what's kept where `flotilla setup` keeps secrets (nothing kept is fine). The
+    /// environment, files and credentials are left as they are.
+    pub fn remove(&self, name: Name) -> Result<()> {
+        match &self.backing {
+            Backing::Keychain => keychain_remove(name),
+            Backing::Dir(dir) => match std::fs::remove_file(dir.join(name.file())) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::Invalid(format!(
+                    "Couldn't remove {}: {e}",
+                    name.what()
+                ))),
+                _ => Ok(()),
+            },
+            Backing::None => Ok(()),
+        }
+    }
+
     /// Where [`SecretStore::set`] keeps it, for messages.
     pub fn kept_in(&self, name: Name) -> String {
         match &self.backing {
@@ -304,14 +321,25 @@ pub fn set_api_key(key: &str) -> Result<()> {
     store().set(Name::BoatKey, key).map(|_| ())
 }
 
-/// The token `claude setup-token` made, for the summarizer, if one is kept. None: the
-/// claude CLI's own sign-in.
+/// The token `claude setup-token` made, if there's one: agents on the server sign in with it
+/// (they can't without), and the summarizer does (None: the claude CLI's own sign-in).
 pub fn claude_token() -> Result<Option<String>> {
-    store().get(Name::ClaudeToken).map(|t| t.map(|(t, _)| t))
+    claude_token_from().map(|t| t.map(|(t, _)| t))
 }
 
+/// The Claude token and where it came from.
+pub fn claude_token_from() -> Result<Option<(String, Source)>> {
+    store().get(Name::ClaudeToken)
+}
+
+/// Keep the Claude token where `flotilla setup` keeps secrets.
 pub fn set_claude_token(token: &str) -> Result<()> {
     store().set(Name::ClaudeToken, token).map(|_| ())
+}
+
+/// Remove the Claude token kept where `flotilla setup` keeps secrets.
+pub fn remove_claude_token() -> Result<()> {
+    store().remove(Name::ClaudeToken)
 }
 
 /// `name` from the file at `path`, which only its owner may read (`--boat-key-file`).
@@ -349,6 +377,19 @@ fn keychain_get(name: Name) -> Result<Option<(String, Source)>> {
 
 #[cfg(not(target_os = "macos"))]
 fn keychain_get(_: Name) -> Result<Option<(String, Source)>> {
+    Err(Error::Invalid(
+        "There's no Keychain here: use --secrets-dir".into(),
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_remove(name: Name) -> Result<()> {
+    let service = crate::flavor::keychain_service();
+    Ok(keychain::delete(service, name.account(), name.what())?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keychain_remove(_: Name) -> Result<()> {
     Err(Error::Invalid(
         "There's no Keychain here: use --secrets-dir".into(),
     ))
@@ -434,6 +475,10 @@ mod tests {
             s.get(Name::ClaudeToken).unwrap().unwrap().0,
             "sk-ant-oat01-abc_DEF"
         );
+        // Removed from where it's kept; removing nothing is fine.
+        s.remove(Name::ClaudeToken).unwrap();
+        assert_eq!(s.get(Name::ClaudeToken).unwrap(), None);
+        s.remove(Name::ClaudeToken).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 

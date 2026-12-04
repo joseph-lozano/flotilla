@@ -148,7 +148,7 @@ import Testing
         return s
     }
     #expect(try !settings(["git_hub", "claude", "tailscale", "others", "push", "mcp"].map { ($0, "fail") }).stopsThreads)
-    for needed in ["boat_key", "database"] {
+    for needed in ["boat_key", "agents", "database"] {
         #expect(try settings([("push", "off"), (needed, "fail")]).stopsThreads, "\(needed)")
         for health in ["ok", "warn", "off"] { #expect(try !settings([(needed, health)]).stopsThreads, "\(needed) \(health)") }
     }
