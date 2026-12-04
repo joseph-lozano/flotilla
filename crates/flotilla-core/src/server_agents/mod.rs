@@ -25,6 +25,10 @@
 //! agent another one started in the thread's VM (`crate::side`, [`ServerAgents::prompt_side`])
 //! is a conversation here too, on the same VM, without them: it does its task itself.
 
+mod api;
+pub use api::{
+    Attachment, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun, SteerResponse,
+};
 mod claude;
 pub mod import;
 mod mcp;
@@ -33,10 +37,7 @@ mod tools;
 
 pub(crate) use claude::claude_bin;
 
-use crate::boat::{
-    Attachment, BoatClient, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun,
-    SteerResponse,
-};
+use crate::boat::BoatClient;
 use crate::error::{ApiError, BoatError};
 use crate::event::{RawEvent, decode_cursor, encode_cursor, is_terminal_status};
 use crate::orchestrate::Request;

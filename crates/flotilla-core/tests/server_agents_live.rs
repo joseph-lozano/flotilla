@@ -5,8 +5,9 @@
 //!
 //!   cargo test -p flotilla-core --test server_agents_live -- --ignored --nocapture
 
-use flotilla_core::boat::{BoatClient, EventsPage, PromptRequest};
+use flotilla_core::boat::BoatClient;
 use flotilla_core::server_agents::{self, ThreadVm};
+use flotilla_core::server_agents::{EventsPage, PromptRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};

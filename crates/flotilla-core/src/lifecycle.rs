@@ -1,8 +1,9 @@
 //! Thread lifecycle: create, prompt, steer, interrupt, stop, resume, and the after-turn TTL.
 
-use crate::boat::{BoatClient, CreateSandbox, Limits, PromptRequest, Sandbox, Ttl};
+use crate::boat::{BoatClient, CreateSandbox, Limits, Sandbox, Ttl};
 use crate::catalog::Catalog;
 use crate::error::{Error, Result};
+use crate::server_agents::PromptRequest;
 use crate::setup::sh_quote;
 use crate::store::{Project, Store, Thread, ThreadState};
 use crate::sync::{self, FullSyncReport, LiveState, PollOutcome};

@@ -1525,16 +1525,11 @@ impl Poller {
                 // One that has answered has nothing to stop. Off the poll loop: it may take
                 // its time.
                 let side = side_of(store, parent, &to).filter(|s| s.running());
-                let sandbox = store
-                    .thread(parent)
-                    .ok()
-                    .flatten()
-                    .and_then(|t| t.sandbox_id);
-                if let (Some(conv), Some(sb)) = (side.and_then(|s| s.conversation), sandbox) {
-                    let (boat, server) = (core.boat.clone(), Some(core.server_agents()));
+                if let Some(conv) = side.and_then(|s| s.conversation) {
+                    let server = core.server_agents();
                     let _ = std::thread::Builder::new()
                         .name("flotilla-cancel".into())
-                        .spawn(move || interrupt_side(&boat, server.as_deref(), &sb, &conv));
+                        .spawn(move || stop_side_on_server(&server, &conv));
                 }
                 "cancelled".to_string()
             }
@@ -1911,7 +1906,7 @@ impl Poller {
             (Ok((provider, model)), Some(sb), Some(server)) => server
                 .prompt_side(
                     core.thread_vm(&p, sb),
-                    &flotilla_core::boat::PromptRequest {
+                    &flotilla_core::server_agents::PromptRequest {
                         provider,
                         model,
                         reasoning_effort: None,
@@ -1968,7 +1963,7 @@ impl Poller {
         };
         let sent = server.prompt(
             core.thread_vm(&t, &sb),
-            &flotilla_core::boat::PromptRequest {
+            &flotilla_core::server_agents::PromptRequest {
                 provider: &s.provider,
                 model: &s.model,
                 reasoning_effort: None,
@@ -2024,7 +2019,7 @@ impl Poller {
             };
             if let Some((status, why)) = ended {
                 if let Some(conv) = &s.conversation {
-                    stop_side_on_server(Some(&core.server_agents()), conv);
+                    stop_side_on_server(&core.server_agents(), conv);
                 }
                 s.status = status.into();
                 s.error = Some(why.into());
@@ -2040,15 +2035,12 @@ impl Poller {
             // it's stopped.)
             let stopped = t.as_ref().is_some_and(|t| t.state == ThreadState::Stopped);
             let before = s.clone();
-            let server = Some(core.server_agents());
+            let server = core.server_agents();
             let read = match (s.conversation.clone(), t.and_then(|t| t.sandbox_id)) {
-                (Some(conv), Some(sb)) => {
-                    flotilla_core::side::read_events(&mut reading, SIDE_PAGES, |c| match &server {
-                        // One started in the VM before agents ran on the server: boat's.
-                        Some(server) if flotilla_core::server_agents::owns(&conv) => {
-                            server.events_page(&conv, c, 200, None)
-                        }
-                        _ => core.boat.events_page(&sb, &conv, c, 200, None),
+                (Some(conv), Some(_)) => {
+                    // One started in the VM before agents ran on the server reads as nothing.
+                    flotilla_core::side::read_events(&mut reading, SIDE_PAGES, |c| {
+                        server.events_page(&conv, c, 200, None)
                     })
                 }
                 _ if stopped => Ok(Some(Vec::new())),
@@ -2064,7 +2056,7 @@ impl Poller {
             }
             if stopped && s.running() {
                 if let Some(conv) = &s.conversation {
-                    stop_side_on_server(server.as_deref(), conv);
+                    stop_side_on_server(&server, conv);
                 }
                 (s.status, s.error, s.latest, s.ended_ms) = (
                     "interrupted".into(),
@@ -4339,28 +4331,10 @@ impl ServicesWorker {
     }
 }
 
-/// One of `thread`'s agents in its VM, by request id.
-/// Stop an agent in a thread's VM: on the server, or (started before agents ran there) boat's.
-fn interrupt_side(
-    boat: &BoatClient,
-    server: Option<&flotilla_core::server_agents::ServerAgents>,
-    sandbox: &str,
-    conv: &str,
-) {
-    match server {
-        Some(server) if flotilla_core::server_agents::owns(conv) => {
-            let _ = server.interrupt(conv);
-        }
-        _ => {
-            let _ = boat.interrupt(sandbox, conv);
-        }
-    }
-}
-
 /// An agent on the server whose thread's VM stopped or went: its tools can't run, so it stops
 /// too. (One on boat stopped with its VM.)
-fn stop_side_on_server(server: Option<&flotilla_core::server_agents::ServerAgents>, conv: &str) {
-    if let Some(server) = server.filter(|_| flotilla_core::server_agents::owns(conv)) {
+fn stop_side_on_server(server: &flotilla_core::server_agents::ServerAgents, conv: &str) {
+    if flotilla_core::server_agents::owns(conv) {
         let _ = server.interrupt(conv);
     }
 }
@@ -6130,8 +6104,8 @@ mod handing_off {
 #[cfg(test)]
 mod hand_offs {
     use super::*;
-    use flotilla_core::boat::EventsPage;
     use flotilla_core::orchestrate as orch;
+    use flotilla_core::server_agents::EventsPage;
     use flotilla_core::server_agents::{self, Requested};
     use flotilla_core::store::{Thread, ThreadState};
     use std::io::{Read, Write};
@@ -7531,7 +7505,7 @@ mod hand_offs {
             let resp = server(&mut p)
                 .prompt(
                     vm,
-                    &flotilla_core::boat::PromptRequest {
+                    &flotilla_core::server_agents::PromptRequest {
                         provider: "claude-code",
                         model: "haiku",
                         reasoning_effort: None,

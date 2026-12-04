@@ -167,8 +167,6 @@ pub fn command(l: &Launch) -> Command {
 }
 
 /// What an agent that may hand work on is told about it (`hand_offs`), after where it works.
-/// (`crate::orchestrate::INSTRUCTIONS` and `ASK_INSTRUCTIONS` say the same for the `flotilla`
-/// command in a VM.)
 pub const HAND_OFF_INSTRUCTIONS: &str = "\
 ## Getting help from other agents
 

@@ -4,9 +4,10 @@
 //! partials are deleted, prompt ids change), so a poll re-reads everything after the last
 //! *settled* event and reconciles it, and the cursor only moves once every turn has settled.
 
-use crate::boat::{BoatClient, EventsPage, PromptRun, Sandbox};
+use crate::boat::{BoatClient, Sandbox};
 use crate::error::{BoatError, Error, Result};
 use crate::event::{RawEvent, encode_cursor, is_terminal_status};
+use crate::server_agents::{EventsPage, PromptRun};
 use crate::store::{Store, SyncState, Thread, ThreadState};
 use crate::util::{now_iso, parse_iso};
 use std::collections::{HashMap, HashSet};

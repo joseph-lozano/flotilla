@@ -3,8 +3,8 @@
 //! ([`upload`]) and sends their blob ids; the engine sends the prompt from those copies
 //! ([`load`]), never reading a path a client names.
 
-use crate::boat::Attachment;
 use crate::error::{Error, Result};
+use crate::server_agents::Attachment;
 use base64::Engine;
 use std::path::Path;
 

@@ -30,7 +30,7 @@ pub const CODEX_TOOL: &str = "request_user_input_async";
 /// names it.
 pub const FLOTILLA_TOOL: &str = "flotilla ask";
 
-// What one ask may hold (the `ask` tool checks as it's called, and `flotilla.sh` the same).
+// What one ask may hold (the `ask` tool checks as it's called).
 pub const MAX_QUESTIONS: usize = 3;
 pub const MIN_OPTIONS: usize = 2;
 pub const MAX_OPTIONS: usize = 4;

@@ -4,9 +4,9 @@
 //! Flotilla follows each one's events and, once every agent started in one turn of the thread
 //! has answered, sends the thread all their answers in one message.
 
-use crate::boat::EventsPage;
 use crate::error::{BoatError, Result};
 use crate::event::{RawEvent, encode_cursor, is_terminal_status};
+use crate::server_agents::EventsPage;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
