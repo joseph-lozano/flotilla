@@ -161,8 +161,7 @@ def scrub(db):
         for c in [r[1] for r in db.execute(f"PRAGMA table_info({table})") if r[2].upper() in ("TEXT", "")]:
             n += db.execute(f"UPDATE {table} SET {c} = scrub({c}) WHERE {like.format(c=c)}").rowcount
     db.execute("DELETE FROM kv WHERE key LIKE 'repo_cache:%'")
-    # `devices`: the clients' table in a database from before migration 18 renamed it.
-    for table in ("clients", "devices", "pairing_codes"):
+    for table in ("clients", "pairing_codes"):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
             db.execute(f"DELETE FROM {table}")
     db.commit()

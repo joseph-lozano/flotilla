@@ -34,9 +34,7 @@ public enum ViewKey: Sendable, Hashable, Comparable, CustomStringConvertible {
         case .thread: "thread"
         case .mentions: "mentions"
         case .project: "project"
-        // The legacy wire name, kept for compatibility: apps and servers already in use
-        // subscribe with it (CONTEXT.md, Legacy names).
-        case .clients: "devices"
+        case .clients: "clients"
         case .agentUsage: "agent_usage"
         case .schedules: "schedules"
         }
@@ -85,7 +83,7 @@ public enum ViewKey: Sendable, Hashable, Comparable, CustomStringConvertible {
         case ("sidebar", _): self = .sidebar
         case ("catalog", _): self = .catalog
         case ("settings", _): self = .settings
-        case ("devices", _): self = .clients  // the legacy wire name, kept for compatibility
+        case ("clients", _): self = .clients
         case ("agent_usage", _): self = .agentUsage
         case ("schedules", _): self = .schedules
         case ("thread", let k?): self = .thread(k)
@@ -207,8 +205,7 @@ public struct Welcome: Sendable, Hashable {
     /// The last request the server took from this session before it dropped.
     public let seen: ReqID?
     public let caps: [String]
-    /// The paired client this connection is (`device` on the wire: the legacy name, kept for
-    /// compatibility).
+    /// The paired client this connection is.
     public let client: String?
 }
 
@@ -282,7 +279,7 @@ public enum Down: Sendable, Hashable {
             self = .welcome(Welcome(
                 proto: proto, server: ServerInfo(id: id, version: server["version"]?.string ?? ""), epoch: epoch, resumed: resumed,
                 seen: u64("seen"), caps: json["caps"]?.array?.compactMap(\.string) ?? [],
-                client: json["device"]?.string  // "device": the legacy wire name, kept for compatibility
+                client: json["client"]?.string
             ))
         case "res":
             guard let id = u64("id"), let result = json["result"].flatMap(Reply.result) else { return nil }

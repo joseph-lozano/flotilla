@@ -84,10 +84,7 @@ pub enum ViewKey {
     /// A thread's skills and files for the composer's menu, as last read in its VM.
     Mentions(String),
     Project(String),
-    /// The clients paired with the server. `devices` on the wire, its name from before clients
-    /// were called that: apps of 0.1.0 and older subscribe by it and read the view back by it.
-    /// Send `clients` once those are gone.
-    #[serde(rename = "devices")]
+    /// The clients paired with the server.
     Clients,
     /// What the agents spent (`crate::spend`). Subscribing checks the VMs that are up, at most
     /// every five minutes.
@@ -116,7 +113,7 @@ impl ViewKey {
             ViewKey::Thread(_) => "thread",
             ViewKey::Mentions(_) => "mentions",
             ViewKey::Project(_) => "project",
-            ViewKey::Clients => "devices",
+            ViewKey::Clients => "clients",
             ViewKey::AgentUsage => "agent_usage",
             ViewKey::Schedules => "schedules",
         }
@@ -136,8 +133,6 @@ pub enum View {
         mentions: Option<Mentions>,
     },
     Project(ProjectDetail),
-    /// `devices` on the wire, as [`ViewKey::Clients`] is.
-    #[serde(rename = "devices")]
     Clients(Clients),
     AgentUsage(AgentUsage),
     Schedules(Schedules),

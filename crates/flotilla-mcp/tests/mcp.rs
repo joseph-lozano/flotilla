@@ -873,7 +873,7 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     );
     let r = post(
         &w,
-        Some("fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        Some("fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
         None,
         init.clone(),
     );
@@ -1531,7 +1531,7 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     let t: Value = r.json().unwrap();
     assert_eq!(t["token_type"], "Bearer");
     let access = t["access_token"].as_str().unwrap().to_string();
-    assert!(access.starts_with("fdt_"));
+    assert!(access.starts_with("fct_"));
     let made = clients()
         .into_iter()
         .find(|d| d.name == "Grok")

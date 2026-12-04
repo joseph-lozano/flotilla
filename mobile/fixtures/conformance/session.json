@@ -25,7 +25,7 @@
           "progress",
           "blobs"
         ],
-        "device": "48d23c1ae2b5a67a",
+        "client": "48d23c1ae2b5a67a",
         "epoch": "663c5b1f287744f3bf511e39e7da2cfc",
         "proto": 1,
         "resumed": false,
@@ -5281,7 +5281,7 @@
           "progress",
           "blobs"
         ],
-        "device": "48d23c1ae2b5a67a",
+        "client": "48d23c1ae2b5a67a",
         "epoch": "663c5b1f287744f3bf511e39e7da2cfc",
         "proto": 1,
         "resumed": true,
@@ -5594,7 +5594,7 @@
           "progress",
           "blobs"
         ],
-        "device": "48d23c1ae2b5a67a",
+        "client": "48d23c1ae2b5a67a",
         "epoch": "663c5b1f287744f3bf511e39e7da2cfc",
         "proto": 1,
         "resumed": true,
@@ -5745,7 +5745,7 @@
           "progress",
           "blobs"
         ],
-        "device": "48d23c1ae2b5a67a",
+        "client": "48d23c1ae2b5a67a",
         "epoch": "663c5b1f287744f3bf511e39e7da2cfc",
         "proto": 1,
         "resumed": false,
@@ -6116,7 +6116,7 @@
           "progress",
           "blobs"
         ],
-        "device": "48d23c1ae2b5a67a",
+        "client": "48d23c1ae2b5a67a",
         "epoch": "91ab1dada3c64e248160155e6cc3e79f",
         "proto": 1,
         "resumed": false,

@@ -173,9 +173,8 @@ pub struct Welcome {
     pub seen: Option<ReqId>,
     pub caps: Vec<String>,
     /// The paired client this connection is, by its token; none for one this machine trusts
-    /// (the server's Unix socket, or the app's own host). `device` on the wire, its name from
-    /// before clients were called that, which apps of 0.1.0 and older read.
-    #[serde(default, rename = "device")]
+    /// (the server's Unix socket, or the app's own host).
+    #[serde(default)]
     pub client: Option<String>,
     /// The Flotillas whose databases were imported into this one (`flotilla import`): a
     /// client whose own database has one of these ids knows it moved here.
@@ -202,9 +201,6 @@ pub struct Descriptor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
     pub code: Secret,
-    /// `device_name` on the wire, its name from before clients were called that, so a new
-    /// client still pairs with a server of 0.1.0 or older.
-    #[serde(rename = "device_name")]
     pub client_name: String,
     pub platform: String,
     /// Pair for less than the code allows (`flotilla connect` asks for [`Scope::Assistant`]). The
@@ -217,9 +213,6 @@ pub struct PairRequest {
 /// only its hash), and which server it's for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paired {
-    /// `device` on the wire, its name from before clients were called that, which apps of
-    /// 0.1.0 and older read.
-    #[serde(rename = "device")]
     pub client: String,
     pub token: Secret,
     pub server: ServerInfo,

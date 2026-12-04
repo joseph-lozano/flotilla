@@ -34,8 +34,6 @@ pub struct ClientState {
     #[serde(skip_serializing)]
     server: Option<String>,
     /// This Mac lets other clients connect to it while the app is open, and through Tailscale.
-    /// Read as `let_devices_in` too, its name in a file from before clients were called that.
-    #[serde(alias = "let_devices_in")]
     pub let_clients_in: bool,
     pub over_tailscale: bool,
     /// Banners and the unread count on the app's icon (`crate::notify`); None: on.
@@ -78,9 +76,7 @@ pub struct SavedServer {
     pub id: String,
     /// `https://box.tail1234.ts.net`, or `http://127.0.0.1:7777`.
     pub url: String,
-    /// This Mac's client id there. Read as `device` too, its name in a file from before
-    /// clients were called that.
-    #[serde(alias = "device")]
+    /// This Mac's client id there.
     pub client: String,
 }
 
@@ -167,10 +163,6 @@ impl ClientState {
         db.with_file_name("client.json")
     }
 
-    /// Its name before clients were called that: read when there's no `client.json` yet, and
-    /// moved to it.
-    const LEGACY_FILE: &str = "device.json";
-
     /// The file at `path`, or a fresh start if there's none (or it doesn't read). One from
     /// before one server per app keeps the server it was using (else the one paired last):
     /// the others are forgotten (their tokens and what was kept for them), and the file is
@@ -181,21 +173,10 @@ impl ClientState {
 
     /// [`ClientState::load`], with `forget` for each server it lets go of.
     pub fn load_with(path: &Path, forget: impl Fn(SavedServer)) -> ClientState {
-        let legacy = path.with_file_name(Self::LEGACY_FILE);
-        let (json, moved) = match std::fs::read_to_string(path) {
-            Ok(j) => (Some(j), false),
-            Err(_) => (std::fs::read_to_string(&legacy).ok(), true),
-        };
-        let mut d: ClientState = json
-            .as_deref()
-            .and_then(|j| serde_json::from_str(j).ok())
+        let mut d: ClientState = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
-        if moved && json.is_some() && d.servers.is_empty() {
-            d.save(path);
-            if path.exists() {
-                let _ = std::fs::remove_file(&legacy);
-            }
-        }
         if d.servers.is_empty() {
             return d;
         }
@@ -209,9 +190,6 @@ impl ClientState {
         d.paired = Some(servers.remove(kept));
         d.tidy();
         d.save(path);
-        if moved && path.exists() {
-            let _ = std::fs::remove_file(&legacy);
-        }
         for s in servers {
             forget(s);
         }
@@ -438,36 +416,6 @@ mod tests {
             Replaced::Revoke(socket),
             "no client to revoke (`leave` skips it); the new token stays"
         );
-    }
-
-    /// A file from before clients were called that (`device.json`, `device`,
-    /// `let_devices_in`) is read, and moved to `client.json` under the new names.
-    #[test]
-    fn a_file_from_before_clients_is_read_and_moved() {
-        let dir =
-            std::env::temp_dir().join(format!("flotilla-client-legacy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = ClientState::path_for(&dir.join("flotilla.db"));
-        let legacy = dir.join("device.json");
-        let old = serde_json::json!({
-            "appearance": "dark",
-            "paired": {"id": "srv_a", "url": "https://box.tail1.ts.net", "device": "da"},
-            "on_server": true,
-            "let_devices_in": true,
-        });
-        std::fs::write(&legacy, old.to_string()).unwrap();
-        let d = ClientState::load_with(&path, |s| panic!("forgot {}", s.id));
-        assert_eq!(d.current_server().map(|s| s.client.as_str()), Some("da"));
-        assert!(d.let_clients_in && d.appearance == "dark");
-        assert!(!legacy.exists());
-        let written = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            written.contains("\"let_clients_in\": true") && written.contains("\"client\": \"da\""),
-            "{written}"
-        );
-        assert_eq!(ClientState::load_with(&path, |_| ()), d);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A file from before one server per app: the server in use stays (else the one paired

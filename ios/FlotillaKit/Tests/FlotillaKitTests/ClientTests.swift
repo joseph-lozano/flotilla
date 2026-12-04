@@ -104,7 +104,7 @@ final class Heard: Sendable {
 func isOnline(_ e: ClientEvent) -> Bool { if case .connection(.online) = e { true } else { false } }
 
 func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
-    ["t": "welcome", "proto": 1, "server": ["id": "srv", "version": "0"], "epoch": .string(epoch), "resumed": .bool(resumed), "seen": seen.map(JSON.int) ?? nil, "caps": [], "device": "d"]  // "device": the legacy wire name for the client, kept for compatibility
+    ["t": "welcome", "proto": 1, "server": ["id": "srv", "version": "0"], "epoch": .string(epoch), "resumed": .bool(resumed), "seen": seen.map(JSON.int) ?? nil, "caps": [], "client": "d"]
 }
 
 @Suite(.timeLimit(.minutes(1))) struct ClientBehaviour {
@@ -112,7 +112,7 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         var t = FlotillaClient.Timing()
         t.backoffFirst = .milliseconds(20)
         t.backoffMax = .milliseconds(50)
-        return FlotillaClient(server: URL(string: "http://127.0.0.1:7777")!, token: "fdt_test", info: ClientInfo(app: "flotilla-ios", version: "0", platform: "ios"), transport: server, timing: t, session: "sess-1")
+        return FlotillaClient(server: URL(string: "http://127.0.0.1:7777")!, token: "fct_test", info: ClientInfo(app: "flotilla-ios", version: "0", platform: "ios"), transport: server, timing: t, session: "sess-1")
     }
 
     @Test func `it says hello with its token and protocol, and keeps a view`() async throws {
@@ -122,7 +122,7 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         await c.start()
         let s = try #require(await server.next())
         #expect(s.request.url?.absoluteString == "ws://127.0.0.1:7777/v1/ws")
-        #expect(s.request.value(forHTTPHeaderField: "Authorization") == "Bearer fdt_test")
+        #expect(s.request.value(forHTTPHeaderField: "Authorization") == "Bearer fct_test")
         #expect(s.request.value(forHTTPHeaderField: "flotilla-protocol") == "1")
         let hello = try #require(await s.next())
         #expect(hello["t"] == "hello" && hello["session"] == "sess-1" && hello["platform"] == "ios")
@@ -235,7 +235,7 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         var t = FlotillaClient.Timing()
         t.pingEvery = .milliseconds(50)
         t.backoffFirst = .milliseconds(20)
-        let c = FlotillaClient(server: URL(string: "http://127.0.0.1:7777")!, token: "fdt_test", info: ClientInfo(app: "a", version: "0", platform: "ios"), transport: server, timing: t, session: "s")
+        let c = FlotillaClient(server: URL(string: "http://127.0.0.1:7777")!, token: "fct_test", info: ClientInfo(app: "a", version: "0", platform: "ios"), transport: server, timing: t, session: "s")
         await c.start()
         let s1 = try #require(await server.next())
         _ = await s1.next()
