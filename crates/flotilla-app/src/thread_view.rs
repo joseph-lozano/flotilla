@@ -1958,11 +1958,7 @@ impl ThreadView {
                     h_flex()
                         .gap_2()
                         .text_sm()
-                        .child(
-                            Icon::new(IconName::Loader)
-                                .xsmall()
-                                .text_color(theme.warning),
-                        )
+                        .child(Spinner::new().xsmall().color(theme.warning))
                         .child(c)
                 }))
                 .into_any_element(),
