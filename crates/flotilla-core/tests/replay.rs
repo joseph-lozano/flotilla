@@ -7,9 +7,9 @@
 //!   the read-back at the end, with no partials and no ghosts.
 //! - `rest-turn.jsonl`: `done` arrives before the prompt event goes terminal.
 
-use flotilla_core::boat::{EventsPage, PromptRun};
 use flotilla_core::event::{RawEvent, decode_cursor, encode_cursor, is_terminal_status};
 use flotilla_core::normalize::{self, Message, PROMPT_NOT_KEPT};
+use flotilla_core::server_agents::{EventsPage, PromptRun};
 use flotilla_core::store::{SentPrompt, Store, Thread, ThreadState};
 use flotilla_core::sync::{LiveState, PollApi, poll_thread};
 use flotilla_core::{ApiError, BoatError};

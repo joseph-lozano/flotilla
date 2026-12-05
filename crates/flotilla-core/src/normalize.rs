@@ -744,19 +744,12 @@ fn event_messages(
                             how.to_string()
                         });
                     }
-                    // A question it asked: in its place, unless it printed another request too,
-                    // which is still read from here (one cut short, read back on a later poll).
+                    // A question it asked: in its place.
                     if let Some((a, state)) = t
                         .pointer("/use/id")
                         .and_then(Value::as_str)
                         .and_then(|c| calling.get(c))
                     {
-                        if crate::orchestrate::requests(std::slice::from_ref(&m))
-                            .iter()
-                            .any(|r| r.id() != a.asked.id)
-                        {
-                            out.push(m);
-                        }
                         out.push(ask_message(a, state, e.task_id.clone()));
                         continue;
                     }
@@ -1175,13 +1168,15 @@ mod tests {
     /// A Claude Code turn that asked with `flotilla ask` (the call's output is its request
     /// line), then said one line and ended.
     fn claude_turn() -> Vec<RawEvent> {
-        let line = "FLOTILLA 7c11d703-6d90-4aba-a93a-a86fd03a90f7 0123 {\"op\":\"ask\"}";
+        // The `flotilla` MCP server's `ask`, as `server_agents` keeps its call.
+        let questions = json!({"questions": [{"question": "Which file name should I create?", "options": ["alpha.txt", "beta.txt"]}]});
+        let said = json!({"type": "generic_tool", "pending": false, "toolName": "ask", "output": "Asked: …", "error": false});
         vec![
             RawEvent::from_value(
                 json!({"id": "p1", "type": "prompt", "timestamp": 1_000_000, "taskId": "p1", "data": {"prompt": "Ask me which file name, then make it.", "status": "finished"}}),
             ),
             RawEvent::from_value(
-                json!({"id": "r1", "type": "response", "timestamp": 1_001_000, "taskId": "p1", "data": {"content": "", "tools": [{"use": {"id": "toolu_1", "name": "Bash", "input": {"command": "flotilla ask \"Which file name should I create?\" alpha.txt beta.txt"}}, "result": {"content": json!({"type": "bash_output", "content": line}).to_string(), "is_error": false}}]}}),
+                json!({"id": "r1", "type": "response", "timestamp": 1_001_000, "taskId": "p1", "data": {"content": "", "tools": [{"use": {"id": "toolu_1", "name": "ask", "mcpName": "mcp__flotilla__ask", "input": questions}, "result": {"content": said.to_string(), "is_error": false}}]}}),
             ),
             RawEvent::from_value(
                 json!({"id": "r2", "type": "response", "timestamp": 1_002_000, "taskId": "p1", "data": {"content": "I've asked which name to use."}}),
@@ -1248,39 +1243,6 @@ mod tests {
         assert_eq!(
             (a.task_id.as_deref(), a.status.as_deref()),
             (Some("p1"), Some(crate::asks::PASSED))
-        );
-    }
-
-    /// One call that asked and printed another request (a delegate, say, cut short in boat's
-    /// events and read back on a later poll): the call stays, so that request is still found,
-    /// with the question after it.
-    #[test]
-    fn a_call_that_printed_another_request_too_stays() {
-        let other = "FLOTILLA 0b5c0f6e-0000-4000-8000-000000000001 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef {\"op\":\"delegate\",\"id\":\"0b5c0f6e-0000-4000-8000-000000000001\",\"task\":\"Write te";
-        let mut events = claude_turn();
-        let both = format!("FLOTILLA 7c11d703 x\n{other}");
-        events[1] = RawEvent::from_value(
-            json!({"id": "r1", "type": "response", "timestamp": 1_001_000, "taskId": "p1", "data": {"content": "", "tools": [{"use": {"id": "toolu_1", "name": "Bash", "input": {"command": "flotilla ask …; flotilla delegate …"}}, "result": {"content": json!({"type": "bash_output", "content": both}).to_string(), "is_error": false}}]}}),
-        );
-        let m = normalize_with(
-            "t",
-            &events,
-            &[],
-            &[Ask {
-                asked: flotilla_asked(),
-                answer: None,
-            }],
-        );
-        assert_eq!(
-            m.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(),
-            ["prompt", "tool", "ask", "text"]
-        );
-        assert_eq!(
-            crate::orchestrate::requests(&m)
-                .iter()
-                .map(|r| r.id().to_string())
-                .collect::<Vec<_>>(),
-            ["0b5c0f6e-0000-4000-8000-000000000001"]
         );
     }
 

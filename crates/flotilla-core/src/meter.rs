@@ -1,235 +1,320 @@
-//! How full a thread's context is, and its agent account's usage limits, from the harness's
-//! own records in its VM. boat's events carry no token counts, but each harness writes them in
-//! its session: Claude Code each reply's `usage`, Codex its `token_count`s (with the model's
-//! window and the account's `rate_limits`), OpenCode each message's `tokens`. `meter.sh` reads
-//! them in the same exec that reads the thread's subagents ([`read_with_lineage`]), so they
-//! cost no exec of their own.
+//! How full a thread's context is, and its agent account's usage limits, from Claude Code's
+//! own records on the server. Its stream carries each reply's token counts, and so does its
+//! session's transcript, which [`read`] reads with the thread's subagents and what it spent
+//! ([`read_records`]): the server's own files, nothing asked of the VM.
 //!
-//! Two things are slower and asked for only when due ([`Ask`]): the model's window where the
-//! harness doesn't record it (Claude Code answers its `/context` in seconds and rewrites its
-//! settings as it does, so only between turns, then kept for the model: [`known_window`]), and
-//! the account's limits as its service tells them now (a request from the VM with the
-//! harness's own login, which never leaves it; at most once a minute per account). Codex's
-//! limits as of its latest reply come with its counts anyway.
+//! Two things are slower and asked for only when due ([`Ask`]): the model's window (Claude
+//! Code answers its `/context` in seconds, on settings of its own, so only between turns, then
+//! kept for the model: [`known_window`]), and the account's limits as Anthropic tells them now
+//! (a request with the server's Claude Code token; at most once a minute per account). Both
+//! are asked through [`Asking`], which tests answer with recordings.
 
-use crate::boat::BoatClient;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::lineage::Lineage;
+use crate::server_agents::sessions::Session;
 use crate::store::Store;
-use crate::util::{ellipsize, iso_to_ms};
-use chrono::{SecondsFormat, TimeZone, Utc};
+use crate::util::iso_to_ms;
+use chrono::SecondsFormat;
 use flotilla_proto::{AccountLimits, ContextUse, LimitReading, LimitWindow};
-use serde_json::Value;
-
-const SESSION: &str = include_str!("session.sh");
-const SCRIPT: &str = include_str!("meter.sh");
+use serde_json::{Value, json};
+use std::io::{Read, Seek, SeekFrom};
+use std::time::Duration;
 
 /// What a read should do besides the counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ask {
-    /// The model's window as already known (see [`known_window`]): the harness isn't asked.
+    /// The model's window as already known (see [`known_window`]): Claude Code isn't asked.
     pub window: Option<u64>,
-    /// Ask the harness for the model's window, if it doesn't record it. Only between turns.
+    /// Ask Claude Code for the model's window. Only between turns.
     pub probe: bool,
     /// Ask the account's service for its limits now.
     pub limits: bool,
 }
 
-/// What the harness's records say.
+/// What the records say.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reading {
     pub context: Option<ContextUse>,
-    /// The window the harness was asked for ([`Ask::probe`]), to keep for the thread's model.
+    /// The window Claude Code was asked for ([`Ask::probe`]), to keep for the thread's model.
     pub probed: Option<u64>,
     pub limits: Option<AccountLimits>,
 }
 
-/// The account whose limits a harness spends, where Flotilla reads them: Claude Code's
-/// Claude login, Codex's ChatGPT one.
+/// The account whose limits an agent spends, where Flotilla reads them: Claude Code's Claude
+/// login.
 pub fn account_of(provider: &str) -> Option<&'static str> {
     match provider {
         "claude-code" => Some("claude"),
-        "codex" => Some("chatgpt"),
         _ => None,
     }
 }
 
-/// Whether the harness has to be asked for its model's window: Codex records it with its
-/// counts.
-pub fn asks_window(provider: &str) -> bool {
-    provider != "codex"
+/// Asks Claude Code for its answer to `/context` for a model (`--output-format json`).
+pub type AskContext = Box<dyn Fn(&str) -> Option<String>>;
+/// Asks for Claude's `/api/oauth/usage` for the account, now.
+pub type AskUsage = Box<dyn Fn() -> Option<Value>>;
+
+/// How the slower questions are asked ([`Ask`]).
+pub struct Asking {
+    pub context: AskContext,
+    pub usage: AskUsage,
 }
 
-/// The command that prints what `meter.sh` finds for a boat conversation, or None for an id
-/// that can't be one.
-pub fn command(conversation: &str, ask: &Ask) -> Option<String> {
-    if !safe_id(conversation) {
-        return None;
+impl Asking {
+    /// Asked on the server: `claude` (`FLOTILLA_CLAUDE`) and Anthropic, with the token the
+    /// server keeps (`crate::secrets::claude_token`). Without one, no limits are asked.
+    pub fn on_server() -> Asking {
+        let token = || crate::secrets::claude_token().ok().flatten();
+        Asking {
+            context: Box::new(move |model| ask_context(model, token())),
+            usage: Box::new(move || ask_usage(&token()?)),
+        }
     }
-    let mut vars = format!("CONV={conversation}");
-    if let Some(w) = ask.window {
-        vars.push_str(&format!(" WINDOW={w}"));
-    }
-    if ask.probe {
-        vars.push_str(" PROBE=1");
-    }
-    if ask.limits {
-        vars.push_str(" LIMITS=1");
-    }
-    Some(format!(
-        "{vars} bash -c {}",
-        crate::setup::sh_quote(&format!("{SESSION}{SCRIPT}"))
-    ))
 }
 
-fn safe_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+/// How long Claude Code may take to answer `/context`.
+const CONTEXT_WAIT: Duration = Duration::from_secs(30);
+
+/// `claude -p /context` for `model`, on settings of its own in a folder of its own, thrown
+/// away after (Claude Code rewrites its settings as it runs, and the agents' own may be in use
+/// by a turn starting now). Kept nowhere.
+fn ask_context(model: &str, token: Option<String>) -> Option<String> {
+    let dir = std::env::temp_dir().join(format!("flotilla-context-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut c = std::process::Command::new(crate::server_agents::claude_bin());
+    c.args([
+        "-p",
+        "/context",
+        "--model",
+        model,
+        "--no-session-persistence",
+        "--output-format",
+        "json",
+    ])
+    .env_clear();
+    for k in ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR"] {
+        if let Some(v) = std::env::var_os(k) {
+            c.env(k, v);
+        }
+    }
+    c.env("CLAUDE_CONFIG_DIR", &dir)
+        .env("DISABLE_AUTOUPDATER", "1")
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    if let Some(t) = token {
+        c.env("CLAUDE_CODE_OAUTH_TOKEN", t);
+    }
+    let out = c.spawn().ok().and_then(|mut child| {
+        let mut stdout = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stdout.read_to_string(&mut s);
+            s
+        });
+        let began = std::time::Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if began.elapsed() < CONTEXT_WAIT => {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+            }
+        }
+        reader.join().ok()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    out.filter(|o| !o.trim().is_empty())
 }
 
-/// What one read of a conversation's records found ([`read_with_lineage`]).
+/// Claude's `/api/oauth/usage` with the server's Claude Code token.
+fn ask_usage(token: &str) -> Option<Value> {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .ok()?
+        .get("https://api.anthropic.com/api/oauth/usage")
+        .bearer_auth(token)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .ok()
+}
+
+/// What one read of a conversation's records found ([`read_records`]).
 #[derive(Debug, Clone, Default)]
 pub struct Records {
     pub lineage: Lineage,
-    /// The questions its agent asked with its ask tool (`crate::asks`).
-    pub asks: Vec<crate::asks::Asked>,
     pub reading: Option<Reading>,
-    /// What `spend::command` printed, when asked for.
-    pub spent: Option<String>,
+    /// What its agents spent since `spend`'s cursor, when asked for.
+    pub spent: Option<crate::spend::Reading>,
 }
 
-/// A conversation's subagents and the questions its agent asked, and what [`command`] finds, in
-/// one exec in its VM (which must be up), and with `spend` (`spend::command`), what its agents
-/// spent since the last read. The subagents fail as `lineage::read` does; a meter that doesn't
-/// parse is None.
-pub fn read_with_lineage(
-    boat: &BoatClient,
-    sandbox: &str,
-    conversation: &str,
+/// A conversation's subagents, how full its context is (and what `ask` asks for besides), and
+/// with a `spend` cursor, what its agents spent since it: all from its Claude Code session on
+/// the server (`ServerAgents::session`). Before it has one, nothing.
+pub fn read_records(
+    session: Option<&Session>,
     ask: &Ask,
-    spend: Option<&str>,
-) -> Result<Records> {
-    let (Some(lineage), Some(meter)) = (
-        crate::lineage::command(conversation),
-        command(conversation, ask),
-    ) else {
-        return Ok(Records::default());
+    spend: Option<&crate::spend::Cursor>,
+    asking: &Asking,
+) -> Records {
+    let Some(session) = session else {
+        return Records::default();
     };
-    // The probe and the limits' requests take seconds at most; every script always exits 0.
-    let spend_part = spend
-        .map(|c| format!("; printf '\\036'; {c}"))
-        .unwrap_or_default();
-    let res = boat.exec(
-        sandbox,
-        &format!("{lineage}; printf '\\036'; {meter}{spend_part}"),
-        None,
-        45,
-    )?;
-    if !res.ok() {
-        return Err(Error::Invalid(format!(
-            "couldn't read the thread's records: {}",
-            ellipsize(res.stderr.trim(), 200)
-        )));
+    Records {
+        lineage: crate::lineage::read(session),
+        reading: read(session, ask, asking, crate::util::now_ms()),
+        spent: spend.map(|c| crate::spend::read(session.project(), c)),
     }
-    let mut parts = res.stdout.split('\u{1e}');
-    let (subagents, counts, spent) = (
-        parts.next().unwrap_or(""),
-        parts.next().unwrap_or(""),
-        parts.next(),
-    );
-    let reading = parse(counts, ask, crate::util::now_ms()).ok();
-    Ok(Records {
-        lineage: crate::lineage::parse(subagents)?,
-        asks: crate::asks::parse(subagents),
-        reading,
-        spent: spend.and(spent).map(str::to_string),
-    })
 }
 
-/// What `meter.sh` printed. `now_ms`: when it was read (the limits a service gave now).
-pub fn parse(out: &str, ask: &Ask, now_ms: i64) -> Result<Reading> {
-    let v: Value = serde_json::from_str(out.trim())
-        .map_err(|e| Error::Invalid(format!("the thread's counts didn't parse: {e}")))?;
+/// How much of a transcript's end is read for its latest reply.
+const TAIL_BYTES: u64 = 4 << 20;
+/// Of its newest replies' lines, how many are looked through for one of its own.
+const NEWEST_REPLIES: usize = 40;
+
+/// The newest whole lines of a file, newest first: at most [`TAIL_BYTES`] of its end. A line
+/// still being written (no newline yet) is left out.
+fn newest_lines(path: &std::path::Path) -> Vec<String> {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(TAIL_BYTES);
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    if f.take(TAIL_BYTES).read_to_end(&mut buf).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let Some(end) = text.rfind('\n') else {
+        return Vec::new();
+    };
+    let mut lines: Vec<&str> = text[..end].split('\n').collect();
+    // Begun before what was read: not whole.
+    if from > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines.into_iter().rev().map(str::to_string).collect()
+}
+
+/// How full a session's context is, from its own latest reply (not a subagent's, nor one
+/// Claude Code wrote itself), and what `ask` asks for besides. None before it has replied.
+pub fn read(session: &Session, ask: &Ask, asking: &Asking, now_ms: i64) -> Option<Reading> {
+    let last = newest_lines(&session.file)
+        .iter()
+        .filter(|l| l.contains("\"type\":\"assistant\""))
+        .take(NEWEST_REPLIES)
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| {
+            v["isSidechain"].as_bool() != Some(true)
+                && v["message"]["usage"].is_object()
+                && v["message"]["model"].as_str() != Some("<synthetic>")
+        })?;
+    let model = last["requestedModel"]
+        .as_str()
+        .or(last["message"]["model"].as_str())
+        .map(str::to_string);
+    let u = &last["message"]["usage"];
+    let window_text = match (&model, ask.window) {
+        (Some(m), None) if ask.probe && !m.is_empty() => {
+            (asking.context)(m).and_then(|out| window_text(&out))
+        }
+        _ => None,
+    };
+    let usage = if ask.limits { (asking.usage)() } else { None };
+    let v = json!({
+        "harness": "claude-code",
+        "at": last["timestamp"],
+        "model": model,
+        "usage": {
+            "input_tokens": u["input_tokens"],
+            "cache_creation_input_tokens": u["cache_creation_input_tokens"],
+            "cache_read_input_tokens": u["cache_read_input_tokens"],
+            "output_tokens": u["output_tokens"],
+        },
+        "window": ask.window,
+        "window_text": window_text,
+        "claude_usage": usage,
+    });
+    Some(reading(&v, ask, now_ms))
+}
+
+/// The window in Claude Code's answer to `/context` ("**Tokens:** 14k / 1m (1%)": "1m").
+fn window_text(out: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(out).ok()?;
+    let result = v["result"].as_str()?;
+    let line = &result[result.find("Tokens:")?..];
+    let line = line.lines().next()?;
+    let after = line[line.find('/')? + 1..].trim_start();
+    let n = after
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(after.len());
+    let unit = after[n..]
+        .chars()
+        .next()
+        .filter(|c| matches!(c, 'k' | 'K' | 'm' | 'M'));
+    let text = format!(
+        "{}{}",
+        &after[..n],
+        unit.map(String::from).unwrap_or_default()
+    );
+    (n > 0).then_some(text)
+}
+
+/// What the records say, as [`read`] gathers it: Claude Code's latest reply (`at`, `model`,
+/// `usage`), the window known (`window`) or Claude Code's (`window_text`), and the account's
+/// limits (`claude_usage`). `now_ms`: when it was read (the limits a service gave now).
+pub fn reading(v: &Value, ask: &Ask, now_ms: i64) -> Reading {
     let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    if v.get("harness").and_then(Value::as_str) != Some("claude-code") {
+        return Reading::default();
+    }
     let at_ms = match v.get("at") {
         Some(Value::String(t)) => iso_to_ms(t),
         Some(Value::Number(n)) => n.as_i64(),
         _ => None,
     };
-    let usage = v.get("usage").filter(|u| u.is_object());
     let window = v.get("window").and_then(Value::as_u64).filter(|w| *w > 0);
-    let mut probed = None;
-    let (used, window, account, limits) = match v.get("harness").and_then(Value::as_str) {
-        Some("claude-code") => {
-            let used = usage.map(|u| {
-                n(u, "input_tokens")
-                    + n(u, "cache_creation_input_tokens")
-                    + n(u, "cache_read_input_tokens")
-                    + n(u, "output_tokens")
-            });
-            let text = v
-                .get("window_text")
-                .and_then(Value::as_str)
-                .and_then(tokens_text);
-            probed = text.filter(|_| ask.window.is_none());
-            let limits = v
-                .get("claude_usage")
-                .filter(|u| u.is_object())
-                .map(|u| claude_limits(u, now_ms));
-            (used, window.or(text), Some("claude".to_string()), limits)
-        }
-        Some("codex") => {
-            let used = usage.map(|u| n(u, "total_tokens"));
-            let live = v
-                .get("chatgpt_usage")
-                .filter(|u| u.is_object())
-                .and_then(|u| chatgpt_limits(u, now_ms));
-            let recorded = || {
-                let at = v
-                    .get("rate_limits_at")
-                    .and_then(Value::as_str)
-                    .and_then(iso_to_ms)?;
-                codex_limits(v.get("rate_limits")?, at)
-            };
-            (
-                used,
-                window,
-                Some("chatgpt".to_string()),
-                live.or_else(recorded),
-            )
-        }
-        Some("opencode") => {
-            // As T3 counts it: what went in (cached or not) and what came out.
-            let used = usage.map(|u| {
-                let cache = u.get("cache").cloned().unwrap_or(Value::Null);
-                n(u, "input") + n(&cache, "read") + n(&cache, "write") + n(u, "output")
-            });
-            probed = window.filter(|_| ask.window.is_none());
-            // Its provider's subscription is the account (an API key has no such limits).
-            let account = match (s("provider").as_deref(), s("auth").as_deref()) {
-                (Some("openai"), Some("oauth")) => Some("chatgpt".to_string()),
-                (Some("anthropic"), Some("oauth")) => Some("claude".to_string()),
-                _ => None,
-            };
-            (used, window, account, None)
-        }
-        _ => (None, None, None, None),
-    };
+    let used = v.get("usage").filter(|u| u.is_object()).map(|u| {
+        n(u, "input_tokens")
+            + n(u, "cache_creation_input_tokens")
+            + n(u, "cache_read_input_tokens")
+            + n(u, "output_tokens")
+    });
+    let text = v
+        .get("window_text")
+        .and_then(Value::as_str)
+        .and_then(tokens_text);
+    let limits = v
+        .get("claude_usage")
+        .filter(|u| u.is_object())
+        .map(|u| claude_limits(u, now_ms));
     let context = used.filter(|u| *u > 0).map(|used| ContextUse {
         used,
-        window,
+        window: window.or(text),
         model: s("model"),
-        account,
+        account: Some("claude".to_string()),
         at_ms,
     });
-    Ok(Reading {
+    Reading {
         context,
-        probed,
+        probed: text.filter(|_| ask.window.is_none()),
         limits: limits.filter(|l| !l.windows.is_empty()),
-    })
+    }
 }
 
 /// "200k", "1m", "1.5m" (Claude Code's `/context`) as a count.
@@ -256,25 +341,7 @@ fn rfc3339(t: &str) -> Option<String> {
     crate::util::parse_iso(t).map(|d| d.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
-fn from_epoch(secs: &Value) -> Option<String> {
-    let s = secs.as_i64().filter(|s| *s > 0)?;
-    Utc.timestamp_opt(s, 0)
-        .single()
-        .map(|d| d.to_rfc3339_opts(SecondsFormat::Secs, true))
-}
-
-/// What a window of this many minutes is called, and its id.
-fn named(minutes: u32) -> (String, String) {
-    match minutes {
-        300 => ("five_hour".into(), "5-hour".into()),
-        10080 => ("seven_day".into(), "Weekly".into()),
-        m if m >= 28 * 24 * 60 => ("monthly".into(), "Monthly".into()),
-        m if m % 60 == 0 => (format!("h{}", m / 60), format!("{}-hour", m / 60)),
-        m => (format!("m{m}"), format!("{m}-minute")),
-    }
-}
-
-/// Claude's `/api/oauth/usage`, as `meter.sh` keeps it: the 5-hour and weekly windows, the
+/// Claude's `/api/oauth/usage`: the 5-hour and weekly windows, the
 /// weekly ones for one model (Opus, Sonnet, and those its `limits` list names), each with
 /// its use (0 to 100) and reset.
 pub fn claude_limits(u: &Value, now_ms: i64) -> AccountLimits {
@@ -328,9 +395,13 @@ pub fn claude_limits(u: &Value, now_ms: i64) -> AccountLimits {
             Some("session" | "five_hour") => ("five_hour", "5-hour", 300),
             _ => continue,
         };
+        // The model it's for: its name, or as Anthropic gives it, `{model: {display_name}}`.
         let scope = l
             .get("scope")
-            .and_then(Value::as_str)
+            .and_then(|s| {
+                s.as_str()
+                    .or_else(|| s.pointer("/model/display_name")?.as_str())
+            })
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let (id, label) = match scope {
@@ -362,79 +433,6 @@ fn slug(s: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
-}
-
-/// ChatGPT's `/backend-api/wham/usage`, as `meter.sh` keeps it (its plan and `rate_limit`).
-pub fn chatgpt_limits(u: &Value, now_ms: i64) -> Option<AccountLimits> {
-    let rl = u.get("rate_limit")?;
-    let windows = ["primary_window", "secondary_window"]
-        .iter()
-        .filter_map(|k| {
-            let w = rl.get(*k).filter(|w| w.is_object())?;
-            let minutes = w
-                .get("limit_window_seconds")
-                .and_then(Value::as_u64)
-                .map(|s| (s / 60) as u32);
-            window(minutes, w.get("used_percent")?, w.get("reset_at"))
-        })
-        .collect();
-    Some(AccountLimits {
-        account: "chatgpt".into(),
-        plan: plan(u),
-        windows,
-        read_ms: now_ms,
-    })
-}
-
-/// The `rate_limits` Codex recorded with its latest counts, at `at_ms`. Only the account's
-/// own (`limit_id` "codex"): one for a model alone isn't the allowance.
-pub fn codex_limits(r: &Value, at_ms: i64) -> Option<AccountLimits> {
-    if r.get("limit_id")
-        .and_then(Value::as_str)
-        .is_some_and(|id| id != "codex")
-    {
-        return None;
-    }
-    let windows = ["primary", "secondary"]
-        .iter()
-        .filter_map(|k| {
-            let w = r.get(*k).filter(|w| w.is_object())?;
-            let minutes = w
-                .get("window_minutes")
-                .and_then(Value::as_u64)
-                .map(|m| m as u32);
-            window(minutes, w.get("used_percent")?, w.get("resets_at"))
-        })
-        .collect();
-    Some(AccountLimits {
-        account: "chatgpt".into(),
-        plan: plan(r),
-        windows,
-        read_ms: at_ms,
-    })
-}
-
-fn plan(v: &Value) -> Option<String> {
-    v.get("plan_type")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-}
-
-/// A ChatGPT window, named by its length. One the service gives no length for is left out:
-/// which window it is would be a guess (the first is 5 hours on some plans, a week on others).
-fn window(minutes: Option<u32>, used: &Value, resets: Option<&Value>) -> Option<LimitWindow> {
-    let minutes = minutes.filter(|m| *m > 0)?;
-    let (id, label) = named(minutes);
-    Some(LimitWindow {
-        id,
-        label,
-        used: percent(used)?,
-        resets_at: resets.and_then(from_epoch),
-        minutes: Some(minutes),
-        scope: None,
-        earlier: None,
-    })
 }
 
 fn context_key(thread_id: &str) -> String {
@@ -596,24 +594,28 @@ fn earlier(log: &[Logged], w: &LimitWindow, read_ms: i64) -> Option<LimitReading
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use chrono::{TimeZone, Utc};
+    use std::path::PathBuf;
 
-    const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/meter");
+    const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata");
     const NOW: i64 = 1_793_540_000_000;
 
-    fn printed(name: &str) -> String {
-        std::fs::read_to_string(format!("{DATA}/printed/{name}.json")).unwrap()
+    fn printed(name: &str) -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(format!("{DATA}/meter/printed/{name}.json")).unwrap(),
+        )
+        .unwrap()
     }
 
     #[test]
-    fn parses_what_the_script_printed_in_each_vm() {
-        // Recorded on 2026-11-01 after each thread's second turn, asked for the window and limits.
+    fn reads_what_was_gathered() {
+        // Recorded on 2026-11-01 after a thread's second turn, asked for the window and limits.
         let ask = Ask {
             probe: true,
             limits: true,
             ..Ask::default()
         };
-        let r = parse(&printed("claude"), &ask, NOW).unwrap();
+        let r = reading(&printed("claude"), &ask, NOW);
         let c = r.context.unwrap();
         // The latest reply's input (2 + 1,252 written to the cache + 22,218 read from it) and output.
         assert_eq!(
@@ -658,7 +660,7 @@ mod tests {
         );
         // A window already known isn't kept again.
         assert_eq!(
-            parse(
+            reading(
                 &printed("claude"),
                 &Ask {
                     window: Some(1_000_000),
@@ -666,88 +668,14 @@ mod tests {
                 },
                 NOW
             )
-            .unwrap()
             .probed,
             None
         );
-
-        let r = parse(&printed("codex"), &ask, NOW).unwrap();
-        let c = r.context.unwrap();
-        assert_eq!(
-            (c.used, c.window, c.account.as_deref()),
-            (15_595, Some(828_400), Some("chatgpt"))
-        );
-        assert_eq!(r.probed, None, "Codex records its window");
-        let l = r.limits.unwrap();
-        // Asked now (wham), not as of the latest reply.
-        assert_eq!((l.plan.as_deref(), l.read_ms), (Some("pro"), NOW));
-        assert_eq!(
-            l.windows,
-            [LimitWindow {
-                id: "seven_day".into(),
-                label: "Weekly".into(),
-                used: 10,
-                resets_at: Some("2026-11-04T19:09:31Z".into()),
-                minutes: Some(10080),
-                scope: None,
-                earlier: None,
-            }]
-        );
-
-        let r = parse(&printed("opencode"), &ask, NOW).unwrap();
-        let c = r.context.unwrap();
-        // 200 in, 20,480 from the cache, 138 out.
-        assert_eq!(
-            (c.used, c.window, c.account.as_deref(), c.at_ms),
-            (
-                20_818,
-                Some(922_000),
-                Some("chatgpt"),
-                Some(1_793_539_513_328)
-            )
-        );
-        assert_eq!((r.probed, r.limits), (Some(922_000), None));
-
-        assert_eq!(parse("{}", &ask, NOW).unwrap(), Reading::default());
-        assert!(parse("not json", &ask, NOW).is_err());
+        assert_eq!(reading(&json!({}), &ask, NOW), Reading::default());
     }
 
     #[test]
     fn reads_each_services_limits() {
-        // Codex's own record, without the live answer: as of its latest reply.
-        let v: Value = serde_json::from_str(&printed("codex")).unwrap();
-        let mut recorded = v.clone();
-        recorded["chatgpt_usage"] = Value::Null;
-        let l = parse(&recorded.to_string(), &Ask::default(), NOW)
-            .unwrap()
-            .limits
-            .unwrap();
-        assert_eq!(
-            (l.read_ms, l.windows[0].used, l.windows[0].minutes),
-            (
-                iso_to_ms("2026-11-01T13:25:13.422Z").unwrap(),
-                10,
-                Some(10080)
-            )
-        );
-        // A limit for one model alone isn't the account's.
-        assert_eq!(
-            codex_limits(
-                &serde_json::json!({"limit_id": "codex_bengalfox", "primary": {"used_percent": 50.0}}),
-                1
-            ),
-            None
-        );
-        // Each window by its length; one without a length is left out, not guessed at. A share
-        // just short of all is not all.
-        let r = serde_json::json!({"primary": {"used_percent": 99.6, "window_minutes": 300, "resets_at": 1793819371}, "secondary": {"used_percent": 100.0}});
-        let l = codex_limits(&r, 1).unwrap();
-        let ids: Vec<(&str, &str, u8, bool)> = l
-            .windows
-            .iter()
-            .map(|w| (w.id.as_str(), w.label.as_str(), w.used, w.reached()))
-            .collect();
-        assert_eq!(ids, [("five_hour", "5-hour", 99, false)]);
         // Claude's 5-hour and per-model weekly windows, and none twice.
         let u = serde_json::json!({
             "five_hour": {"utilization": 12.5, "resets_at": "2026-11-01T17:00:00.5+00:00"},
@@ -901,133 +829,96 @@ mod tests {
         );
     }
 
-    /// A VM's home with a harness's records, and stand-ins for the commands that would ask
-    /// the network or the harness: `claude` (its /context) and `curl` (the service's limits).
-    struct Vm {
-        home: PathBuf,
-        bin: PathBuf,
+    const SESSION: &str = "a1ba490d-5359-4bfc-a174-265fd7496167";
+
+    /// A config dir on the server with a session recorded there on 2026-12-04 (Haiku 5.5:
+    /// a turn that ran a subagent, then another).
+    struct Server {
+        root: PathBuf,
+        session: Session,
     }
 
-    impl Vm {
-        fn new(name: &str) -> Vm {
+    impl Server {
+        fn new(name: &str) -> Server {
             let root = std::env::temp_dir().join(format!(
                 "flotilla-meter-{name}-{}-{}",
                 std::process::id(),
                 crate::util::now_ms()
             ));
-            let (home, bin) = (root.join("home"), root.join("bin"));
-            std::fs::create_dir_all(&bin).unwrap();
-            Vm { home, bin }
-        }
-
-        fn put(&self, at: &str, from: &str) {
-            let to = self.home.join(at);
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(format!("{DATA}/{from}"), to).unwrap();
-        }
-
-        fn write(&self, at: &str, text: &str) {
-            let to = self.home.join(at);
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::write(to, text).unwrap();
-        }
-
-        /// A stand-in command that prints a recording.
-        fn answers(&self, command: &str, recording: &str) {
-            use std::os::unix::fs::PermissionsExt;
-            let path = self.bin.join(command);
-            std::fs::write(&path, format!("#!/bin/sh\ncat '{DATA}/{recording}'\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-
-        /// Run what `command` builds, as the exec would.
-        fn read(&self, conversation: &str, ask: &Ask, env: &[(&str, &str)]) -> Reading {
-            let path = format!(
-                "{}:{}",
-                self.bin.display(),
-                std::env::var("PATH").unwrap_or_default()
-            );
-            let out = std::process::Command::new("bash")
-                .arg("-c")
-                .arg(command(conversation, ask).unwrap())
-                .env("HOME", &self.home)
-                .env("PATH", path)
-                .envs(env.iter().copied())
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            parse(&String::from_utf8_lossy(&out.stdout), ask, NOW).unwrap()
-        }
-    }
-
-    impl Drop for Vm {
-        fn drop(&mut self) {
-            if let Some(root) = self.home.parent() {
-                let _ = std::fs::remove_dir_all(root);
+            let project = root.join("claude/projects/-work");
+            std::fs::create_dir_all(&project).unwrap();
+            let file = project.join(format!("{SESSION}.jsonl"));
+            std::fs::copy(format!("{DATA}/server/{SESSION}.jsonl"), &file).unwrap();
+            Server {
+                root,
+                session: Session {
+                    id: SESSION.into(),
+                    file,
+                },
             }
         }
+
+        fn append(&self, text: &str) {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&self.session.file)
+                .unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+        }
     }
 
-    fn have(tools: &[&str]) -> bool {
-        let missing: Vec<&&str> = tools
-            .iter()
-            .filter(|t| {
-                !std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(format!("command -v {t}"))
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-            })
-            .collect();
-        if !missing.is_empty() {
-            eprintln!("skipped: {missing:?} not here");
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
         }
-        missing.is_empty()
+    }
+
+    /// Recordings for the questions, and what was asked: never the real `claude` or Anthropic.
+    fn recorded(asked: std::rc::Rc<std::cell::RefCell<Vec<String>>>) -> Asking {
+        let (a, b) = (asked.clone(), asked);
+        Asking {
+            context: Box::new(move |model| {
+                a.borrow_mut().push(format!("context {model}"));
+                std::fs::read_to_string(format!("{DATA}/server/context.json")).ok()
+            }),
+            usage: Box::new(move || {
+                b.borrow_mut().push("usage".into());
+                serde_json::from_str(
+                    &std::fs::read_to_string(format!("{DATA}/meter/claude/oauth-usage.json"))
+                        .unwrap(),
+                )
+                .ok()
+            }),
+        }
     }
 
     #[test]
-    fn the_script_reads_recorded_claude_code_records() {
-        if !have(&["bash", "jq"]) {
-            return;
-        }
-        let vm = Vm::new("claude");
-        vm.put(
-            ".ascii/conversation-state.json",
-            "claude/conversation-state.json",
-        );
-        vm.put(
-            ".claude/projects/-home-user/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl",
-            "claude/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl",
-        );
-        vm.answers("claude", "claude/context.json");
-        vm.answers("curl", "claude/oauth-usage.json");
-        let conv = "a24037a0-ede9-44f8-8bc2-09c4b72e5448";
-        let token = [("CLAUDE_CODE_OAUTH_TOKEN", "not-a-token")];
-        // Between turns, with the limits due: the session's last whole reply (the line being
-        // written after it is skipped), the window from /context and the account's limits.
-        let r = vm.read(
-            conv,
-            &Ask {
-                probe: true,
-                limits: true,
-                ..Ask::default()
-            },
-            &token,
-        );
+    fn reads_a_sessions_context_on_the_server() {
+        let server = Server::new("context");
+        let asked = std::rc::Rc::default();
+        let asking = recorded(std::rc::Rc::clone(&asked));
+        // Between turns, with the limits due: the session's last reply of its own (not its
+        // subagent's), the window from /context and the account's limits as Anthropic gives
+        // them.
+        let ask = Ask {
+            probe: true,
+            limits: true,
+            ..Ask::default()
+        };
+        let r = read(&server.session, &ask, &asking, NOW).unwrap();
         let c = r.context.unwrap();
+        // 2 in, 3,883 written to the cache, 6,329 read from it, 3 out.
         assert_eq!(
-            (c.used, c.window, c.model.as_deref()),
-            (23_767, Some(1_000_000), Some("claude-haiku-5-5"))
+            (c.used, c.window, c.model.as_deref(), c.account.as_deref()),
+            (
+                10_217,
+                Some(1_000_000),
+                Some("claude-haiku-5-5"),
+                Some("claude")
+            )
         );
-        assert_eq!(
-            c.at_ms,
-            iso_to_ms("2026-11-01T13:25:20.284Z"),
-            "the newest whole reply"
-        );
+        assert_eq!(c.at_ms, iso_to_ms("2026-12-04T20:05:59.600Z"));
         assert_eq!(r.probed, Some(1_000_000));
         let l = r.limits.unwrap();
         assert_eq!(
@@ -1037,133 +928,62 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("Weekly", 87), ("Weekly · Fable", 16)]
         );
-        // During a turn: the window as known, nothing asked.
-        let r = vm.read(
-            conv,
+        assert_eq!(
+            *asked.borrow(),
+            ["context claude-haiku-5-5".to_string(), "usage".into()]
+        );
+        // During a turn: the window as known, nothing asked. A reply half written, and one
+        // Claude Code wrote itself, are passed over.
+        server.append(r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-04T20:07:00.000Z","message":{"model":"<synthetic>","usage":{"input_tokens":1}}}"#);
+        server.append("\n{\"type\":\"assistant\",\"message\":{\"usa");
+        asked.borrow_mut().clear();
+        let r = read(
+            &server.session,
             &Ask {
                 window: Some(1_000_000),
                 ..Ask::default()
             },
-            &token,
-        );
+            &asking,
+            NOW,
+        )
+        .unwrap();
         assert_eq!(
-            (r.context.unwrap().window, r.probed, r.limits),
-            (Some(1_000_000), None, None)
+            (r.context.unwrap().used, r.probed, r.limits),
+            (10_217, None, None)
         );
-        // An id that can't be a conversation is never sent.
-        assert_eq!(command("a; b", &Ask::default()), None);
-    }
-
-    #[test]
-    fn the_script_reads_recorded_codex_records() {
-        if !have(&["bash", "jq"]) {
-            return;
-        }
-        let vm = Vm::new("codex");
-        vm.put(
-            ".ascii/conversation-state.json",
-            "codex/conversation-state.json",
+        assert!(asked.borrow().is_empty());
+        // Records of the thread's subagents come with it; what was spent when asked.
+        let records = read_records(
+            Some(&server.session),
+            &Ask::default(),
+            Some(&crate::spend::Cursor::default()),
+            &asking,
         );
-        let rollout = "rollout-2026-11-01T13-05-17-01a19736-dc1a-7c02-9912-459349b8ba1f.jsonl";
-        vm.put(
-            &format!(".codex/sessions/2026/11/01/{rollout}"),
-            &format!("codex/{rollout}"),
-        );
-        vm.write(".codex/auth.json", r#"{"auth_mode":"chatgpt","tokens":{"access_token":"not-a-token","account_id":"not-an-account"}}"#);
-        vm.answers("curl", "codex/wham-usage.json");
-        let conv = "1727f125-5df6-4e56-9646-d1d67cd806e3";
-        let r = vm.read(
-            conv,
-            &Ask {
-                probe: true,
-                limits: true,
-                ..Ask::default()
-            },
-            &[],
-        );
-        let c = r.context.unwrap();
-        assert_eq!(
-            (c.used, c.window, c.model.as_deref(), c.account.as_deref()),
-            (15_595, Some(828_400), Some("gpt-6-luna"), Some("chatgpt"))
-        );
-        let l = r.limits.unwrap();
-        assert_eq!(
-            (
-                l.plan.as_deref(),
-                l.read_ms,
-                l.windows[0].used,
-                l.windows[0].label.as_str()
-            ),
-            (Some("pro"), NOW, 10, "Weekly")
-        );
-        // Not asked now: the limits Codex recorded with its counts.
-        let l = vm.read(conv, &Ask::default(), &[]).limits.unwrap();
-        assert_eq!(
-            (l.read_ms, l.windows[0].resets_at.as_deref()),
-            (
-                iso_to_ms("2026-11-01T13:25:13.422Z").unwrap(),
-                Some("2026-11-04T19:09:31Z")
-            )
-        );
-        // A later count with one model's own limit (made up here, as Codex writes them)
-        // doesn't hide the account's.
-        let path = vm
-            .home
-            .join(format!(".codex/sessions/2026/11/01/{rollout}"));
-        let mut text = std::fs::read_to_string(&path).unwrap();
-        text.truncate(text.rfind('\n').unwrap() + 1);
-        text.push_str(r#"{"timestamp":"2026-11-01T13:26:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex_bengalfox","primary":{"used_percent":5.0,"window_minutes":300,"resets_at":1793819371},"secondary":null,"plan_type":"pro"}}}"#);
-        text.push('\n');
-        std::fs::write(&path, text).unwrap();
-        let l = vm.read(conv, &Ask::default(), &[]).limits.unwrap();
-        assert_eq!(
-            (l.windows[0].used, l.windows[0].label.as_str()),
-            (10, "Weekly")
+        assert!(records.reading.is_some() && records.spent.is_some());
+        assert!(
+            read_records(None, &Ask::default(), None, &asking)
+                .reading
+                .is_none()
         );
     }
 
     #[test]
-    fn the_script_reads_recorded_opencode_records() {
-        if !have(&["bash", "jq", "sqlite3"]) {
-            return;
-        }
-        let vm = Vm::new("opencode");
-        vm.put(
-            ".ascii/conversation-state.json",
-            "opencode/conversation-state.json",
-        );
-        vm.put(".cache/opencode/models.json", "opencode/models.json");
-        vm.write(
-            ".local/share/opencode/auth.json",
-            r#"{"openai":{"type":"oauth"}}"#,
-        );
-        let db = vm.home.join(".local/share/opencode/opencode.db");
-        let sql = std::fs::read_to_string(Path::new(DATA).join("opencode/opencode.sql")).unwrap();
-        let made = std::process::Command::new("sqlite3")
-            .arg(&db)
-            .arg(sql)
-            .status()
-            .unwrap();
-        assert!(made.success());
-        let conv = "39b15986-8e73-46c2-9031-8bf91adcd399";
-        let r = vm.read(
-            conv,
-            &Ask {
-                probe: true,
-                ..Ask::default()
-            },
-            &[],
-        );
-        let c = r.context.unwrap();
-        // GPT-6 Luna's input limit, as T3 takes it (its whole window is 1,050,000).
+    fn reads_claude_codes_answer_to_context() {
+        let out = std::fs::read_to_string(format!("{DATA}/server/context.json")).unwrap();
+        assert_eq!(window_text(&out).as_deref(), Some("1m"));
+        let said = |t: &str| json!({"result": t}).to_string();
         assert_eq!(
-            (c.used, c.window, c.account.as_deref()),
-            (20_818, Some(922_000), Some("chatgpt"))
+            window_text(&said("**Tokens:** 21.5k / 200k (11%)")).as_deref(),
+            Some("200k")
         );
-        assert_eq!(r.probed, Some(922_000));
-        assert_eq!(
-            vm.read(conv, &Ask::default(), &[]).context.unwrap().window,
-            None
-        );
+        assert_eq!(window_text(&said("no tokens here")), None);
+        assert_eq!(window_text("not json"), None);
+    }
+
+    #[test]
+    fn claude_code_is_never_run_by_tests() {
+        // Tests run the stand-in (`server_agents::claude::stand_in`), never Claude Code.
+        let said = ask_context("claude-haiku-5-5", None).unwrap_or_default();
+        assert!(said.contains("stand-in-session"), "{said}");
     }
 }

@@ -14,7 +14,7 @@ One developer (Joseph, the author) running many coding agents at once. He starts
 
 ## Product Purpose
 
-Flotilla runs coding-agent threads (Claude Code, Codex and others) in boat.dev VMs, one VM per thread, and keeps them in order: a sidebar of threads by state, a thread view that follows the agent live, and for GitHub projects a prepared VM per repo, a branch per thread, and the thread's pull request with its checks, fixes and merge. Success is many agents working in parallel without the user babysitting VMs, branches or setup.
+Flotilla runs coding-agent threads (Claude Code; Codex and OpenCode come back in 0.2.x), one boat.dev VM per thread. The agent runs on the Flotilla server (the app's own, or `flotilla serve`) and every tool it uses runs in the thread's VM, so the agent can't run anything on the server and the Claude sign-in never enters a VM. Flotilla keeps them in order with a sidebar of threads by state, a thread view that follows the agent live, and for GitHub projects a prepared VM per repo, a branch per thread, and the thread's pull request with its checks, fixes and merge. Success is many agents working in parallel without the user babysitting VMs, branches or setup.
 
 ## Positioning
 
@@ -25,7 +25,7 @@ A desktop control room for a fleet of agents on real cloud machines: each thread
 - Runs beside an editor and a browser on a Mac, for long sessions; glanced at between other work. Follows macOS light and dark.
 - Threads are long-lived; the sidebar groups them (Unread, Idle, Working, Archived) and every row is scannable at a glance.
 - Repos declare their own hooks: `.agents/setup`, `.agents/resume`, `.agents/archive`, and services in `.agents/services.yml` (Amp's format).
-- GitHub through the gh CLI already signed in on the Mac; boat through an API key in the keychain.
+- GitHub through the gh CLI already signed in on the Mac; boat through an API key in the keychain; Claude Code through the `claude` CLI and a `claude setup-token` token where the server runs.
 
 ## Capabilities and Constraints
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flotilla docs</title>
-<meta name="description" content="How to use Flotilla: run Claude Code, Codex and OpenCode side by side, each alone in its own cloud VM, from your Mac, Linux desktop or iPhone.">
+<meta name="description" content="How to use Flotilla: run Claude Code threads side by side, each working in its own cloud VM, from your Mac, Linux desktop or iPhone.">
 <link rel="canonical" href="https://useflotilla.com/docs/main/">
 <link rel="alternate" type="text/markdown" href="index.md">
 <meta name="color-scheme" content="light dark">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Flotilla">
 <meta property="og:title" content="Flotilla docs">
-<meta property="og:description" content="How to use Flotilla: run Claude Code, Codex and OpenCode side by side, each alone in its own cloud VM, from your Mac, Linux desktop or iPhone.">
+<meta property="og:description" content="How to use Flotilla: run Claude Code threads side by side, each working in its own cloud VM, from your Mac, Linux desktop or iPhone.">
 <meta property="og:image" content="https://useflotilla.com/og.png">
 <link rel="stylesheet" href="docs.css">
 <script src="docs.js" defer></script>
@@ -107,10 +107,10 @@
   <main id="content" class="doc">
     <p class="version-note" hidden></p>
     <h1>Flotilla docs</h1>
-    <p class="lede">Flotilla runs coding agents in the cloud. Each agent works alone in its own VM on <a href="https://boat.dev">boat.dev</a>, and you run the whole fleet from your Mac, your Linux desktop or your iPhone.</p>
+    <p class="lede">Flotilla runs coding agents on cloud machines. Each agent works alone in its own VM on <a href="https://boat.dev">boat.dev</a>, and you run the whole fleet from your Mac, your Linux desktop or your iPhone.</p>
 
     <h2 id="what-it-is">What Flotilla is</h2>
-    <p>You give an agent a task in a <strong>thread</strong>: one conversation with one agent, Claude Code, Codex or OpenCode, on the model you pick. Every thread gets a VM of its own, with its own files and processes, so agents never share a working copy, a port or your laptop.</p>
+    <p>You give an agent a task in a <strong>thread</strong>: one conversation with one agent, Claude Code, on the model you pick. Codex and OpenCode come back in 0.2.x. Every thread gets a VM of its own, with its own files and processes, so agents never share a working copy, a port or your laptop.</p>
     <ul>
       <li>Start as many threads as you like. The sidebar puts the ones that need you first, and a small model sums up each reply in a line.</li>
       <li>Idle VMs stop after a few minutes and wake when you send, so a quiet thread uses no VM time.</li>
@@ -123,12 +123,12 @@
     <div class="table"><table>
       <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
       <tbody>
-        <tr><td>Flotilla</td><td class="wrap-ok">The desktop app for the Mac and Linux, the iPhone app, and Flotilla's server, which keeps your threads and talks to boat.dev and GitHub. The desktop app has a server built in, <strong>This Mac</strong>, which runs while the app is open. You can also run the server on a Linux machine that stays on.</td></tr>
-        <tr><td>boat.dev</td><td class="wrap-ok">Runs the VMs and the agents in them. You need an account on a paid plan, and boat.dev bills VM time.</td></tr>
-        <tr><td>Your model providers</td><td class="wrap-ok">Bill the tokens the agents use, as they would anyway.</td></tr>
+        <tr><td>Flotilla</td><td class="wrap-ok">The desktop app for the Mac and Linux, the iPhone app, and Flotilla's server, which keeps your threads, runs the agents, and talks to boat.dev and GitHub. The desktop app has a server built in, <strong>This Mac</strong>, which runs while the app is open. You can also run the server on a Linux machine that stays on.</td></tr>
+        <tr><td>boat.dev</td><td class="wrap-ok">Runs the VMs, where the agents' tools run: the repo, builds, tests and dev servers. You need an account on a paid plan, and boat.dev bills VM time.</td></tr>
+        <tr><td>Your Claude account</td><td class="wrap-ok">Pays for the tokens the agents use, as it would anyway. The server signs Claude Code in with it.</td></tr>
       </tbody>
     </table></div>
-    <p>Agents work in their VMs, so a turn keeps going with your laptop shut. The rest of Flotilla, such as hand-offs between agents, scheduled prompts and your iPhone, needs the server to be running: see <a href="server.html">Run a server</a>.</p>
+    <p>The agents run on the server, and every tool they use runs in the thread's VM: they can't run anything on the server, and your Claude sign-in never goes into a VM. So the agents, and the rest of Flotilla, such as hand-offs between agents, scheduled prompts and your iPhone, need the server to be running. To keep them going with your laptop shut, see <a href="server.html">Run a server</a>. <a href="threads.html#where">Where the agent works</a> has the details.</p>
 
     <h2 id="words">Words these docs use</h2>
     <p>A few words come up on every page.</p>
@@ -136,11 +136,11 @@
       <dt>Thread</dt><dd>One conversation with one agent, in a VM of its own.</dd>
       <dt>Turn</dt><dd>One round of work: the agent's answer to a message, from when you send until it stops and waits for you.</dd>
       <dt>Steer</dt><dd>A message sent while a turn runs. It goes into that turn without stopping it.</dd>
-      <dt>VM</dt><dd>The cloud machine on boat.dev a thread runs in. It stops when idle and wakes when you send.</dd>
+      <dt>VM</dt><dd>The cloud machine on boat.dev a thread works in: the agent's commands and files are there. It stops when idle and wakes when you send.</dd>
       <dt>Project</dt><dd>A GitHub repo you've added. Its threads start with the repo set up, each on a branch of its own.</dd>
       <dt>Setup</dt><dd>The scripts that install and build a project, so threads start ready to work.</dd>
       <dt>Hand-off</dt><dd>Work an agent gives to another agent, in its VM or in a new thread.</dd>
-      <dt>Server</dt><dd>The part of Flotilla that keeps your threads and talks to boat.dev and GitHub: inside the desktop app (<strong>This Mac</strong>), or on a machine that stays on.</dd>
+      <dt>Server</dt><dd>The part of Flotilla that keeps your threads, runs the agents and talks to boat.dev and GitHub: inside the desktop app (<strong>This Mac</strong>), or on a machine that stays on.</dd>
     </dl>
 
     <h2 id="pages">Find your way</h2>

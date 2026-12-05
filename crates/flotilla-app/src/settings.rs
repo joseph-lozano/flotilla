@@ -2,7 +2,8 @@
 //! only while it lets them in); what the
 //! engine's side found set up (the boat key, GitHub, summaries, Tailscale, the database), with
 //! what to run there; defaults for new threads, projects, skills, the plan link, the data.
-//! A paired Mac never enters a secret: only This Mac takes the boat key here.
+//! A paired Mac never enters a secret: only This Mac takes the boat key and the Claude token
+//! (agents sign in with it) here.
 
 use crate::client::SavedServer;
 use crate::client::{THIS_MACHINE, THIS_MACHINE_LOWER};
@@ -32,6 +33,9 @@ pub const BILLING_URL: &str = "https://boat.dev/dashboard/billing";
 pub enum SettingsEvent {
     /// This Mac's boat key (never sent from a paired Mac).
     SaveKey(String),
+    /// This Mac's Claude token, which agents sign in with: kept, or the one kept removed
+    /// (None). Never sent from a paired Mac.
+    ClaudeToken(Option<String>),
     Appearance(Appearance),
     DefaultsChanged(ThreadSettings),
     /// Save the summary model (empty turns summaries off) and test it.
@@ -160,6 +164,8 @@ pub struct SettingsView {
     settings: Option<flotilla_proto::Settings>,
     environments: Vec<Environment>,
     key: Entity<InputState>,
+    /// This Mac's Claude token field, under the Agents check.
+    token: Entity<crate::claude_token::ClaudeTokenField>,
     defaults: Option<Entity<ThreadSettingsPicker>>,
     summary_model: Entity<SelectState<SummaryModelList>>,
     summary_state: SummaryState,
@@ -234,11 +240,27 @@ impl SettingsView {
                 .placeholder("Paste a new key to replace it")
                 .masked(true)
         });
-        let mut subs = vec![cx.subscribe_in(&key, window, |this, _, event, _, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save(cx);
-            }
-        })];
+        let token = cx.new(|cx| {
+            crate::claude_token::ClaudeTokenField::new(
+                settings.as_ref().is_some_and(|s| s.claude_token),
+                window,
+                cx,
+            )
+        });
+        let mut subs = vec![
+            cx.subscribe_in(&key, window, |this, _, event, _, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.save(cx);
+                }
+            }),
+            cx.subscribe(&token, |_, _, event, cx| {
+                use crate::claude_token::TokenEvent;
+                cx.emit(SettingsEvent::ClaudeToken(match event {
+                    TokenEvent::Save(t) => Some(t.clone()),
+                    TokenEvent::Remove => None,
+                }));
+            }),
+        ];
         subs.push(
             cx.subscribe_in(&instructions, window, |this, _, event, _, cx| {
                 // As they're written, so a quit with the box still open loses nothing.
@@ -286,6 +308,7 @@ impl SettingsView {
             settings,
             environments,
             key,
+            token,
             defaults: picker,
             summary_model,
             summary_state,
@@ -364,6 +387,29 @@ impl SettingsView {
     pub fn skill_failed(&mut self, name: &str, cx: &mut Context<Self>) {
         self.adding.retain(|(n, _)| n != name);
         cx.notify();
+    }
+
+    /// Whether a Claude token is kept on This Mac, as its server says.
+    pub fn set_token_kept(&mut self, kept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.token.update(cx, |t, cx| t.set_kept(kept, window, cx));
+    }
+
+    /// The Claude token was saved or removed (or not).
+    pub fn token_done(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.token.update(cx, |t, cx| t.done(ok, window, cx));
+    }
+
+    /// Dev: the setup checks shown opened.
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn snapshot_open_setup(&mut self, cx: &mut Context<Self>) {
+        self.setup_open = Some(true);
+        cx.notify();
+    }
+
+    /// Dev: the Claude token field.
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn snapshot_token(&self) -> Entity<crate::claude_token::ClaudeTokenField> {
+        self.token.clone()
     }
 
     /// The checks Check again asked for are done.
@@ -974,7 +1020,8 @@ impl SettingsView {
     }
 
     /// What the engine's side found, with what to run there; This Mac's boat key field under
-    /// its check (a paired Mac has none: the server's own setup sets it).
+    /// its check, and its Claude token's under Agents (a paired Mac has neither: the server's
+    /// own setup sets them).
     fn render_setup(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let remote = self.server.is_some();
@@ -1078,13 +1125,25 @@ impl SettingsView {
                     .child("Checking…"),
             );
             if !remote {
-                section = section.child(key_row(key_field(), &theme));
+                section = section
+                    .child(field_row(CheckOf::BoatKey, key_field(), &theme))
+                    .child(field_row(
+                        CheckOf::Agents,
+                        self.token.clone().into_any_element(),
+                        &theme,
+                    ));
             }
             return section.into_any_element();
         };
         let key_field: &dyn Fn() -> AnyElement = &key_field;
+        let token_field = || self.token.clone().into_any_element();
+        let token_field: &dyn Fn() -> AnyElement = &token_field;
+        let fields = (!remote).then_some(Fields {
+            key: key_field,
+            token: token_field,
+        });
         section
-            .children(check_rows(doctor, (!remote).then_some(key_field), &theme))
+            .children(check_rows(doctor, fields, &theme))
             .into_any_element()
     }
 
@@ -1179,7 +1238,12 @@ impl SettingsView {
             let this = this.clone();
             alert
                 .title("Rebuild from boat?")
-                .description("Downloads every thread again. The old database is kept as a backup.")
+                .description(
+                    "Lists your threads again from their VMs on boat, each with its agent's \
+                     history from this server. Projects, settings, threads whose VM is gone and \
+                     history from before 0.2.0 don't come back: they stay in the old database, \
+                     kept as a backup.",
+                )
                 .confirm()
                 .ok_text("Rebuild")
                 .ok_variant(ButtonVariant::Danger)
@@ -1756,12 +1820,31 @@ fn loopback(url: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// This Mac's own fields for its secrets, under the checks of them.
+pub(crate) struct Fields<'a> {
+    /// The boat key's, under its check.
+    pub key: &'a dyn Fn() -> AnyElement,
+    /// The Claude token's, under Agents.
+    pub token: &'a dyn Fn() -> AnyElement,
+}
+
+impl Fields<'_> {
+    fn under(&self, check: CheckOf) -> Option<AnyElement> {
+        match check {
+            CheckOf::BoatKey => Some((self.key)()),
+            CheckOf::Agents => Some((self.token)()),
+            _ => None,
+        }
+    }
+}
+
 /// What the checks found, as Settings shows them opened: each check, what it says and the
-/// commands that fix it, with Copy. `key` is This Mac's boat key field: under the key's check, or
-/// in a row of its own when the checks didn't look at the key (offline).
+/// commands that fix it, with Copy. `fields` are This Mac's (the boat key's and the Claude
+/// token's): each under its check, or in a row of its own when the checks didn't look at it
+/// (offline).
 pub(crate) fn check_rows(
     doctor: &Doctor,
-    key: Option<&dyn Fn() -> AnyElement>,
+    fields: Option<Fields>,
     theme: &Theme,
 ) -> Vec<AnyElement> {
     let mut rows = vec![];
@@ -1825,23 +1908,25 @@ pub(crate) fn check_rows(
                     ),
             );
         }
-        if c.check == CheckOf::BoatKey
-            && let Some(key) = key
-        {
-            row = row.child(key());
+        if let Some(field) = fields.as_ref().and_then(|f| f.under(c.check)) {
+            row = row.child(field);
         }
         rows.push(row.into_any_element());
     }
-    if let Some(key) = key
-        && !doctor.checks.iter().any(|c| c.check == CheckOf::BoatKey)
-    {
-        rows.push(key_row(key(), theme));
+    if let Some(fields) = &fields {
+        for check in [CheckOf::BoatKey, CheckOf::Agents] {
+            if !doctor.checks.iter().any(|c| c.check == check)
+                && let Some(field) = fields.under(check)
+            {
+                rows.push(field_row(check, field, theme));
+            }
+        }
     }
     rows
 }
 
-/// The boat key's field with no check of the key to sit under: its own row, named.
-fn key_row(field: AnyElement, theme: &Theme) -> AnyElement {
+/// A field with no check to sit under: its own row, named as the check is.
+fn field_row(check: CheckOf, field: AnyElement, theme: &Theme) -> AnyElement {
     v_flex()
         .gap_1()
         .child(
@@ -1854,12 +1939,7 @@ fn key_row(field: AnyElement, theme: &Theme) -> AnyElement {
                             .text_color(theme.muted_foreground),
                     ),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_medium()
-                        .child(CheckOf::BoatKey.label()),
-                ),
+                .child(div().text_sm().font_medium().child(check.label())),
         )
         .child(field)
         .into_any_element()

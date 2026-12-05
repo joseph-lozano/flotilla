@@ -4,7 +4,6 @@
 //! background thread.
 
 use crate::error::{ApiError, BoatError};
-use crate::event::RawEvent;
 use crate::util::redact;
 use reqwest::Method;
 use reqwest::blocking::Client;
@@ -24,9 +23,6 @@ pub const API_BASE: &str = "https://boat.dev/api/v1";
 pub const CATALOG_URL: &str = "https://boat.dev/api/provider-models";
 
 type BoatResult<T> = Result<T, BoatError>;
-
-/// How long a prompt with files may take to upload.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// How a request treats `ttlSeconds`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,74 +292,6 @@ impl Limits {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptRun {
-    #[serde(default)]
-    pub status: String,
-    #[serde(default)]
-    pub done: bool,
-    pub conversation_id: Option<String>,
-    pub error: Option<Value>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptResponse {
-    pub prompt_id: String,
-    pub conversation_id: String,
-    pub prompt_run: Option<PromptRun>,
-    pub status: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SteerResponse {
-    /// The steer's own id (its events have `taskId` = this, `id` = `steer-<this>`).
-    pub prompt_id: String,
-    pub native: Option<bool>,
-    pub mode: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Conversation {
-    pub id: String,
-    pub created_at: Option<String>,
-    pub last_prompt_at: Option<String>,
-    #[serde(default)]
-    pub prompts: i64,
-    #[serde(default)]
-    pub running: bool,
-    pub last_harness: Option<String>,
-    pub last_model: Option<String>,
-    pub last_prompt_preview: Option<String>,
-    #[serde(default)]
-    pub current: bool,
-}
-
-/// What a thread's settings send with every prompt. All four are locked at creation.
-#[derive(Debug, Clone)]
-pub struct PromptRequest<'a> {
-    pub provider: &'a str,
-    pub model: &'a str,
-    pub reasoning_effort: Option<&'a str>,
-    pub fast: bool,
-    /// `None` starts a new conversation (`new: true`).
-    pub conversation_id: Option<&'a str>,
-    pub prompt: &'a str,
-    pub attachments: &'a [Attachment],
-}
-
-/// A file sent with a prompt, as boat takes it (not in the published OpenAPI file; boat's
-/// CLI sends it, and its prompt events echo it back).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Attachment {
-    pub filename: String,
-    pub mime_type: String,
-    pub base64_data: String,
-}
-
 #[derive(Debug, Clone)]
 pub struct CreateSandbox<'a> {
     /// The environment's name.
@@ -374,21 +302,7 @@ pub struct CreateSandbox<'a> {
     pub machine_type: Option<&'a str>,
 }
 
-#[derive(Debug, Clone)]
-pub enum EventsPage {
-    /// `304`: the page is unchanged since the `If-None-Match` tag.
-    NotModified,
-    Page {
-        events: Vec<RawEvent>,
-        next_cursor: Option<String>,
-        has_more: bool,
-        etag: Option<String>,
-    },
-}
-
 struct Resp {
-    status: u16,
-    headers: HeaderMap,
     body: Value,
 }
 
@@ -483,11 +397,7 @@ impl BoatClient {
             );
         }
         if status == 304 {
-            return Ok(Resp {
-                status,
-                headers,
-                body: Value::Null,
-            });
+            return Ok(Resp { body: Value::Null });
         }
         let body: Value = if text.trim().is_empty() {
             Value::Null
@@ -504,11 +414,7 @@ impl BoatClient {
         if !(200..300).contains(&status) || ok_flag == Some(false) {
             return Err(api_error(status, &headers, &body));
         }
-        Ok(Resp {
-            status,
-            headers,
-            body,
-        })
+        Ok(Resp { body })
     }
 
     fn get(&self, path: &str) -> BoatResult<Value> {
@@ -901,148 +807,6 @@ impl BoatClient {
     }
 
     // ---- agents ----
-
-    pub fn prompt(&self, sandbox_id: &str, req: &PromptRequest) -> BoatResult<PromptResponse> {
-        let path = format!("/sandboxes/{}/prompt", enc(sandbox_id));
-        // Up to 64 MB of files takes longer to upload than the usual 30 s allows.
-        let timeout = (!req.attachments.is_empty()).then_some(UPLOAD_TIMEOUT);
-        decode(
-            &self
-                .send_with(Method::POST, &path, Some(&prompt_body(req)), &[], timeout)?
-                .body,
-        )
-    }
-
-    pub fn prompt_status(&self, sandbox_id: &str, prompt_id: &str) -> BoatResult<PromptRun> {
-        let body = self.get(&format!(
-            "/sandboxes/{}/prompts/{}",
-            enc(sandbox_id),
-            enc(prompt_id)
-        ))?;
-        decode(body.get("promptRun").unwrap_or(&body))
-    }
-
-    pub fn steer(
-        &self,
-        sandbox_id: &str,
-        conversation_id: &str,
-        message: &str,
-    ) -> BoatResult<SteerResponse> {
-        decode(&self.post(
-            &format!("/sandboxes/{}/steer", enc(sandbox_id)),
-            &json!({"message": message, "conversation": conversation_id}),
-        )?)
-    }
-
-    /// Interrupt one conversation. (Without `conversation`, boat stops every conversation.)
-    pub fn interrupt(&self, sandbox_id: &str, conversation_id: &str) -> BoatResult<()> {
-        self.post(
-            &format!(
-                "/sandboxes/{}/interrupt?conversation={}",
-                enc(sandbox_id),
-                enc(conversation_id)
-            ),
-            &json!({}),
-        )?;
-        Ok(())
-    }
-
-    pub fn conversations(&self, sandbox_id: &str) -> BoatResult<Vec<Conversation>> {
-        let body = self.get(&format!("/sandboxes/{}/conversations", enc(sandbox_id)))?;
-        decode(body.get("conversations").unwrap_or(&Value::Null))
-    }
-
-    /// One page of a conversation's events in `(timestamp, id)` order, after `cursor`.
-    pub fn events_page(
-        &self,
-        sandbox_id: &str,
-        conversation_id: &str,
-        cursor: Option<&str>,
-        limit: u32,
-        if_none_match: Option<&str>,
-    ) -> BoatResult<EventsPage> {
-        let mut q = format!(
-            "/sandboxes/{}/events?conversation={}&sort=asc&limit={limit}",
-            enc(sandbox_id),
-            enc(conversation_id)
-        );
-        if let Some(c) = cursor {
-            q.push_str(&format!("&cursor={}", enc(c)));
-        }
-        self.events_query(&q, if_none_match)
-    }
-
-    /// A page of a sandbox's events across every conversation, newest first. boat files some
-    /// replies outside the prompt's conversation (an agent's expired sign-in), so a failed
-    /// turn's reply is looked for here by its `taskId`.
-    pub fn recent_events_page(
-        &self,
-        sandbox_id: &str,
-        cursor: Option<&str>,
-        limit: u32,
-    ) -> BoatResult<EventsPage> {
-        let mut q = format!(
-            "/sandboxes/{}/events?sort=desc&limit={limit}",
-            enc(sandbox_id)
-        );
-        if let Some(c) = cursor {
-            q.push_str(&format!("&cursor={}", enc(c)));
-        }
-        self.events_query(&q, None)
-    }
-
-    fn events_query(&self, q: &str, if_none_match: Option<&str>) -> BoatResult<EventsPage> {
-        let headers: Vec<(&str, &str)> = if_none_match
-            .map(|t| vec![("If-None-Match", t)])
-            .unwrap_or_default();
-        let resp = self.send(Method::GET, q, None, &headers)?;
-        if resp.status == 304 {
-            return Ok(EventsPage::NotModified);
-        }
-        // HeaderMap lookups are case-insensitive; boat spells it `Etag`.
-        let etag = resp
-            .headers
-            .get("etag")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
-        let events = match resp.body.get("events") {
-            Some(Value::Array(a)) => a.iter().cloned().map(RawEvent::from_value).collect(),
-            _ => {
-                return Err(BoatError::Decode(
-                    "events response has no events array".into(),
-                ));
-            }
-        };
-        let (next_cursor, has_more) = page_info(&resp.body);
-        Ok(EventsPage::Page {
-            events,
-            next_cursor,
-            has_more,
-            etag,
-        })
-    }
-}
-
-fn prompt_body(req: &PromptRequest) -> Value {
-    let mut body = Map::new();
-    body.insert("provider".into(), json!(req.provider));
-    body.insert("model".into(), json!(req.model));
-    if let Some(e) = req.reasoning_effort {
-        body.insert("reasoningEffort".into(), json!(e));
-    }
-    // Always explicit: if omitted, boat uses whatever the dashboard says at that moment.
-    body.insert("fast".into(), json!(req.fast));
-    // Never omit both `new` and `conversationId`: boat would pick the most recent conversation.
-    match req.conversation_id {
-        Some(c) => body.insert("conversationId".into(), json!(c)),
-        None => body.insert("new".into(), json!(true)),
-    };
-    body.insert("prompt".into(), json!(req.prompt));
-    if !req.attachments.is_empty() {
-        let files = req.attachments.iter().map(|a| json!({"filename": a.filename, "mimeType": a.mime_type, "base64Data": a.base64_data}));
-        body.insert("attachments".into(), Value::Array(files.collect()));
-    }
-    Value::Object(body)
 }
 
 /// `POST /host`'s URL, if boat hosted the port as asked (`access` is `public` or `private`;
@@ -1162,33 +926,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn prompt_body_carries_files_only_when_there_are_some() {
-        let mut req = PromptRequest {
-            provider: "claude-code",
-            model: "claude-haiku-5-5",
-            reasoning_effort: None,
-            fast: false,
-            conversation_id: Some("c1"),
-            prompt: "look",
-            attachments: &[],
-        };
-        assert_eq!(
-            prompt_body(&req),
-            json!({"provider": "claude-code", "model": "claude-haiku-5-5", "fast": false, "conversationId": "c1", "prompt": "look"})
-        );
-        let files = [Attachment {
-            filename: "red.png".into(),
-            mime_type: "image/png".into(),
-            base64_data: "iVBORw0K".into(),
-        }];
-        req.attachments = &files;
-        assert_eq!(
-            prompt_body(&req)["attachments"],
-            json!([{"filename": "red.png", "mimeType": "image/png", "base64Data": "iVBORw0K"}])
-        );
-    }
 
     #[test]
     fn encodes_labels() {

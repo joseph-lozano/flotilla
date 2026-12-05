@@ -76,7 +76,8 @@
         <li><a href="threads.html" aria-current="page">Threads</a>
           <ul class="sections">
             <li><a href="#start">Start a thread</a></li>
-            <li><a href="#model">Pick the agent and model</a></li>
+            <li><a href="#model">Pick the model</a></li>
+            <li><a href="#where">Where the agent works</a></li>
             <li><a href="#follow-up">Follow up, steer or stop</a></li>
             <li><a href="#attachments">Attach files</a></li>
             <li><a href="#mentions">Slash commands, skills and @-mentions</a></li>
@@ -115,7 +116,7 @@
   <main id="content" class="doc">
     <p class="version-note" hidden></p>
     <h1>Threads</h1>
-    <p class="lede">A thread is one conversation with one agent, in a VM of its own. This page covers starting one, working in it, finding it again and putting it away.</p>
+    <p class="lede">A thread is one conversation with one agent, working in a VM of its own. This page covers starting one, working in it, finding it again and putting it away.</p>
 
     <h2 id="start">Start a thread</h2>
     <p>Open <strong>New thread</strong> with <kbd>⌘</kbd><kbd>N</kbd> or the <strong>New</strong> button at the top of the sidebar, type what the agent should do, and press <kbd>Enter</kbd>.</p>
@@ -125,8 +126,8 @@
       <li>The clock by the start button sends the prompt later instead. See <a href="schedules.html">Scheduled prompts</a>.</li>
     </ul>
 
-    <h2 id="model">Pick the agent and model</h2>
-    <p>The model button under the prompt opens one searchable list, grouped by agent: <strong>Claude Code</strong>, <strong>Codex</strong> and <strong>OpenCode</strong>. The models are the ones boat.dev offers for each agent, so new ones show up on their own. New threads start on the default you set in <strong>Settings</strong> under <strong>New threads</strong>.</p>
+    <h2 id="model">Pick the model</h2>
+    <p>The model button under the prompt opens one searchable list of <strong>Claude Code</strong>'s models. They're the ones boat.dev offers for it, so new ones show up on their own. Codex and OpenCode come back in 0.2.x. New threads start on the default you set in <strong>Settings</strong> under <strong>New threads</strong>.</p>
     <ul>
       <li><strong>Effort</strong> (the gauge) sets the reasoning effort. It shows only for models that have effort levels, and lists that model's levels.</li>
       <li><strong>Fast</strong> turns on fast mode. It shows only for models that have it.</li>
@@ -134,11 +135,22 @@
     </ul>
 
     <h3 id="several-models">One prompt on several models</h3>
-    <p>To compare models, start the same prompt on several at once. In the model list, <kbd>⇧</kbd>-click more models, or press the <strong>+</strong> that appears beside a model when you point at it. The button then reads, for example, <em>Opus 5.5 + GPT-6.1 Sol</em>, and one thread starts for each model.</p>
+    <p>To compare models, start the same prompt on several at once. In the model list, <kbd>⇧</kbd>-click more models, or press the <strong>+</strong> that appears beside a model when you point at it. The button then reads, for example, <em>Opus 5.5 + Fable 5.1</em>, and one thread starts for each model.</p>
     <ul>
       <li>In a project, each model needs a branch of its own, so pick <strong>New branch</strong>. Each branch name ends in its model's name.</li>
       <li>Each thread is a VM start, so boat.dev's start limits apply. If boat.dev won't start that many now, Flotilla says how many it can start.</li>
     </ul>
+
+    <h2 id="where">Where the agent works</h2>
+    <p>The agent, Claude Code, runs on the server: in the app on <strong>This Mac</strong>, or on <a href="server.html">your server</a>. Every tool it uses runs in the thread's VM: shell commands, reading and editing files, and search. The VM is still where the repo, builds, tests, dev servers and git are.</p>
+    <p>Each turn, the agent gets:</p>
+    <ul>
+      <li>your instructions and skills from <a href="settings.html#agents">Settings</a>;</li>
+      <li>the repo's <code>AGENTS.md</code> and <code>CLAUDE.md</code>, and its skills, commands and subagents in <code>.claude/skills</code>, <code>.claude/commands</code> and <code>.claude/agents</code>, read from the VM. The repo's Claude Code settings and hooks are never used.</li>
+      <li>Claude Code's own subagents, and web search. Web fetch is off.</li>
+      <li>Flotilla's tools to <a href="agents.html">hand work to other agents</a> and <a href="questions.html">ask you questions</a>.</li>
+    </ul>
+    <p>The agent can't run anything on the server: its tools only run in the thread's VM. The server needs the <code>claude</code> CLI and a Claude sign-in (see <a href="server.html#claude">Claude Code on the server</a>), and that sign-in stays on the server: it never goes into a VM.</p>
 
     <h2 id="follow-up">Follow up, steer or stop</h2>
     <p>Type in the message box at the bottom of a thread. <kbd>Enter</kbd> sends, and <kbd>⇧</kbd><kbd>Enter</kbd> starts a new line. The send button changes with the thread's state:</p>
@@ -161,12 +173,11 @@
     <p>Press the paperclip, or drop files on the message box. Images show as thumbnails; <strong>×</strong> removes a file before you send. A prompt can carry up to 12 files, each up to 25 MB, and 64 MB in all.</p>
 
     <h2 id="mentions">Slash commands, skills and @-mentions</h2>
-    <p>Three characters open a menu of things the agent in the VM can use. The menus read the VM, so they show once it's running.</p>
+    <p>Two characters open a menu of things the agent can use. What's in the repo is read from the VM, so it shows once the VM is running.</p>
     <div class="table"><table>
       <thead><tr><th>Type</th><th>Lists</th></tr></thead>
       <tbody>
-        <tr><td><code>/</code></td><td class="wrap-ok">The agent's skills and commands found in the VM, with their descriptions. For Claude Code and OpenCode, the one you pick moves to the start of the prompt, where those agents look for it.</td></tr>
-        <tr><td><code>$</code></td><td class="wrap-ok">Codex's skills, on Codex threads. Elsewhere, <code>$</code> is a dollar sign.</td></tr>
+        <tr><td><code>/</code></td><td class="wrap-ok">The skills and commands the agent can use, with their descriptions: Claude Code's own, yours from Settings, and the repo's. The one you pick moves to the start of the prompt, where Claude Code looks for it.</td></tr>
         <tr><td><code>@</code></td><td class="wrap-ok">Files and folders in the thread's repo. Picking a folder opens it.</td></tr>
       </tbody>
     </table></div>
@@ -233,11 +244,12 @@
     <p>boat.dev keeps a stopped VM for 14 days. In its last three days, its sidebar row shows the days left. After that the thread is <strong>Expired</strong>: its history stays, under Archived, but the VM is gone. To carry on a project thread's work, use <strong>New thread on this branch</strong>.</p>
 
     <h2 id="usage">Usage and limits</h2>
-    <p>The bottom of the sidebar shows boat.dev's counts, such as <em>7/60 starts/h</em>, and, once the agents have reported it, how much of each agent account's weekly limit is used. Click either for <strong>Usage</strong>:</p>
+    <p>The bottom of the sidebar shows boat.dev's counts, such as <em>7/60 starts/h</em>, and how much of the Claude account's weekly limit is used. Click either for <strong>Usage</strong>:</p>
     <ul>
       <li><strong>VMs</strong>: VMs running, starts in the last minute, hour and 24 hours, VM hours used this plan period, and extra starts, each against its limit. When boat.dev won't start VMs, it says why and when they can start again. <strong>Billing on boat.dev</strong> opens your plan.</li>
-      <li><strong>Agents</strong>: each agent account's weekly limit, how much is used and when it resets, then the last 30 days: what the agents' tokens would cost at API prices, what the cache saved, by day and by model.</li>
+      <li><strong>Agents</strong>: the Claude account's weekly limit, how much is used and when it resets, then the last 30 days: what the agents' tokens would cost at API prices, what the cache saved, by day and by model.</li>
     </ul>
+    <p>The Claude account is the one the server signs in with. Flotilla reads the limits, the spend, the context meter and the subagents' cards on the server, from Claude Code's own files.</p>
     <figure class="narrow">
       <picture>
         <source srcset="img/usage-night.webp" media="(prefers-color-scheme: dark)">

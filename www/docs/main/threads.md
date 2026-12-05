@@ -1,6 +1,6 @@
 # Threads
 
-A thread is one conversation with one agent, in a VM of its own. This page covers starting one, working in it, finding it again and putting it away.
+A thread is one conversation with one agent, working in a VM of its own. This page covers starting one, working in it, finding it again and putting it away.
 
 ## Start a thread
 
@@ -10,9 +10,9 @@ Open **New thread** with ⌘N or the **New** button at the top of the sidebar, t
 - The project menu under the prompt picks a GitHub repo, or **No project** for a blank VM. See [Projects and pull requests](projects.md).
 - The clock by the start button sends the prompt later instead. See [Scheduled prompts](schedules.md).
 
-## Pick the agent and model
+## Pick the model
 
-The model button under the prompt opens one searchable list, grouped by agent: **Claude Code**, **Codex** and **OpenCode**. The models are the ones boat.dev offers for each agent, so new ones show up on their own. New threads start on the default you set in **Settings** under **New threads**.
+The model button under the prompt opens one searchable list of **Claude Code**'s models. They're the ones boat.dev offers for it, so new ones show up on their own. Codex and OpenCode come back in 0.2.x. New threads start on the default you set in **Settings** under **New threads**.
 
 - **Effort** (the gauge) sets the reasoning effort. It shows only for models that have effort levels, and lists that model's levels.
 - **Fast** turns on fast mode. It shows only for models that have it.
@@ -20,10 +20,23 @@ The model button under the prompt opens one searchable list, grouped by agent: *
 
 ### One prompt on several models
 
-To compare models, start the same prompt on several at once. In the model list, ⇧-click more models, or press the **+** that appears beside a model when you point at it. The button then reads, for example, *Opus 5.5 + GPT-6.1 Sol*, and one thread starts for each model.
+To compare models, start the same prompt on several at once. In the model list, ⇧-click more models, or press the **+** that appears beside a model when you point at it. The button then reads, for example, *Opus 5.5 + Fable 5.1*, and one thread starts for each model.
 
 - In a project, each model needs a branch of its own, so pick **New branch**. Each branch name ends in its model's name.
 - Each thread is a VM start, so boat.dev's start limits apply. If boat.dev won't start that many now, Flotilla says how many it can start.
+
+## Where the agent works
+
+The agent, Claude Code, runs on the server: in the app on **This Mac**, or on [your server](server.md). Every tool it uses runs in the thread's VM: shell commands, reading and editing files, and search. The VM is still where the repo, builds, tests, dev servers and git are.
+
+Each turn, the agent gets:
+
+- your instructions and skills from [Settings](settings.md#instructions-and-skills-for-every-agent);
+- the repo's `AGENTS.md` and `CLAUDE.md`, and its skills, commands and subagents in `.claude/skills`, `.claude/commands` and `.claude/agents`, read from the VM. The repo's Claude Code settings and hooks are never used.
+- Claude Code's own subagents, and web search. Web fetch is off.
+- Flotilla's tools to [hand work to other agents](agents.md) and [ask you questions](questions.md).
+
+The agent can't run anything on the server: its tools only run in the thread's VM. The server needs the `claude` CLI and a Claude sign-in (see [Claude Code on the server](server.md#claude-code-on-the-server)), and that sign-in stays on the server: it never goes into a VM.
 
 ## Follow up, steer or stop
 
@@ -47,12 +60,11 @@ Press the paperclip, or drop files on the message box. Images show as thumbnails
 
 ## Slash commands, skills and @-mentions
 
-Three characters open a menu of things the agent in the VM can use. The menus read the VM, so they show once it's running.
+Two characters open a menu of things the agent can use. What's in the repo is read from the VM, so it shows once the VM is running.
 
 | Type | Lists |
 | --- | --- |
-| `/` | The agent's skills and commands found in the VM, with their descriptions. For Claude Code and OpenCode, the one you pick moves to the start of the prompt, where those agents look for it. |
-| `$` | Codex's skills, on Codex threads. Elsewhere, `$` is a dollar sign. |
+| `/` | The skills and commands the agent can use, with their descriptions: Claude Code's own, yours from Settings, and the repo's. The one you pick moves to the start of the prompt, where Claude Code looks for it. |
 | `@` | Files and folders in the thread's repo. Picking a folder opens it. |
 
 Move with ↑ and ↓, pick with Enter or Tab, and close with Esc. To give every agent your own skills or standing instructions, use **Skills for every agent** and **Instructions for every agent** in [Settings](settings.md#instructions-and-skills-for-every-agent).
@@ -121,10 +133,12 @@ boat.dev keeps a stopped VM for 14 days. In its last three days, its sidebar row
 
 ## Usage and limits
 
-The bottom of the sidebar shows boat.dev's counts, such as *7/60 starts/h*, and, once the agents have reported it, how much of each agent account's weekly limit is used. Click either for **Usage**:
+The bottom of the sidebar shows boat.dev's counts, such as *7/60 starts/h*, and how much of the Claude account's weekly limit is used. Click either for **Usage**:
 
 - **VMs**: VMs running, starts in the last minute, hour and 24 hours, VM hours used this plan period, and extra starts, each against its limit. When boat.dev won't start VMs, it says why and when they can start again. **Billing on boat.dev** opens your plan.
-- **Agents**: each agent account's weekly limit, how much is used and when it resets, then the last 30 days: what the agents' tokens would cost at API prices, what the cache saved, by day and by model.
+- **Agents**: the Claude account's weekly limit, how much is used and when it resets, then the last 30 days: what the agents' tokens would cost at API prices, what the cache saved, by day and by model.
+
+The Claude account is the one the server signs in with. Flotilla reads the limits, the spend, the context meter and the subagents' cards on the server, from Claude Code's own files.
 
 ![The Usage popover on its VMs tab: VMs running 3 of 100, starts in the last minute 0 of 12, last hour 7 of 60, last 24 hours 120 of 200, VM hours used 7 of 556 renewing Nov 29, extra starts off, and Refresh and Billing on boat.dev.](img/usage-day.webp)
 

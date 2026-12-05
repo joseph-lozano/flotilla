@@ -4,10 +4,10 @@
 //! partials are deleted, prompt ids change), so a poll re-reads everything after the last
 //! *settled* event and reconciles it, and the cursor only moves once every turn has settled.
 
-use crate::boat::{BoatClient, EventsPage, PromptRun, Sandbox};
+use crate::boat::{BoatClient, Sandbox};
 use crate::error::{BoatError, Error, Result};
 use crate::event::{RawEvent, encode_cursor, is_terminal_status};
-use crate::lifecycle;
+use crate::server_agents::{EventsPage, PromptRun};
 use crate::store::{Store, SyncState, Thread, ThreadState};
 use crate::util::{now_iso, parse_iso};
 use std::collections::{HashMap, HashSet};
@@ -42,42 +42,10 @@ pub trait PollApi {
     ) -> Result<EventsPage, BoatError>;
     /// Runs when a turn this process saw running has settled and the VM is up.
     fn after_turn(&self, store: &Store, thread_id: &str) -> Result<()>;
-}
-
-impl PollApi for BoatClient {
-    fn events_page(
-        &self,
-        sandbox_id: &str,
-        conversation_id: &str,
-        cursor: Option<&str>,
-        limit: u32,
-        if_none_match: Option<&str>,
-    ) -> Result<EventsPage, BoatError> {
-        BoatClient::events_page(
-            self,
-            sandbox_id,
-            conversation_id,
-            cursor,
-            limit,
-            if_none_match,
-        )
-    }
-
-    fn prompt_status(&self, sandbox_id: &str, prompt_id: &str) -> Result<PromptRun, BoatError> {
-        BoatClient::prompt_status(self, sandbox_id, prompt_id)
-    }
-
-    fn recent_events_page(
-        &self,
-        sandbox_id: &str,
-        cursor: Option<&str>,
-        limit: u32,
-    ) -> Result<EventsPage, BoatError> {
-        BoatClient::recent_events_page(self, sandbox_id, cursor, limit)
-    }
-
-    fn after_turn(&self, store: &Store, thread_id: &str) -> Result<()> {
-        lifecycle::after_turn(self, store, thread_id)
+    /// The conversation each thread's agent has, by thread, for a thread that has lost its
+    /// own (a rebuild's): the server's agents keep theirs in folders of their own.
+    fn conversations_by_thread(&self) -> HashMap<String, String> {
+        HashMap::new()
     }
 }
 
@@ -467,10 +435,12 @@ pub struct FullSyncReport {
     pub others: Option<String>,
 }
 
-/// On launch, every few minutes, and for a rebuild: projects, threads from labelled
-/// sandboxes, conversation ids, then every thread's events.
+/// On launch, every few minutes, and for a rebuild: threads from labelled sandboxes, each
+/// one's conversation, then every thread's events.
+/// Reads each thread's events through `poll`: the server's agents (`server_agents::Route`).
 pub fn full_sync(
     boat: &BoatClient,
+    poll: &dyn PollApi,
     store: &Store,
     lives: &mut HashMap<String, LiveState>,
 ) -> Result<FullSyncReport> {
@@ -554,27 +524,26 @@ pub fn full_sync(
         }
     }
 
-    // 4. Conversation ids (exactly one conversation per Flotilla sandbox).
+    // 4. A thread without a conversation: the one the server's agents have for it (a
+    // rebuild's threads come back from their VMs without theirs), read in full below. Else its
+    // agent hasn't started yet, and it has no history: that's all of it.
+    let mut kept: Option<HashMap<String, String>> = None;
     for t in store.threads()? {
         if t.conversation_id.is_some() || t.state == ThreadState::Expired {
             continue;
         }
-        let Some(sb) = t.sandbox_id.clone() else {
+        let Some(sb) = t.sandbox_id.as_deref() else {
             continue;
         };
-        match boat.conversations(&sb) {
-            Ok(mut convs) => {
-                convs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-                match convs.into_iter().next() {
-                    Some(c) => store.set_conversation_id(&t.id, &c.id)?,
-                    // Boat has nothing of this thread yet: that's its whole history.
-                    None if listed.contains(&sb) => {
-                        report.synced.insert(t.id.clone());
-                    }
-                    None => {}
-                }
+        match kept
+            .get_or_insert_with(|| poll.conversations_by_thread())
+            .get(&t.id)
+        {
+            Some(c) => store.set_conversation_id(&t.id, c)?,
+            None if listed.contains(sb) => {
+                report.synced.insert(t.id.clone());
             }
-            Err(e) => report.errors.push(format!("{}: conversations: {e}", t.id)),
+            None => {}
         }
     }
 
@@ -587,7 +556,7 @@ pub fn full_sync(
             continue;
         }
         let live = lives.entry(t.id.clone()).or_default();
-        match poll_thread(boat, store, &t.id, live) {
+        match poll_thread(poll, store, &t.id, live) {
             Ok(o) => {
                 report.polled += 1;
                 report.synced.insert(t.id.clone());

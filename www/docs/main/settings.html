@@ -129,7 +129,7 @@
 
     <h2 id="setup">Setup</h2>
     <p>Called <strong>Server setup</strong> when you use a paired server. The checks Flotilla needs to pass, with how many pass, such as <em>6/7</em>. It opens on its own when a check fails or warns. Each check says what it found and gives the commands that fix it, each with <strong>Copy</strong>. <strong>Check again</strong> runs them all again. The checks are listed under <a href="server.html#doctor">Check it</a>.</p>
-    <p>On <strong>This Mac</strong>, the <strong>boat API key</strong> check has a field to paste a new key, and <strong>Replace</strong>.</p>
+    <p>On <strong>This Mac</strong>, the <strong>boat API key</strong> check has a field to paste a new key, and <strong>Replace</strong>. The <strong>Agents</strong> check has one for the <strong>Claude token</strong> the agents sign in with, the one <code>claude setup-token</code> prints: it says whether one is kept (never the token), and has <strong>Save</strong>, or <strong>Replace</strong> and <strong>Remove</strong> once there's one. See <a href="getting-started.html#claude">Sign Claude Code in</a>. A paired server's key and token are its own: <code>flotilla setup</code> sets them there.</p>
 
     <h2 id="projects">Projects</h2>
     <p>Your projects, each with its state, such as <em>Ready on main@1a2b3c4</em> or <em>Setup failed at</em> a step. <strong>Add project</strong> adds a GitHub repo, and each project's <strong>Settings</strong> opens its setup scripts, setup history and <strong>Remove project…</strong>. See <a href="projects.html">Projects and pull requests</a>.</p>
@@ -145,8 +145,8 @@
     <p>The model new threads start on, with its <strong>Effort</strong> and <strong>Fast</strong> where the model has them.</p>
 
     <h2 id="agents">Instructions and skills for every agent</h2>
-    <p><strong>Instructions for every agent</strong> is text every agent gets, such as <em>Use pnpm, not npm. Run the tests before you finish.</em> It saves as you type, and applies from each thread's next prompt.</p>
-    <p><strong>Skills for every agent</strong> are skills, folders with a <code>SKILL.md</code>, that Flotilla puts in every thread's VM. <strong>Add skill</strong> lists the skills it finds in <code>~/.claude/skills</code>, <code>~/.agents/skills</code> and <code>~/.codex/skills</code>, or <strong>Choose a folder…</strong> picks one skill or a folder of them. Each skill shows where it came from; the refresh button updates it from its folder, and <strong>×</strong> removes it.</p>
+    <p><strong>Instructions for every agent</strong> is text every agent gets, such as <em>Use pnpm, not npm. Run the tests before you finish.</em> It saves as you type, and applies from each thread's next prompt. The agent gets it before the repo's own <code>AGENTS.md</code> and <code>CLAUDE.md</code>.</p>
+    <p><strong>Skills for every agent</strong> are skills, folders with a <code>SKILL.md</code>, that Flotilla gives every agent, on the server. <strong>Add skill</strong> lists the skills it finds in <code>~/.claude/skills</code>, <code>~/.agents/skills</code> and <code>~/.codex/skills</code>, or <strong>Choose a folder…</strong> picks one skill or a folder of them. Each skill shows where it came from; the refresh button updates it from its folder, and <strong>×</strong> removes it.</p>
 
     <h2 id="idle">Stop idle VMs after</h2>
     <p><strong>5 min</strong>, <strong>10 min</strong> (the default) or <strong>30 min</strong>. A change applies from each thread's next turn. See <a href="threads.html#idle">Idle VMs</a>.</p>
@@ -161,7 +161,7 @@
     </dl>
 
     <h2 id="titles">Titles and previews</h2>
-    <p>The model that titles threads and sums up each reply in a line, or <strong>Off</strong>. It runs through the Claude Code CLI where the server runs. Picking a model tests it; <strong>Test again</strong> runs the test again, and the line under it says whether it's working.</p>
+    <p>The model that titles threads and sums up each reply in a line, or <strong>Off</strong>. It runs through the Claude Code CLI where the server runs, as the agents do. Picking a model tests it; <strong>Test again</strong> runs the test again, and the line under it says whether it's working.</p>
 
     <h2 id="environments">boat environments</h2>
     <p>Your boat.dev environments, with the default marked. Shown only when you have some.</p>
@@ -170,7 +170,7 @@
     <p><strong>Open boat.dev billing</strong> opens your boat.dev plan.</p>
 
     <h2 id="data">Local data</h2>
-    <p>Called <strong>Data on the server</strong> when you use a paired server. Where the database is. <strong>Rebuild from boat…</strong> downloads every thread from boat.dev again, keeping the old database as a backup.</p>
+    <p>Called <strong>Data on the server</strong> when you use a paired server. Where the database is. <strong>Rebuild from boat…</strong> lists your threads again from their VMs on boat.dev, each with its agent's history from the server's <code>server-agents</code> folder, and keeps the old database as a backup. Projects, settings, threads whose VM is gone and history from before 0.2.0 don't come back: they're only in that backup.</p>
 
     <nav class="pager" aria-label="Previous and next">
     <a class="prev" href="agent-api.html"><span>Previous</span>The agent API</a>

@@ -849,7 +849,8 @@ public struct ThreadSettings: Sendable, Hashable {
 
 /// One of the server's setup checks (`flotilla doctor`), and the commands that fix it there.
 public struct Diagnosis: Sendable, Hashable {
-    /// `boat_key`, `git_hub`, `claude`, `tailscale`, `database`, `others`, `push`, `mcp`…
+    /// `boat_key`, `git_hub`, `agents`, `claude`, `tailscale`, `database`, `others`, `push`,
+    /// `mcp`…
     public var check: String
     /// `ok`, `warn`, `fail` or `off`.
     public var health: String
@@ -864,14 +865,16 @@ public struct Diagnosis: Sendable, Hashable {
     }
 
     /// Threads can't run while it fails, as `CheckOf::threads_need` says: their VMs need the
-    /// boat key, and everything they do is written to the database.
-    public var threadsNeed: Bool { check == "boat_key" || check == "database" }
+    /// boat key, their agents the claude CLI and a Claude token on the server, and everything
+    /// they do is written to the database.
+    public var threadsNeed: Bool { check == "boat_key" || check == "agents" || check == "database" }
 
     /// What it's called, as `CheckOf::label` says.
     public var label: String {
         switch check {
         case "boat_key": "boat API key"
         case "git_hub": "GitHub"
+        case "agents": "Agents"
         case "claude": "Titles and previews"
         case "tailscale": "Tailscale"
         case "database": "Database"

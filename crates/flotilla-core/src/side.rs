@@ -1,11 +1,12 @@
-//! Agents started in a thread's own VM (`flotilla agent`): each another boat conversation in
-//! the same sandbox, on any harness and model, sharing the thread's files. Flotilla follows each
-//! one's events and, once every agent started in one turn of the thread has answered, sends the
-//! thread all their answers in one message.
+//! Agents started in a thread's own VM (the `agent` tool): each another conversation of the
+//! server's agents (`crate::server_agents`), its tools running in the thread's VM, sharing the
+//! thread's files (one started before agents ran on the server: a boat conversation in the VM).
+//! Flotilla follows each one's events and, once every agent started in one turn of the thread
+//! has answered, sends the thread all their answers in one message.
 
-use crate::boat::EventsPage;
 use crate::error::{BoatError, Result};
 use crate::event::{RawEvent, encode_cursor, is_terminal_status};
+use crate::server_agents::EventsPage;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ const MAX_ANSWER: usize = 12_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Side {
-    /// The request id (`flotilla agent` printed it).
+    /// The request id (the `agent` tool answered with it).
     pub id: String,
     pub title: String,
     pub provider: String,
@@ -23,10 +24,10 @@ pub struct Side {
     pub task: String,
     /// The thread's turn that asked for it: the agents asked for in one turn answer together.
     pub batch: String,
-    /// Its conversation in the VM, once boat took the prompt.
+    /// Its conversation, once the prompt was taken.
     #[serde(default)]
     pub conversation: Option<String>,
-    /// The prompt boat took for its latest task or follow-up (its turn's `taskId`): what it
+    /// The prompt taken for its latest task or follow-up (its turn's `taskId`): what it
     /// answers is that turn's.
     #[serde(default)]
     pub turn: Option<String>,

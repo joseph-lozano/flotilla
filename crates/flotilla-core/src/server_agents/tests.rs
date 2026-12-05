@@ -1,0 +1,690 @@
+use super::claude::{self, Turn};
+use super::*;
+use serde_json::json;
+
+/// A folder of its own for a test, removed after it.
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new() -> Tmp {
+        let p =
+            std::env::temp_dir().join(format!("flotilla-server-agents-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&p).unwrap();
+        Tmp(p)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A stand-in for boat whose VMs run every command and print nothing.
+fn vm_that_answers() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    static URL: OnceLock<String> = OnceLock::new();
+    URL.get_or_init(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(std::result::Result::ok) {
+                std::thread::spawn(move || {
+                    let mut w = stream.try_clone().unwrap();
+                    let mut r = BufReader::new(stream);
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut len = 0;
+                        loop {
+                            let mut h = String::new();
+                            if r.read_line(&mut h).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            let h = h.trim_end().to_ascii_lowercase();
+                            if h.is_empty() {
+                                break;
+                            }
+                            if let Some(v) = h.strip_prefix("content-length:") {
+                                len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        let mut body = vec![0; len];
+                        let _ = r.read_exact(&mut body);
+                        let out = r#"{"exitCode":0,"stdout":"","stderr":""}"#;
+                        let _ = write!(
+                            w,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
+                            out.len()
+                        );
+                    }
+                });
+            }
+        });
+        url
+    })
+    .clone()
+}
+
+fn agents(dir: &Path) -> Arc<ServerAgents> {
+    let url = vm_that_answers();
+    Arc::new(ServerAgents::new(
+        &dir.join("flotilla.db"),
+        BoatClient::with_base("test-key".into(), &url, &url).unwrap(),
+    ))
+}
+
+#[test]
+fn ids_say_where_a_conversation_lives() {
+    assert!(owns("server-1234"));
+    assert!(owns("server-1234.abcd"));
+    assert!(!owns("6b6d0659-0cd7-4113-b4af-62a5a6db5805"));
+}
+
+#[test]
+fn model_names_as_claude_code_takes_them() {
+    assert_eq!(claude::model_arg("sonnet"), "sonnet");
+    assert_eq!(claude::model_arg("opus-5-5"), "claude-opus-5-5");
+    assert_eq!(claude::model_arg("claude-haiku-5-5"), "claude-haiku-5-5");
+    assert_eq!(
+        claude::model_arg("us.anthropic.claude-opus-5"),
+        "us.anthropic.claude-opus-5"
+    );
+}
+
+#[test]
+fn a_prompt_with_an_image_and_a_file() {
+    let line = claude::user_line(
+        "look",
+        &[
+            Attachment {
+                filename: "a.png".into(),
+                mime_type: "image/png".into(),
+                base64_data: "iVBORw0K".into(),
+            },
+            Attachment {
+                filename: "notes.txt".into(),
+                mime_type: "text/plain".into(),
+                base64_data: "aGk=".into(),
+            },
+        ],
+    );
+    let v: Value = serde_json::from_str(&line).unwrap();
+    let content = v.pointer("/message/content").unwrap().as_array().unwrap();
+    assert_eq!(content[0]["type"], "image");
+    assert_eq!(content[0]["source"]["data"], "iVBORw0K");
+    assert!(content[1]["text"].as_str().unwrap().contains("notes.txt"));
+}
+
+/// What Claude Code prints for a turn with one tool call, as `--output-format stream-json`.
+fn turn_lines() -> Vec<Value> {
+    vec![
+        json!({"type": "system", "subtype": "init", "session_id": "sess-1", "tools": ["Task"]}),
+        json!({"type": "assistant", "session_id": "sess-1", "message": {"id": "msg_1", "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": "Let me look."}]}}),
+        json!({"type": "assistant", "session_id": "sess-1", "message": {"id": "msg_1", "model": "claude-opus-5-5",
+            "content": [{"type": "tool_use", "id": "toolu_1", "name": "mcp__flotilla__vm_bash",
+                "input": {"command": "ls"}}]}}),
+        json!({"type": "user", "session_id": "sess-1", "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "Cargo.toml\nsrc"}], "is_error": false}]}}),
+        json!({"type": "assistant", "session_id": "sess-1", "message": {"id": "msg_2", "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": "Two entries."}]}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "session_id": "sess-1"}),
+    ]
+}
+
+#[test]
+fn a_turn_becomes_boat_shaped_events() {
+    let mut turn = Turn::new("server-c", "server-c.p1");
+    let mut events: HashMap<String, Value> = HashMap::new();
+    let mut answered = None;
+    let mut session = None;
+    for (i, line) in turn_lines().iter().enumerate() {
+        let out = turn.apply(line, 1_000 + i as i64);
+        for e in out.events {
+            events.insert(e["id"].as_str().unwrap().to_string(), e);
+        }
+        answered = answered.or(out.answered);
+        session = session.or(out.session);
+    }
+    assert_eq!(session.as_deref(), Some("sess-1"));
+    assert_eq!(answered, Some(true));
+    let first = &events["msg_1"];
+    assert_eq!(first["type"], "response");
+    assert_eq!(first["taskId"], "server-c.p1");
+    assert_eq!(first["data"]["content"], "Let me look.");
+    let tool = &first["data"]["tools"][0];
+    assert_eq!(tool["use"]["name"], "vm_bash");
+    let inner: Value = serde_json::from_str(tool["result"]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(inner["type"], "bash_output");
+    assert_eq!(inner["command"], "ls");
+    assert_eq!(inner["content"], "Cargo.toml\nsrc");
+    assert_eq!(events["msg_2"]["data"]["content"], "Two entries.");
+
+    // And `normalize` reads them as it reads boat's.
+    let mut raw: Vec<RawEvent> = events.into_values().map(RawEvent::from_value).collect();
+    raw.sort_by_key(|e| e.timestamp);
+    let messages = crate::normalize::normalize("t1", &raw, &[]);
+    let tool = messages.iter().find(|m| m.kind == "tool").unwrap();
+    assert_eq!(tool.tool_name.as_deref(), Some("vm_bash"));
+    assert_eq!(tool.tool_summary.as_deref(), Some("ls"));
+    assert!(!tool.pending);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.text.as_deref() == Some("Two entries."))
+    );
+}
+
+#[test]
+fn a_failed_turn_says_why() {
+    let mut turn = Turn::new("server-c", "server-c.p1");
+    let out = turn.apply(
+        &json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+            "result": "Invalid API key · Please run /login"}),
+        5,
+    );
+    assert_eq!(out.answered, Some(false));
+    assert_eq!(out.events.len(), 1);
+    assert!(
+        out.events[0]["data"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("/login")
+    );
+}
+
+#[test]
+fn events_page_like_boat_and_survive_a_restart() {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: Some("flotilla".into()),
+    };
+    let conv = a.new_conv(vm, "claude-code", false).unwrap();
+    let conv_id = {
+        let mut c = conv.lock().unwrap();
+        for i in 0..5 {
+            let ts = c.stamp();
+            let id = format!("e{i}");
+            c.put(
+                json!({"id": id, "type": "response", "timestamp": ts, "taskId": "p",
+                "data": {"content": format!("reply {i}")}}),
+            );
+        }
+        // A newer version of an event replaces it.
+        let mut e = c.event("e1").unwrap().clone();
+        e["data"]["content"] = json!("reply 1, again");
+        c.put(e);
+        c.id.clone()
+    };
+    let EventsPage::Page {
+        events,
+        has_more,
+        next_cursor,
+        etag,
+    } = a.events_page(&conv_id, None, 3, None).unwrap()
+    else {
+        panic!("a page")
+    };
+    assert_eq!(events.len(), 3);
+    assert!(has_more);
+    assert_eq!(events[1].data["content"], "reply 1, again");
+    assert!(matches!(
+        a.events_page(&conv_id, None, 3, etag.as_deref()).unwrap(),
+        EventsPage::NotModified
+    ));
+    let EventsPage::Page {
+        events, has_more, ..
+    } = a
+        .events_page(&conv_id, next_cursor.as_deref(), 3, None)
+        .unwrap()
+    else {
+        panic!("a page")
+    };
+    assert_eq!(events.len(), 2);
+    assert!(!has_more);
+
+    // Read back from its folder.
+    let again = agents(dir.path());
+    let EventsPage::Page { events, .. } = again.events_page(&conv_id, None, 10, None).unwrap()
+    else {
+        panic!("a page")
+    };
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[1].data["content"], "reply 1, again");
+}
+
+#[test]
+fn a_turn_cut_off_by_a_restart_reads_back_interrupted() {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let conv = a
+        .new_conv(ThreadVm::default(), "claude-code", false)
+        .unwrap();
+    let (conv_id, prompt_id) = {
+        let mut c = conv.lock().unwrap();
+        let ts = c.stamp();
+        let p = format!("{}.p1", c.id);
+        c.put(
+            json!({"id": p, "type": "prompt", "timestamp": ts, "taskId": p,
+            "data": {"prompt": "hi", "status": "running"}}),
+        );
+        (c.id.clone(), p)
+    };
+    let again = agents(dir.path());
+    let run = again.prompt_status(&prompt_id).unwrap();
+    assert_eq!(run.status, "interrupted");
+    assert!(run.done);
+    assert_eq!(run.conversation_id.as_deref(), Some(conv_id.as_str()));
+}
+
+#[test]
+fn no_running_turn_to_steer_or_unknown_conversation() {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let conv = a
+        .new_conv(ThreadVm::default(), "claude-code", false)
+        .unwrap();
+    let id = conv.lock().unwrap().id.clone();
+    assert!(a.steer(&id, "and also").unwrap_err().is("no_running_turn"));
+    assert!(
+        a.events_page("server-nope", None, 10, None)
+            .unwrap_err()
+            .is("conversation_not_found")
+    );
+    assert!(
+        a.events_page("server-../../etc", None, 10, None)
+            .unwrap_err()
+            .is("conversation_not_found")
+    );
+}
+
+#[test]
+fn only_the_agents_that_run_on_the_server_are_offered() {
+    let catalog = json!({
+        "claude-code": {"models": [{"id": "sonnet"}]},
+        "codex": {"models": [{"id": "gpt-6.1-sol"}]},
+        "opencode": {"models": [{"id": "claude-sonnet-5"}]},
+    });
+    let offered = offered(&catalog);
+    assert_eq!(
+        offered.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["claude-code"]
+    );
+}
+
+#[test]
+fn your_skills_go_in_claude_codes_folder_and_change_with_settings() {
+    let dir = Tmp::new();
+    let db = dir.path().join("flotilla.db");
+    let store = crate::store::Store::open(&db).unwrap();
+    let a = Arc::new(ServerAgents::new(&db, BoatClient::new("k".into()).unwrap()));
+    // A skill folder, packed as a client packs it.
+    let pack = |name: &str, body: &str| {
+        let src = dir.path().join(format!("src-{name}"));
+        std::fs::create_dir_all(src.join(name)).unwrap();
+        std::fs::write(src.join(name).join("SKILL.md"), body).unwrap();
+        let out = std::process::Command::new("tar")
+            .args(["-czf", "-", "-C"])
+            .arg(&src)
+            .arg(name)
+            .output()
+            .unwrap();
+        let blob = crate::blobs::Blobs::beside(&db).put(&out.stdout).unwrap();
+        crate::skills::put(
+            &store,
+            crate::skills::UserSkill {
+                name: name.into(),
+                description: String::new(),
+                blob: blob.id,
+                size: out.stdout.len() as u64,
+                folder: src,
+                from: None,
+                from_name: String::new(),
+                added_ms: 0,
+            },
+        )
+        .unwrap();
+    };
+    pack("deploy", "# Deploy");
+    a.put_skills(&store).unwrap();
+    let skills = a.claude_config_dir().join("skills");
+    assert_eq!(
+        std::fs::read_to_string(skills.join("deploy/SKILL.md")).unwrap(),
+        "# Deploy"
+    );
+    // Claude Code's own skill of another name is left alone; one removed in Settings goes.
+    std::fs::create_dir_all(skills.join("mine")).unwrap();
+    crate::skills::remove(&store, "deploy").unwrap();
+    pack("review", "# Review");
+    a.put_skills(&store).unwrap();
+    assert!(!skills.join("deploy").exists());
+    assert!(skills.join("review/SKILL.md").exists());
+    assert!(skills.join("mine").exists());
+}
+
+#[test]
+fn only_the_repos_skills_commands_and_subagents_come_from_the_vm() {
+    use base64::Engine as _;
+    let b = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let listing = [
+        format!(".claude/skills/deploy/SKILL.md\t{}", b("# Deploy")),
+        format!(".claude/commands/ping.md\t{}", b("ping")),
+        format!(".claude/agents/reviewer.md\t{}", b("review")),
+        // Anything else of the repo's, or a way out of the working folder, isn't written.
+        format!(".claude/settings.json\t{}", b("{\"hooks\":{}}")),
+        format!(".claude/skills/../../../../etc/x\t{}", b("no")),
+        format!("/etc/passwd\t{}", b("no")),
+        format!(".claude/skills/./x/SKILL.md\t{}", b("no")),
+        "garbage without a tab".to_string(),
+    ]
+    .join("\n");
+    let files = super::tools::parse_repo_claude_files(&listing);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            ".claude/skills/deploy/SKILL.md",
+            ".claude/commands/ping.md",
+            ".claude/agents/reviewer.md"
+        ]
+    );
+    assert_eq!(files[0].1, b"# Deploy");
+}
+
+/// What an agent's turn may call, for a thread: its tools, and the requests they keep.
+fn session(hand_offs: bool) -> mcp::Session {
+    mcp::Session {
+        vm: ThreadVm {
+            thread_id: "t1".into(),
+            sandbox_id: "bx_1".into(),
+            repo: None,
+        },
+        turn: "server-c.p1".into(),
+        hand_offs,
+    }
+}
+
+/// A `tools/call` as Claude Code sends it, naming its tool call in `_meta`.
+fn call(
+    tools: &tools::Tools,
+    session: &mcp::Session,
+    name: &str,
+    args: Value,
+    use_id: &str,
+) -> (String, bool) {
+    let m = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+        "name": name, "arguments": args, "_meta": {"claudecode/toolUseId": use_id}}});
+    let a = mcp::answer(&m, session, tools).unwrap();
+    (
+        a.pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string(),
+        a.pointer("/result/isError").and_then(Value::as_bool) == Some(true),
+    )
+}
+
+fn with_tools() -> (Tmp, Arc<ServerAgents>, tools::Tools) {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let t = tools::Tools::new(a.boat.clone(), a.db.clone(), a.requests.clone());
+    (dir, a, t)
+}
+
+/// Each hand-off tool, and `ask`, keeps the request it makes (with an id of its own), for the
+/// thread and the turn its token is for, with the call that made it, and answers at once with
+/// what the `flotilla` command printed.
+#[test]
+fn hand_off_tools_make_requests() {
+    use crate::orchestrate::Request;
+    let (_dir, a, tools) = with_tools();
+    let s = session(true);
+    let (said, err) = call(
+        &tools,
+        &s,
+        "delegate",
+        json!({"task": "Add tests\n", "title": "Tests", "agent": "claude-code", "model": "opus"}),
+        "toolu_1",
+    );
+    assert!(!err, "{said}");
+    let (said_agent, _) = call(&tools, &s, "agent", json!({"task": "Review it"}), "toolu_2");
+    let (said_message, _) = call(
+        &tools,
+        &s,
+        "message",
+        json!({"to": "c1", "text": "and the docs"}),
+        "toolu_3",
+    );
+    let (said_cancel, _) = call(&tools, &s, "cancel", json!({"to": "c1"}), "toolu_4");
+    let (said_ask, err) = call(
+        &tools,
+        &s,
+        "ask",
+        json!({"questions": [{"header": "Name", "question": "Which name?",
+            "options": ["alpha  (recommended)", {"label": "beta", "description": "the\nsecond"}],
+            "multiSelect": true}]}),
+        "toolu_5",
+    );
+    assert!(!err, "{said_ask}");
+    let made = a.take_requests();
+    assert_eq!(made.len(), 5);
+    assert!(a.take_requests().is_empty(), "taken once");
+    for (r, call) in made
+        .iter()
+        .zip(["toolu_1", "toolu_2", "toolu_3", "toolu_4", "toolu_5"])
+    {
+        assert_eq!(
+            (r.thread_id.as_str(), r.turn.as_str(), r.call.as_deref()),
+            ("t1", "server-c.p1", Some(call))
+        );
+        assert!(uuid::Uuid::parse_str(r.request.id()).is_ok());
+        assert!(r.at > 0);
+    }
+    let Request::Delegate {
+        id,
+        agent,
+        model,
+        title,
+        task,
+    } = &made[0].request
+    else {
+        panic!("{:?}", made[0])
+    };
+    assert_eq!(
+        (
+            agent.as_str(),
+            model.as_str(),
+            title.as_str(),
+            task.as_str()
+        ),
+        ("claude-code", "opus", "Tests", "Add tests")
+    );
+    assert_eq!(said, crate::orchestrate::started_text("delegate", id));
+    assert!(said.contains("new message starting with [flotilla]"));
+    let Request::Agent {
+        id, agent, task, ..
+    } = &made[1].request
+    else {
+        panic!("{:?}", made[1])
+    };
+    assert_eq!((agent.as_str(), task.as_str()), ("", "Review it"));
+    assert_eq!(said_agent, crate::orchestrate::started_text("agent", id));
+    assert!(matches!(&made[2].request,
+        Request::Message { to, text, .. } if to == "c1" && text == "and the docs"));
+    assert!(said_message.starts_with("Sent to c1."));
+    assert!(matches!(&made[3].request, Request::Cancel { to, .. } if to == "c1"));
+    assert_eq!(said_cancel, "Stopping c1.");
+    let Request::Ask { questions, .. } = &made[4].request else {
+        panic!("{:?}", made[4])
+    };
+    assert_eq!(questions.len(), 1);
+    let q = &questions[0];
+    assert_eq!(
+        (q.header.as_deref(), q.question.as_str(), q.multi),
+        (Some("Name"), "Which name?", true)
+    );
+    assert_eq!(
+        q.options
+            .iter()
+            .map(|o| (o.label.as_str(), o.description.as_deref()))
+            .collect::<Vec<_>>(),
+        [("alpha (recommended)", None), ("beta", Some("the second"))]
+    );
+    assert!(said_ask.contains("End your turn now"));
+}
+
+/// What a request can't be made with is said to the agent at once, and nothing is kept: no
+/// task, an agent that can't run here, questions past the limits.
+#[test]
+fn a_request_that_doesnt_hold_is_refused_at_once() {
+    let (_dir, a, tools) = with_tools();
+    let s = session(true);
+    for (name, args, why) in [
+        ("delegate", json!({"task": "  "}), "task is required"),
+        (
+            "agent",
+            json!({"task": "Review", "agent": "codex"}),
+            "codex can't run on this server yet",
+        ),
+        ("message", json!({"to": "c1"}), "to and text are required"),
+        ("cancel", json!({}), "to is required"),
+        (
+            "ask",
+            json!({"questions": [{"question": "Only one?", "options": ["a"]}]}),
+            "needs 2 to 4 options, not 1",
+        ),
+        ("ask", json!({}), "questions is required"),
+    ] {
+        let (said, err) = call(&tools, &s, name, args, "toolu_1");
+        assert!(err && said.contains(why), "{name}: {said}");
+    }
+    assert!(a.take_requests().is_empty());
+}
+
+/// An agent another one started in the thread's VM does its task itself: it isn't given the
+/// hand-off tools or `ask`, and can't call them.
+#[test]
+fn an_agent_in_the_vm_has_no_hand_off_tools() {
+    let (_dir, a, tools) = with_tools();
+    let names = |hand_offs: bool| -> Vec<String> {
+        let m = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        mcp::answer(&m, &session(hand_offs), &tools).unwrap()["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let all = names(true);
+    for t in ["agent", "delegate", "message", "cancel", "ask", "vm_bash"] {
+        assert!(all.iter().any(|n| n == t), "{t}: {all:?}");
+    }
+    let side = names(false);
+    assert!(side.iter().any(|n| n == "vm_bash"));
+    for t in ["agent", "delegate", "message", "cancel", "ask"] {
+        assert!(!side.iter().any(|n| n == t), "{t}: {side:?}");
+        let (said, err) = call(&tools, &session(false), t, json!({"task": "x"}), "toolu_1");
+        assert!(err && said.contains("no tool called"), "{said}");
+    }
+    assert!(a.take_requests().is_empty());
+}
+
+/// Each request made wakes whoever asked to know (the engine), with its thread.
+#[test]
+fn a_request_wakes_the_engine() {
+    let (_dir, a, tools) = with_tools();
+    let woken = Arc::new(Mutex::new(Vec::new()));
+    let w = woken.clone();
+    a.on_request(move |t| w.lock().unwrap().push(t.to_string()));
+    call(
+        &tools,
+        &session(true),
+        "cancel",
+        json!({"to": "c1"}),
+        "toolu_1",
+    );
+    assert_eq!(*woken.lock().unwrap(), ["t1"]);
+}
+
+/// A turn on the server with the stand-in for Claude Code tests run: it answers, and ends.
+/// An agent started in the VM gets a conversation of its own, kept as one.
+fn wait_done(a: &ServerAgents, prompt_id: &str) -> String {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let run = a.prompt_status(prompt_id).unwrap();
+        if run.done || Instant::now() > until {
+            return run.status;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn tests_run_a_stand_in_for_claude_code() {
+    let dir = Tmp::new();
+    let a = agents(dir.path());
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: None,
+    };
+    let req = PromptRequest {
+        provider: "claude-code",
+        model: "haiku",
+        reasoning_effort: None,
+        fast: false,
+        conversation_id: None,
+        prompt: "Say \"hi\"",
+        attachments: &[],
+    };
+    let main = a.prompt(vm.clone(), &req).unwrap();
+    let side = a.prompt_side(vm, &req).unwrap();
+    assert_ne!(main.conversation_id, side.conversation_id);
+    for r in [&main, &side] {
+        assert_eq!(wait_done(&a, &r.prompt_id), "finished");
+        let EventsPage::Page { events, .. } =
+            a.events_page(&r.conversation_id, None, 50, None).unwrap()
+        else {
+            panic!("a page")
+        };
+        assert!(
+            events
+                .iter()
+                .any(|e| e.data["content"] == "Answered: Say \"hi\""),
+            "{events:?}"
+        );
+    }
+    let side_of = |id: &str| a.conv(id).unwrap().lock().unwrap().meta.side;
+    assert!(!side_of(&main.conversation_id) && side_of(&side.conversation_id));
+}
+
+#[test]
+fn a_skills_shell_commands_never_run_on_the_server() {
+    let dir = Tmp::new();
+    let config = dir.path().join("claude");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.json"), r#"{"model": "sonnet"}"#).unwrap();
+    claude::ensure_settings(&config);
+    let s: Value =
+        serde_json::from_str(&std::fs::read_to_string(config.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(s["disableSkillShellExecution"], true);
+    assert_eq!(s["model"], "sonnet", "what else was there stays");
+}
+
+#[test]
+fn quiet_tool_calls_have_time_to_finish() {
+    let c: Value =
+        serde_json::from_str(&claude::mcp_config("http://127.0.0.1:1/mcp", "t")).unwrap();
+    assert_eq!(c["mcpServers"]["flotilla"]["timeout"], 900_000);
+}

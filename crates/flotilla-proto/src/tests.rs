@@ -318,6 +318,8 @@ fn requests() -> Vec<Request> {
         Request::Set(Setting::BranchPrefix(s("flotilla/"))),
         Request::Set(Setting::SummaryModel(String::new())),
         Request::SetBoatKey(Secret(s("boat_test"))),
+        Request::SetClaudeToken(Some(Secret(s("sk-ant-oat01-test")))),
+        Request::SetClaudeToken(None),
         Request::SetInstructions(s("Use pnpm.")),
         Request::PutSkill {
             skill: Skill {
@@ -657,6 +659,7 @@ fn request_variant(r: &Request) -> usize {
         Request::MakePublic { .. } => 59,
         Request::MakePrivate { .. } => 60,
         Request::SetMachineType { .. } => 61,
+        Request::SetClaudeToken(_) => 62,
     }
 }
 
@@ -944,6 +947,7 @@ pub(crate) fn sample_views() -> Vec<View> {
             }],
             database: s("/tmp/db"),
             boat_key: Some(s("ab12")),
+            claude_token: true,
             doctor: Some(Doctor {
                 checks: vec![
                     Diagnosis {
@@ -994,6 +998,7 @@ pub(crate) fn sample_views() -> Vec<View> {
             projects: vec![],
             database: s("/tmp/db"),
             boat_key: None,
+            claude_token: false,
             doctor: None,
         }),
         View::Thread(Box::new(detail())),
@@ -1258,7 +1263,7 @@ fn back<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt
 
 #[test]
 fn every_message_round_trips_through_json() {
-    covers(&requests(), request_variant, 62);
+    covers(&requests(), request_variant, 63);
     covers(&replies(), reply_variant, 12);
     covers(&sample_views(), view_variant, 9);
     covers(&notes(), note_variant, 16);
@@ -1869,7 +1874,7 @@ fn which_failing_checks_stop_threads() {
         CheckOf::Mcp,
     ];
     assert!(!doctor(others.iter().map(|&c| check(c, Health::Fail)).collect()).stops_threads());
-    for needed in [CheckOf::BoatKey, CheckOf::Database] {
+    for needed in [CheckOf::BoatKey, CheckOf::Agents, CheckOf::Database] {
         assert!(
             doctor(vec![
                 check(CheckOf::Push, Health::Off),

@@ -4,13 +4,11 @@ When an agent needs you to choose or confirm something before it goes on, it ask
 
 ## How agents ask
 
-Every agent is told to ask with the `flotilla ask` command in its VM, rather than in its reply. You don't need to set anything up. To make sure it asks, say so in your prompt, for example *Ask me which database to use before you start.*
+Every agent has a tool for asking you, and is told to use it rather than ask in its reply. You don't need to set anything up. To make sure it asks, say so in your prompt, for example *Ask me which database to use before you start.*
 
 - One ask holds up to 3 questions, each with 2 to 4 options. A question can let you pick several.
 - After asking, the agent ends its turn and waits. Your answer is its next message.
 - If an agent asks more than 3 times in one turn, the extra questions don't show.
-
-Codex's own question tool shows the same way.
 
 ## Answer on the Mac or Linux
 
