@@ -1,11 +1,12 @@
-//! Settings: which server (This Mac, or one it's paired with) and its devices (This Mac's
+//! Settings: which server (This Mac, or one it's paired with) and its clients (This Mac's
 //! only while it lets them in); what the
 //! engine's side found set up (the boat key, GitHub, summaries, Tailscale, the database), with
 //! what to run there; defaults for new threads, projects, skills, the plan link, the data.
-//! A paired Mac never enters a secret: only This Mac takes the boat key here.
+//! A paired Mac never enters a secret: only This Mac takes the boat key and the Claude token
+//! (agents sign in with it) here.
 
-use crate::device::SavedServer;
-use crate::device::{THIS_MACHINE, THIS_MACHINE_LOWER};
+use crate::client::SavedServer;
+use crate::client::{THIS_MACHINE, THIS_MACHINE_LOWER};
 use crate::picker::{PickerEvent, SummaryModelList, ThreadSettingsPicker, summary_model_choices};
 use flotilla_model::lifecycle::IDLE_MINUTE_CHOICES;
 use flotilla_model::setup::short;
@@ -32,6 +33,9 @@ pub const BILLING_URL: &str = "https://boat.dev/dashboard/billing";
 pub enum SettingsEvent {
     /// This Mac's boat key (never sent from a paired Mac).
     SaveKey(String),
+    /// This Mac's Claude token, which agents sign in with: kept, or the one kept removed
+    /// (None). Never sent from a paired Mac.
+    ClaudeToken(Option<String>),
     Appearance(Appearance),
     DefaultsChanged(ThreadSettings),
     /// Save the summary model (empty turns summaries off) and test it.
@@ -63,24 +67,24 @@ pub enum SettingsEvent {
     UseServer,
     /// Forget the server this Mac is paired with (in use or not).
     ForgetServer,
-    /// A code for another device to pair with the server.
-    AddDevice,
-    RevokeDevice(String),
-    /// Name a device: what Devices lists it as.
-    RenameDevice {
+    /// A code for another client to pair with the server.
+    AddClient,
+    RevokeClient(String),
+    /// Name a client: what Clients lists it as.
+    RenameClient {
         id: String,
         name: String,
     },
-    /// This Mac lets other devices connect to it (and over Tailscale), or no longer.
-    LetDevicesIn {
+    /// This Mac lets other clients connect to it (and over Tailscale), or no longer.
+    LetClientsIn {
         on: bool,
         tailscale: bool,
     },
-    /// Banners and the unread count on the app's icon, on this device.
+    /// Banners and the unread count on the app's icon, on this client.
     Notifications(bool),
 }
 
-/// Light or dark: follow macOS, or fix one. Kept on this device (`device.json`).
+/// Light or dark: follow macOS, or fix one. Kept on this client (`client.json`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Appearance {
     #[default]
@@ -119,7 +123,7 @@ impl Appearance {
 /// What Settings shows when it opens.
 pub struct SettingsInit {
     /// Your settings as the server last sent them. None: they haven't come (it can't be
-    /// reached), so only what's kept on this device shows (the server, appearance,
+    /// reached), so only what's kept on this client shows (the server, appearance,
     /// notifications).
     pub settings: Option<flotilla_proto::Settings>,
     pub catalog: Option<Catalog>,
@@ -129,15 +133,15 @@ pub struct SettingsInit {
     pub gh_status: GhStatus,
     /// The skills on this Mac, to offer.
     pub mac_skills: Vec<Skill>,
-    /// The device this Mac is to the server (none: This Mac), for what it added itself.
+    /// The client this Mac is to the server (none: This Mac), for what it added itself.
     pub me: Option<String>,
     /// The server this Mac uses (None: its own engine), and the one it's paired with.
     pub server: Option<SavedServer>,
     pub paired: Option<SavedServer>,
-    /// That server's devices, once they've come.
-    pub devices: Option<flotilla_proto::Devices>,
-    /// On This Mac: whether it lets other devices in, over Tailscale, and how that's going.
-    pub devices_in: (bool, bool, crate::app::DevicesIn),
+    /// That server's clients, once they've come.
+    pub clients: Option<flotilla_proto::Clients>,
+    /// On This Mac: whether it lets other clients in, over Tailscale, and how that's going.
+    pub clients_in: (bool, bool, crate::app::ClientsIn),
     /// Notifications switched on here, and what the computer allows.
     pub notifications: (bool, crate::notify::Permission),
 }
@@ -160,6 +164,8 @@ pub struct SettingsView {
     settings: Option<flotilla_proto::Settings>,
     environments: Vec<Environment>,
     key: Entity<InputState>,
+    /// This Mac's Claude token field, under the Agents check.
+    token: Entity<crate::claude_token::ClaudeTokenField>,
     defaults: Option<Entity<ThreadSettingsPicker>>,
     summary_model: Entity<SelectState<SummaryModelList>>,
     summary_state: SummaryState,
@@ -175,7 +181,7 @@ pub struct SettingsView {
     setup_open: Option<bool>,
     me: Option<String>,
     /// Your instructions for every agent, and what was last saved from here (the field is
-    /// a draft: what another device saves doesn't replace it).
+    /// a draft: what another client saves doesn't replace it).
     instructions: Entity<TextareaState>,
     saved_instructions: String,
     /// Skills being packed and uploaded: their name, and when the one listed was added (0 for
@@ -186,10 +192,10 @@ pub struct SettingsView {
     skills_note: Option<String>,
     server: Option<SavedServer>,
     paired: Option<SavedServer>,
-    devices: Option<flotilla_proto::Devices>,
-    /// Add device was pressed; the code hasn't come yet.
-    adding_device: bool,
-    devices_in: (bool, bool, crate::app::DevicesIn),
+    clients: Option<flotilla_proto::Clients>,
+    /// Add client was pressed; the code hasn't come yet.
+    adding_client: bool,
+    clients_in: (bool, bool, crate::app::ClientsIn),
     notifications: (bool, crate::notify::Permission),
     _subscriptions: Vec<Subscription>,
 }
@@ -209,8 +215,8 @@ impl SettingsView {
             me,
             server,
             paired,
-            devices,
-            devices_in,
+            clients,
+            clients_in,
             notifications,
         } = init;
         let saved = |f: fn(&flotilla_proto::Settings) -> &String| {
@@ -234,11 +240,27 @@ impl SettingsView {
                 .placeholder("Paste a new key to replace it")
                 .masked(true)
         });
-        let mut subs = vec![cx.subscribe_in(&key, window, |this, _, event, _, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save(cx);
-            }
-        })];
+        let token = cx.new(|cx| {
+            crate::claude_token::ClaudeTokenField::new(
+                settings.as_ref().is_some_and(|s| s.claude_token),
+                window,
+                cx,
+            )
+        });
+        let mut subs = vec![
+            cx.subscribe_in(&key, window, |this, _, event, _, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.save(cx);
+                }
+            }),
+            cx.subscribe(&token, |_, _, event, cx| {
+                use crate::claude_token::TokenEvent;
+                cx.emit(SettingsEvent::ClaudeToken(match event {
+                    TokenEvent::Save(t) => Some(t.clone()),
+                    TokenEvent::Remove => None,
+                }));
+            }),
+        ];
         subs.push(
             cx.subscribe_in(&instructions, window, |this, _, event, _, cx| {
                 // As they're written, so a quit with the box still open loses nothing.
@@ -286,6 +308,7 @@ impl SettingsView {
             settings,
             environments,
             key,
+            token,
             defaults: picker,
             summary_model,
             summary_state,
@@ -304,9 +327,9 @@ impl SettingsView {
             skills_note,
             server,
             paired,
-            devices,
-            adding_device: false,
-            devices_in,
+            clients,
+            adding_client: false,
+            clients_in,
             notifications,
             _subscriptions: subs,
         }
@@ -321,7 +344,7 @@ impl SettingsView {
         }
     }
 
-    /// Your settings as the server has them now: from here, another device, or the CLI.
+    /// Your settings as the server has them now: from here, another client, or the CLI.
     /// The fields being written (instructions, branch prefix) keep what's typed, and the
     /// model pickers stay as they are. Opened before they'd come, Settings stays as it was.
     pub fn set_settings(&mut self, settings: flotilla_proto::Settings, cx: &mut Context<Self>) {
@@ -364,6 +387,29 @@ impl SettingsView {
     pub fn skill_failed(&mut self, name: &str, cx: &mut Context<Self>) {
         self.adding.retain(|(n, _)| n != name);
         cx.notify();
+    }
+
+    /// Whether a Claude token is kept on This Mac, as its server says.
+    pub fn set_token_kept(&mut self, kept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.token.update(cx, |t, cx| t.set_kept(kept, window, cx));
+    }
+
+    /// The Claude token was saved or removed (or not).
+    pub fn token_done(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.token.update(cx, |t, cx| t.done(ok, window, cx));
+    }
+
+    /// Dev: the setup checks shown opened.
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn snapshot_open_setup(&mut self, cx: &mut Context<Self>) {
+        self.setup_open = Some(true);
+        cx.notify();
+    }
+
+    /// Dev: the Claude token field.
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn snapshot_token(&self) -> Entity<crate::claude_token::ClaudeTokenField> {
+        self.token.clone()
     }
 
     /// The checks Check again asked for are done.
@@ -446,29 +492,29 @@ impl SettingsView {
         .detach();
     }
 
-    /// This Mac letting other devices in, as it goes.
-    pub fn set_devices_in(
+    /// This Mac letting other clients in, as it goes.
+    pub fn set_clients_in(
         &mut self,
-        state: (bool, bool, crate::app::DevicesIn),
+        state: (bool, bool, crate::app::ClientsIn),
         cx: &mut Context<Self>,
     ) {
-        self.devices_in = state;
+        self.clients_in = state;
         cx.notify();
     }
 
-    /// The server's devices, as they connect, drop, pair and go.
-    pub fn set_devices(
+    /// The server's clients, as they connect, drop, pair and go.
+    pub fn set_clients(
         &mut self,
-        devices: Option<flotilla_proto::Devices>,
+        clients: Option<flotilla_proto::Clients>,
         cx: &mut Context<Self>,
     ) {
-        self.devices = devices;
+        self.clients = clients;
         cx.notify();
     }
 
-    /// The Add device code came (or didn't).
-    pub fn device_added(&mut self, cx: &mut Context<Self>) {
-        self.adding_device = false;
+    /// The Add client code came (or didn't).
+    pub fn client_added(&mut self, cx: &mut Context<Self>) {
+        self.adding_client = false;
         cx.notify();
     }
 
@@ -525,14 +571,14 @@ impl SettingsView {
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     let _ =
-                        this.update(cx, |_, cx| cx.emit(SettingsEvent::RevokeDevice(id.clone())));
+                        this.update(cx, |_, cx| cx.emit(SettingsEvent::RevokeClient(id.clone())));
                     true
                 })
         });
     }
 
-    /// Rename a device, its name filled in.
-    fn open_rename_device(
+    /// Rename a client, its name filled in.
+    fn open_rename_client(
         &mut self,
         id: String,
         name: String,
@@ -548,7 +594,7 @@ impl SettingsView {
                     return;
                 }
                 let _ = this.update(cx, |_, cx| {
-                    cx.emit(SettingsEvent::RenameDevice {
+                    cx.emit(SettingsEvent::RenameClient {
                         id: id.clone(),
                         name,
                     })
@@ -566,12 +612,12 @@ impl SettingsView {
             move |dialog, _, _| {
                 let submit = submit.clone();
                 dialog
-                    .title("Rename device")
+                    .title("Rename client")
                     .width(px(380.))
                     .child(Input::new(&field))
                     .footer(
                         h_flex().justify_end().child(
-                            Button::new("rename-device")
+                            Button::new("rename-client")
                                 .primary()
                                 .label("Rename")
                                 .on_click(move |_, window, cx| submit(window, cx)),
@@ -581,7 +627,7 @@ impl SettingsView {
         );
     }
 
-    /// Which server, and its devices.
+    /// Which server, and its clients.
     fn render_server(&self, cx: &mut Context<Self>) -> (AnyElement, Option<AnyElement>) {
         let theme = cx.theme().clone();
         let heading = |t: &'static str| div().text_sm().font_semibold().child(t);
@@ -662,49 +708,49 @@ impl SettingsView {
             ),
         );
         let add = || {
-            Button::new("add-device")
+            Button::new("add-client")
                 .small()
                 .outline()
                 .icon(IconName::Plus)
-                .label("Add device")
-                .loading(self.adding_device)
+                .label("Add client")
+                .loading(self.adding_client)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.adding_device = true;
-                    cx.emit(SettingsEvent::AddDevice);
+                    this.adding_client = true;
+                    cx.emit(SettingsEvent::AddClient);
                     cx.notify();
                 }))
         };
         let mut list = section();
-        let devices = match &self.server {
+        let clients = match &self.server {
             Some(_) => {
-                let Some(devices) = self.devices.as_ref() else {
+                let Some(clients) = self.clients.as_ref() else {
                     return (server.into_any_element(), None);
                 };
                 list = list.child(
                     h_flex()
-                        .child(div().flex_1().child(heading("Devices")))
+                        .child(div().flex_1().child(heading("Clients")))
                         .child(add()),
                 );
-                devices
+                clients
             }
-            // This Mac: other devices connect only while it lets them.
+            // This Mac: other clients connect only while it lets them.
             None => {
-                let (on, tailscale, state) = self.devices_in.clone();
+                let (on, tailscale, state) = self.clients_in.clone();
                 // Without Tailscale it listens on this Mac alone: no address to give out.
                 let reachable =
-                    matches!(&state, crate::app::DevicesIn::Open(o) if !loopback(&o.url));
+                    matches!(&state, crate::app::ClientsIn::Open(o) if !loopback(&o.url));
                 list = list.child(
                     h_flex()
-                        .child(div().flex_1().child(heading("Devices")))
+                        .child(div().flex_1().child(heading("Clients")))
                         .when(reachable, |el| el.child(add())),
                 );
                 list = list.child(
-                    Switch::new("let-devices-in")
+                    Switch::new("let-clients-in")
                         .small()
-                        .label("Let other devices connect")
+                        .label("Let other clients connect")
                         .checked(on)
                         .on_click(cx.listener(move |_, on: &bool, _, cx| {
-                            cx.emit(SettingsEvent::LetDevicesIn { on: *on, tailscale });
+                            cx.emit(SettingsEvent::LetClientsIn { on: *on, tailscale });
                         })),
                 );
                 if on {
@@ -714,7 +760,7 @@ impl SettingsView {
                             .label("Over Tailscale")
                             .checked(tailscale)
                             .on_click(cx.listener(move |_, tailscale: &bool, _, cx| {
-                                cx.emit(SettingsEvent::LetDevicesIn {
+                                cx.emit(SettingsEvent::LetClientsIn {
                                     on: true,
                                     tailscale: *tailscale,
                                 });
@@ -723,14 +769,14 @@ impl SettingsView {
                     let line =
                         |text: String, color: Hsla| div().text_xs().text_color(color).child(text);
                     list = match &state {
-                        crate::app::DevicesIn::Off => list,
-                        crate::app::DevicesIn::Opening => {
+                        crate::app::ClientsIn::Off => list,
+                        crate::app::ClientsIn::Opening => {
                             list.child(line("Opening…".into(), theme.muted_foreground))
                         }
-                        crate::app::DevicesIn::Failed(e) => {
+                        crate::app::ClientsIn::Failed(e) => {
                             list.child(line(e.clone(), theme.danger))
                         }
-                        crate::app::DevicesIn::Open(o) if !loopback(&o.url) => list.child(
+                        crate::app::ClientsIn::Open(o) if !loopback(&o.url) => list.child(
                             div()
                                 .text_xs()
                                 .font_family(theme.mono_font_family.clone())
@@ -738,13 +784,13 @@ impl SettingsView {
                                 .child(o.url.clone()),
                         ),
                         // Tailscale asked for but not forwarding: why.
-                        crate::app::DevicesIn::Open(o) if o.tailscale.is_some() => {
+                        crate::app::ClientsIn::Open(o) if o.tailscale.is_some() => {
                             list.child(line(
                                 format!("Tailscale: {}", o.tailscale.clone().unwrap_or_default()),
                                 theme.warning,
                             ))
                         }
-                        crate::app::DevicesIn::Open(_) => list.child(line(
+                        crate::app::ClientsIn::Open(_) => list.child(line(
                             format!(
                                 "Only {THIS_MACHINE_LOWER} can connect until Over Tailscale is on."
                             ),
@@ -752,20 +798,20 @@ impl SettingsView {
                         )),
                     };
                 }
-                match self.devices.as_ref().filter(|_| on) {
+                match self.clients.as_ref().filter(|_| on) {
                     Some(d) => d,
                     None => return (server.into_any_element(), Some(list.into_any_element())),
                 }
             }
         };
-        let this_device = self
+        let this_client = self
             .server
             .as_ref()
-            .map(|s| s.device.clone())
+            .map(|s| s.client.clone())
             .unwrap_or_default();
         let now = flotilla_model::util::now_ms();
-        for d in &devices.devices {
-            let mine = !this_device.is_empty() && d.id == this_device;
+        for d in &clients.clients {
+            let mine = !this_client.is_empty() && d.id == this_client;
             let (status, color) = if d.connected {
                 ("Connected".to_string(), theme.success)
             } else {
@@ -774,16 +820,16 @@ impl SettingsView {
                     theme.muted_foreground,
                 )
             };
-            let agent = d.scope == flotilla_proto::Scope::Agent;
-            let icon = if agent {
+            let assistant = d.scope == flotilla_proto::Scope::Assistant;
+            let icon = if assistant {
                 IconName::Bot
             } else if matches!(d.platform.as_str(), "ios" | "android") {
                 IconName::Smartphone
             } else {
                 IconName::Laptop
             };
-            let kind = if agent {
-                "Agent"
+            let kind = if assistant {
+                "Assistant"
             } else {
                 platform_name(&d.platform)
             };
@@ -815,7 +861,7 @@ impl SettingsView {
                                                 .flex_none()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child("This device"),
+                                                .child("This client"),
                                         )
                                     }),
                             )
@@ -837,7 +883,7 @@ impl SettingsView {
                             .ghost()
                             .label("Rename")
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_rename_device(
+                                this.open_rename_client(
                                     rename_id.clone(),
                                     rename_name.clone(),
                                     window,
@@ -974,7 +1020,8 @@ impl SettingsView {
     }
 
     /// What the engine's side found, with what to run there; This Mac's boat key field under
-    /// its check (a paired Mac has none: the server's own setup sets it).
+    /// its check, and its Claude token's under Agents (a paired Mac has neither: the server's
+    /// own setup sets them).
     fn render_setup(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let remote = self.server.is_some();
@@ -1078,13 +1125,25 @@ impl SettingsView {
                     .child("Checking…"),
             );
             if !remote {
-                section = section.child(key_row(key_field(), &theme));
+                section = section
+                    .child(field_row(CheckOf::BoatKey, key_field(), &theme))
+                    .child(field_row(
+                        CheckOf::Agents,
+                        self.token.clone().into_any_element(),
+                        &theme,
+                    ));
             }
             return section.into_any_element();
         };
         let key_field: &dyn Fn() -> AnyElement = &key_field;
+        let token_field = || self.token.clone().into_any_element();
+        let token_field: &dyn Fn() -> AnyElement = &token_field;
+        let fields = (!remote).then_some(Fields {
+            key: key_field,
+            token: token_field,
+        });
         section
-            .children(check_rows(doctor, (!remote).then_some(key_field), &theme))
+            .children(check_rows(doctor, fields, &theme))
             .into_any_element()
     }
 
@@ -1179,7 +1238,12 @@ impl SettingsView {
             let this = this.clone();
             alert
                 .title("Rebuild from boat?")
-                .description("Downloads every thread again. The old database is kept as a backup.")
+                .description(
+                    "Lists your threads again from their VMs on boat, each with its agent's \
+                     history from this server. Projects, settings, threads whose VM is gone and \
+                     history from before 0.2.0 don't come back: they stay in the old database, \
+                     kept as a backup.",
+                )
                 .confirm()
                 .ok_text("Rebuild")
                 .ok_variant(ButtonVariant::Danger)
@@ -1211,10 +1275,10 @@ impl Render for SettingsView {
                 .pr_2()
         };
         let Some(settings) = &self.settings else {
-            let (server, devices) = self.render_server(cx);
+            let (server, clients) = self.render_server(cx);
             return scroll()
                 .child(server)
-                .children(devices)
+                .children(clients)
                 .child(self.render_appearance(cx))
                 .child(self.render_notifications(cx));
         };
@@ -1332,11 +1396,11 @@ impl Render for SettingsView {
                 ),
         );
 
-        let (server, devices) = self.render_server(cx);
+        let (server, clients) = self.render_server(cx);
         // Taller than a small window: the content scrolls inside the dialog.
         scroll()
             .child(server)
-            .children(devices)
+            .children(clients)
             .child(self.render_setup(cx))
             .child(projects_section)
             .child(self.render_appearance(cx))
@@ -1756,12 +1820,31 @@ fn loopback(url: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// This Mac's own fields for its secrets, under the checks of them.
+pub(crate) struct Fields<'a> {
+    /// The boat key's, under its check.
+    pub key: &'a dyn Fn() -> AnyElement,
+    /// The Claude token's, under Agents.
+    pub token: &'a dyn Fn() -> AnyElement,
+}
+
+impl Fields<'_> {
+    fn under(&self, check: CheckOf) -> Option<AnyElement> {
+        match check {
+            CheckOf::BoatKey => Some((self.key)()),
+            CheckOf::Agents => Some((self.token)()),
+            _ => None,
+        }
+    }
+}
+
 /// What the checks found, as Settings shows them opened: each check, what it says and the
-/// commands that fix it, with Copy. `key` is This Mac's boat key field: under the key's check, or
-/// in a row of its own when the checks didn't look at the key (offline).
+/// commands that fix it, with Copy. `fields` are This Mac's (the boat key's and the Claude
+/// token's): each under its check, or in a row of its own when the checks didn't look at it
+/// (offline).
 pub(crate) fn check_rows(
     doctor: &Doctor,
-    key: Option<&dyn Fn() -> AnyElement>,
+    fields: Option<Fields>,
     theme: &Theme,
 ) -> Vec<AnyElement> {
     let mut rows = vec![];
@@ -1825,23 +1908,25 @@ pub(crate) fn check_rows(
                     ),
             );
         }
-        if c.check == CheckOf::BoatKey
-            && let Some(key) = key
-        {
-            row = row.child(key());
+        if let Some(field) = fields.as_ref().and_then(|f| f.under(c.check)) {
+            row = row.child(field);
         }
         rows.push(row.into_any_element());
     }
-    if let Some(key) = key
-        && !doctor.checks.iter().any(|c| c.check == CheckOf::BoatKey)
-    {
-        rows.push(key_row(key(), theme));
+    if let Some(fields) = &fields {
+        for check in [CheckOf::BoatKey, CheckOf::Agents] {
+            if !doctor.checks.iter().any(|c| c.check == check)
+                && let Some(field) = fields.under(check)
+            {
+                rows.push(field_row(check, field, theme));
+            }
+        }
     }
     rows
 }
 
-/// The boat key's field with no check of the key to sit under: its own row, named.
-fn key_row(field: AnyElement, theme: &Theme) -> AnyElement {
+/// A field with no check to sit under: its own row, named as the check is.
+fn field_row(check: CheckOf, field: AnyElement, theme: &Theme) -> AnyElement {
     v_flex()
         .gap_1()
         .child(
@@ -1854,12 +1939,7 @@ fn key_row(field: AnyElement, theme: &Theme) -> AnyElement {
                             .text_color(theme.muted_foreground),
                     ),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_medium()
-                        .child(CheckOf::BoatKey.label()),
-                ),
+                .child(div().text_sm().font_medium().child(check.label())),
         )
         .child(field)
         .into_any_element()

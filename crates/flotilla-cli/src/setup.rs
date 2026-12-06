@@ -1,10 +1,12 @@
-//! `flotilla setup` and `flotilla doctor`, run on the machine that serves Flotilla. Clients
-//! never enter secrets: the boat key, GitHub's sign-in and the summarizer's Claude token are set
-//! up here, and every client's Settings shows what `doctor` finds, with what to run here.
+//! `flotilla setup` and `flotilla doctor`, run on the machine that serves Flotilla. Paired
+//! clients never enter secrets: the boat key, GitHub's sign-in and the Claude token agents sign
+//! in with are set up here, and every client's Settings shows what `doctor` finds, with what to
+//! run here.
 //!
 //! `setup` walks through the boat key (pasted, or `--boat-key-file`, or `BOAT_API_KEY`; checked,
-//! then kept), `gh auth login`, `claude setup-token` (`--claude-token-file`, or
-//! `CLAUDE_CODE_OAUTH_TOKEN`), Tailscale Serve (`--tailscale-serve`), notifications to phones
+//! then kept), `gh auth login`, the Claude token for agents (`claude setup-token` run here and
+//! its token pasted, or `--claude-token-file`, or `CLAUDE_CODE_OAUTH_TOKEN`; checked, then kept),
+//! titles and previews (with that token), Tailscale Serve (`--tailscale-serve`), notifications to phones
 //! (`--apns-key`, or the push relay: `--push-relay`, `--no-push-relay`), offers remote MCP (off
 //! unless it's asked for: `--mcp`, `--mcp-funnel`), then prints a pairing link. Without a terminal, or with `--non-interactive`, it asks nothing: what it isn't given
 //! it checks as it is, and says what to run.
@@ -88,24 +90,33 @@ pub fn setup(o: Options) -> Result<(), String> {
     }
 
     println!();
-    println!("3. Titles and previews (claude)");
+    println!("3. Agents (Claude Code)");
+    if o.skip_claude {
+        println!("   Skipped.");
+    } else {
+        let given = claude_token_given(&o)?;
+        agents(given, &secrets::store(), &System, &ask);
+    }
+
+    println!();
+    println!("4. Titles and previews");
     let model = flotilla_core::summarize::configured_model(&store).unwrap_or_default();
     if o.skip_claude {
         println!("   Skipped.");
     } else {
-        claude(&o, &ask, &model);
+        titles(&System, &ask, &model);
     }
 
     println!();
-    println!("4. Tailscale");
+    println!("5. Tailscale");
     let name = tailscale(&o, &ask, &store);
 
     println!();
-    println!("5. Notifications to phones");
+    println!("6. Notifications to phones");
     push(&o, &store)?;
 
     println!();
-    println!("6. Remote MCP (optional)");
+    println!("7. Remote MCP (optional)");
     remote_mcp(&o, &ask, &store)?;
 
     // Pairing links give this out until `flotilla serve` says where it is.
@@ -317,60 +328,134 @@ fn github(ask: &Asker) {
     }
 }
 
-/// Summaries: a token given now (checked, then kept), else what's there; `claude setup-token`
-/// run here if that doesn't work.
-fn claude(o: &Options, ask: &Asker, model: &str) {
-    if model.is_empty() {
-        println!("   Off in Settings: nothing to set up.");
-        return;
-    }
-    let given = match &o.claude_token_file {
-        Some(f) => match secrets::read_file(f, Name::ClaudeToken) {
-            Ok(t) => Some(t),
-            Err(e) => {
-                println!("   ✗ {e}");
-                return;
-            }
-        },
+/// The Claude token given now: `--claude-token-file`, else `CLAUDE_CODE_OAUTH_TOKEN`.
+fn claude_token_given(o: &Options) -> Result<Option<(String, Source)>, String> {
+    Ok(match &o.claude_token_file {
+        Some(f) => Some((
+            secrets::read_file(f, Name::ClaudeToken).map_err(|e| e.to_string())?,
+            Source::File(f.clone()),
+        )),
         None => std::env::var(Name::ClaudeToken.env())
             .ok()
             .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty()),
-    };
-    if let Some(token) = given {
-        keep_claude_token(&token, model);
-        return;
-    }
-    let d = doctor::claude(&System, model);
-    say(&d);
-    if d.health != Health::Fail || !ask.on || flotilla_core::summarize::find_claude().is_none() {
-        return;
-    }
-    if !ask.yes("   Make a token with `claude setup-token` now?", true) {
-        return;
-    }
-    if !run_here("claude setup-token") {
-        return;
-    }
-    match ask.secret("   Paste the token it printed (it isn't shown): ") {
-        Ok(t) if !t.is_empty() => keep_claude_token(&t, model),
-        _ => println!("   Nothing pasted: summaries stay as they are."),
-    }
+            .filter(|t| !t.is_empty())
+            .map(|t| (t, Source::Env(Name::ClaudeToken.env()))),
+    })
 }
 
-fn keep_claude_token(token: &str, model: &str) {
-    match flotilla_core::summarize::Summarizer::with_token(model, Some(token.to_string()))
-        .and_then(|s| s.test())
-    {
-        Ok(()) => match secrets::set_claude_token(token) {
-            Ok(()) => println!(
-                "   ✓ Summaries work with {model}. The token is kept in {}.",
-                secrets::store().kept_in(Name::ClaudeToken)
-            ),
-            Err(e) => println!("   ✗ Couldn't keep the token: {e}"),
-        },
-        Err(e) => println!("   ✗ Summaries fail with that token: {e}"),
+/// Agents: the Claude token they sign in with (they can't without one). A token given now is
+/// checked, then kept; else the one kept, if it works and you keep it; else `claude
+/// setup-token` runs here and the token it prints is pasted, checked and kept. Whether agents
+/// can run with what's kept now.
+fn agents(
+    given: Option<(String, Source)>,
+    store: &secrets::SecretStore,
+    probe: &dyn doctor::Probe,
+    term: &dyn Terminal,
+) -> bool {
+    if !probe.claude_found() {
+        term.say(&said(&doctor::agents(probe, false)));
+        return false;
     }
+    let kept = match store.kept(Name::ClaudeToken) {
+        Ok(k) => k,
+        Err(e) => {
+            term.say(&format!("   ✗ {e}"));
+            None
+        }
+    };
+    // One kept that you'd rather replace stays until another is kept.
+    let mut old = None;
+    let mut candidate = match (given, kept) {
+        (Some(g), _) => Some(g),
+        (None, Some((t, source))) => {
+            if !term.asks()
+                || term.yes(
+                    &format!("   A Claude token is kept in {source}. Keep it?"),
+                    true,
+                )
+            {
+                Some((t, source))
+            } else {
+                old = Some(source);
+                None
+            }
+        }
+        (None, None) => None,
+    };
+    // `claude setup-token` ran: a token that didn't work is pasted again, not made again.
+    let mut made = false;
+    for _ in 0..3 {
+        let (token, source) = match candidate.take() {
+            Some(c) => c,
+            None if term.asks() => {
+                if !made {
+                    term.say(
+                        "   Agents on this server sign in to Claude with a token from `claude setup-token`.",
+                    );
+                    if !term.yes("   Make one with `claude setup-token` now?", true) {
+                        break;
+                    }
+                    if !term.run(doctor::CLAUDE_SETUP_TOKEN) {
+                        break;
+                    }
+                    made = true;
+                }
+                let token = match term.secret("   Paste the token it printed (it isn't shown): ") {
+                    Ok(t) => t,
+                    Err(_) => break,
+                };
+                if token.is_empty() {
+                    continue;
+                }
+                (token, Source::Pasted)
+            }
+            None => break,
+        };
+        let d = doctor::claude_token(probe, &token, &source);
+        term.say(&said(&d));
+        if d.health == Health::Fail {
+            if term.asks() && !matches!(source, Source::File(_)) {
+                continue;
+            }
+            return false;
+        }
+        if matches!(source, Source::Keychain(_) | Source::Dir(_)) {
+            return true;
+        }
+        return match store.set(Name::ClaudeToken, &token) {
+            Ok(at) => {
+                term.say(&format!("   Kept in {at}."));
+                true
+            }
+            Err(e) => {
+                term.say(&format!("   ✗ Couldn't keep the token: {e}"));
+                false
+            }
+        };
+    }
+    if let Some(source) = old {
+        term.say(&format!("   The token kept in {source} stays."));
+        return false;
+    }
+    term.say(&format!(
+        "   ✗ No Claude token: agents can't run. Run `{}`, then run `flotilla setup` again \
+         and paste the token, or pass it in a file only you can read with {}, or set {}.",
+        doctor::CLAUDE_SETUP_TOKEN,
+        Name::ClaudeToken.flag(),
+        Name::ClaudeToken.env()
+    ));
+    false
+}
+
+/// Titles and previews: with the Claude token agents use, once there is one (or the CLI's own
+/// sign-in). Nothing to set up of their own.
+fn titles(probe: &dyn doctor::Probe, term: &dyn Terminal, model: &str) {
+    if model.is_empty() {
+        term.say("   Off in Settings.");
+        return;
+    }
+    term.say(&said(&doctor::claude(probe, model)));
 }
 
 /// Whether to forward the tailnet's HTTPS to the server: this machine's tailnet name when it
@@ -494,8 +579,8 @@ fn remote_mcp(o: &Options, ask: &Asker, store: &Store) -> Result<(), String> {
             say(&doctor::remote_mcp(&System, Some(s), &at));
             if kept.as_ref() != Some(s) {
                 println!(
-                    "       Agent devices only: `{}` makes one, or an assistant signs in with a pairing code.",
-                    o.paths.command("pair --agent --token")
+                    "       Assistants only: `{}` makes one, or an assistant signs in with a pairing code.",
+                    o.paths.command("pair --assistant --token")
                 );
             }
         }
@@ -528,16 +613,22 @@ pub fn doctor(db: &Path) -> Result<bool, String> {
 }
 
 fn say(d: &Diagnosis) {
+    println!("{}", said(d));
+}
+
+/// A check as setup says it: a line, and the commands that fix it under it.
+fn said(d: &Diagnosis) -> String {
     let mark = match d.health {
         Health::Ok => "✓",
         Health::Warn => "!",
         Health::Fail => "✗",
         Health::Off => "-",
     };
-    println!("   {mark} {}", d.says);
+    let mut out = format!("   {mark} {}", d.says);
     for f in &d.fix {
-        println!("       {f}");
+        out += &format!("\n       {f}");
     }
+    out
 }
 
 /// Run a command line here, on this terminal; whether it worked.
@@ -553,6 +644,36 @@ fn run_here(line: &str) -> bool {
             println!("   ✗ Couldn't run {program}: {e}");
             false
         }
+    }
+}
+
+/// What setup asks and runs on the terminal: [`Asker`] on the real one, a stand-in in tests.
+trait Terminal {
+    /// Whether there's someone to ask.
+    fn asks(&self) -> bool;
+    fn yes(&self, question: &str, default: bool) -> bool;
+    /// A line typed without it showing.
+    fn secret(&self, prompt: &str) -> Result<String, String>;
+    /// Run a command line here, on this terminal; whether it worked.
+    fn run(&self, line: &str) -> bool;
+    fn say(&self, text: &str);
+}
+
+impl Terminal for Asker {
+    fn asks(&self) -> bool {
+        self.on
+    }
+    fn yes(&self, question: &str, default: bool) -> bool {
+        Asker::yes(self, question, default)
+    }
+    fn secret(&self, prompt: &str) -> Result<String, String> {
+        Asker::secret(self, prompt)
+    }
+    fn run(&self, line: &str) -> bool {
+        run_here(line)
+    }
+    fn say(&self, text: &str) {
+        println!("{text}");
     }
 }
 
@@ -756,5 +877,264 @@ mod tests {
             start_command(&elsewhere, true),
             "flotilla service install --data-dir /srv/fl --secrets-dir /srv/private (or flotilla serve --data-dir /srv/fl --secrets-dir /srv/private)"
         );
+    }
+
+    /// A terminal that answers from a script and keeps what setup said and ran.
+    struct FakeTerm {
+        asks: bool,
+        /// Answers to yes/no questions, in order.
+        yes: std::cell::RefCell<Vec<bool>>,
+        /// What's pasted, in order.
+        pasted: std::cell::RefCell<Vec<String>>,
+        /// Whether a command run works.
+        runs: bool,
+        out: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl FakeTerm {
+        fn new(asks: bool, yes: &[bool], pasted: &[&str]) -> FakeTerm {
+            FakeTerm {
+                asks,
+                yes: std::cell::RefCell::new(yes.to_vec()),
+                pasted: std::cell::RefCell::new(pasted.iter().map(|p| p.to_string()).collect()),
+                runs: true,
+                out: Default::default(),
+            }
+        }
+
+        fn said(&self) -> String {
+            self.out.borrow().join("\n")
+        }
+    }
+
+    impl Terminal for FakeTerm {
+        fn asks(&self) -> bool {
+            self.asks
+        }
+        fn yes(&self, question: &str, _: bool) -> bool {
+            assert!(self.asks, "asked with no one to ask: {question}");
+            self.out.borrow_mut().push(format!("? {question}"));
+            let mut yes = self.yes.borrow_mut();
+            assert!(!yes.is_empty(), "not expected: {question}");
+            yes.remove(0)
+        }
+        fn secret(&self, prompt: &str) -> Result<String, String> {
+            self.out.borrow_mut().push(format!("? {prompt}"));
+            let mut pasted = self.pasted.borrow_mut();
+            assert!(!pasted.is_empty(), "not expected: {prompt}");
+            Ok(pasted.remove(0))
+        }
+        fn run(&self, line: &str) -> bool {
+            self.out.borrow_mut().push(format!("$ {line}"));
+            self.runs
+        }
+        fn say(&self, text: &str) {
+            self.out.borrow_mut().push(text.to_string());
+        }
+    }
+
+    /// Claude Code installed (or not), signing in with only the tokens it's told work.
+    struct FakeClaude {
+        installed: bool,
+        works: Vec<&'static str>,
+        tried: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl FakeClaude {
+        fn new(works: &[&'static str]) -> FakeClaude {
+            FakeClaude {
+                installed: true,
+                works: works.to_vec(),
+                tried: Default::default(),
+            }
+        }
+    }
+
+    impl doctor::Probe for FakeClaude {
+        fn boat_key(&self) -> Result<Option<(String, Source)>, String> {
+            unimplemented!()
+        }
+        fn boat_me(&self, _: &str) -> Result<(), doctor::Refusal> {
+            unimplemented!()
+        }
+        fn boat_keys(&self, _: &str) -> Result<serde_json::Value, doctor::Refusal> {
+            unimplemented!()
+        }
+        fn gh(&self) -> flotilla_core::github::GhStatus {
+            unimplemented!()
+        }
+        fn github_token(&self) -> Result<String, String> {
+            unimplemented!()
+        }
+        fn github_user(
+            &self,
+            _: &str,
+        ) -> Result<flotilla_core::github::TokenUser, flotilla_core::github::TokenError> {
+            unimplemented!()
+        }
+        fn github_env(&self) -> Option<&'static str> {
+            unimplemented!()
+        }
+        fn claude_token(&self) -> Result<Option<(String, Source)>, String> {
+            Ok(None)
+        }
+        fn claude_found(&self) -> bool {
+            self.installed
+        }
+        fn agents(&self, token: &str) -> Result<(), doctor::ClaudeError> {
+            self.tried.borrow_mut().push(token.to_string());
+            if self.works.contains(&token) {
+                Ok(())
+            } else {
+                Err(doctor::ClaudeError::Failed(
+                    "`claude` failed: Invalid bearer token".into(),
+                ))
+            }
+        }
+        fn summaries(&self, _: &str) -> Result<(), doctor::ClaudeError> {
+            Ok(())
+        }
+        fn tailscale(&self) -> Result<flotilla_core::tailscale::Status, String> {
+            unimplemented!()
+        }
+        fn port_use(&self, _: u16) -> Result<flotilla_core::tailscale::Use, String> {
+            unimplemented!()
+        }
+        fn vms(&self, _: &str) -> Result<Vec<flotilla_core::boat::Sandbox>, String> {
+            unimplemented!()
+        }
+    }
+
+    /// A secrets folder of its own, and nothing from the environment.
+    fn scratch_secrets() -> (secrets::SecretStore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("flotilla-setup-{}", uuid::Uuid::new_v4()));
+        let mut store = secrets::SecretStore::default().with_env(&[]);
+        store.backing = secrets::Backing::Dir(dir.join("secrets"));
+        (store, dir)
+    }
+
+    fn kept(store: &secrets::SecretStore) -> Option<String> {
+        store.get(Name::ClaudeToken).unwrap().map(|(t, _)| t)
+    }
+
+    /// With no token, setup always offers `claude setup-token` for agents, runs it here, and
+    /// keeps the token pasted once it works (asking again for one that doesn't).
+    #[test]
+    fn setup_offers_claude_setup_token_for_agents() {
+        let (store, dir) = scratch_secrets();
+        let claude = FakeClaude::new(&["sk-ant-oat01-good"]);
+        let term = FakeTerm::new(
+            true,
+            &[true],
+            &["sk-ant-oat01-bad", "", "sk-ant-oat01-good"],
+        );
+        assert!(agents(None, &store, &claude, &term));
+        let said = term.said();
+        assert!(said.contains("$ claude setup-token"), "{said}");
+        assert!(said.contains("✗ Agents can't sign in"), "{said}");
+        assert!(
+            said.contains("✓ Ready · Claude token from what you pasted"),
+            "{said}"
+        );
+        assert!(said.contains("Kept in "), "{said}");
+        // Never the token itself.
+        assert!(!said.contains("oat01"), "{said}");
+        // The empty paste wasn't tried.
+        assert_eq!(
+            *claude.tried.borrow(),
+            ["sk-ant-oat01-bad", "sk-ant-oat01-good"]
+        );
+        assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-good"));
+
+        // Run again: the one kept, kept, without making another.
+        let term = FakeTerm::new(true, &[true], &[]);
+        assert!(agents(None, &store, &claude, &term));
+        assert!(
+            !term.said().contains("$ claude setup-token"),
+            "{}",
+            term.said()
+        );
+
+        // Or replaced with a new one.
+        let claude = FakeClaude::new(&["sk-ant-oat01-good", "sk-ant-oat01-new"]);
+        let term = FakeTerm::new(true, &[false, true], &["sk-ant-oat01-new"]);
+        assert!(agents(None, &store, &claude, &term));
+        assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-new"));
+        // Not made after all: the old one stays.
+        let term = FakeTerm::new(true, &[false, false], &[]);
+        assert!(!agents(None, &store, &claude, &term));
+        assert!(term.said().contains("stays"), "{}", term.said());
+        assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-new"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A token given (`--claude-token-file`, `CLAUDE_CODE_OAUTH_TOKEN`) is checked, then kept,
+    /// asking nothing; without one and no one to ask, setup says what to run.
+    #[test]
+    fn setup_keeps_a_token_given_and_says_what_to_run_without_one() {
+        let (store, dir) = scratch_secrets();
+        let claude = FakeClaude::new(&["sk-ant-oat01-file"]);
+        let file = dir.join("claude-token");
+        let term = FakeTerm::new(false, &[], &[]);
+        let given = Some((s("sk-ant-oat01-file"), Source::File(file.clone())));
+        assert!(agents(given, &store, &claude, &term));
+        assert!(
+            term.said().contains("✓ Ready · Claude token from"),
+            "{}",
+            term.said()
+        );
+        assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-file"));
+
+        // One that doesn't work isn't kept, even on a terminal: the file is what was asked for.
+        let term = FakeTerm::new(true, &[], &[]);
+        let given = Some((s("sk-ant-oat01-stale"), Source::File(file)));
+        assert!(!agents(given, &store, &claude, &term));
+        assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-file"));
+
+        // Nothing given or kept, no one to ask: what to run.
+        let (empty, dir2) = scratch_secrets();
+        let term = FakeTerm::new(false, &[], &[]);
+        assert!(!agents(None, &empty, &claude, &term));
+        let said = term.said();
+        assert!(
+            said.contains("No Claude token: agents can't run")
+                && said.contains("claude setup-token")
+                && said.contains("--claude-token-file"),
+            "{said}"
+        );
+        assert_eq!(kept(&empty), None);
+
+        // No claude: install it first, and nothing's asked.
+        let mut claude = FakeClaude::new(&[]);
+        claude.installed = false;
+        let term = FakeTerm::new(true, &[], &[]);
+        assert!(!agents(None, &empty, &claude, &term));
+        assert!(
+            term.said().contains(doctor::CLAUDE_INSTALL),
+            "{}",
+            term.said()
+        );
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(dir2).ok();
+    }
+
+    /// Titles and previews use the agents' token: nothing to set up of their own.
+    #[test]
+    fn titles_just_check() {
+        let claude = FakeClaude::new(&[]);
+        let term = FakeTerm::new(true, &[], &[]);
+        titles(&claude, &term, "");
+        assert_eq!(term.said(), "   Off in Settings.");
+        let term = FakeTerm::new(true, &[], &[]);
+        titles(&claude, &term, "claude-haiku-5-5");
+        assert!(
+            term.said().starts_with("   ✓ Work with claude-haiku-5-5"),
+            "{}",
+            term.said()
+        );
+    }
+
+    fn s(v: &str) -> String {
+        v.to_string()
     }
 }

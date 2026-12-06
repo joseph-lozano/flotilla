@@ -265,15 +265,15 @@ fn drop_pairs(text: &[char], mark: &[char]) -> Vec<char> {
         .collect()
 }
 
-/// Hide secrets before anything is logged or shown: boat API keys (`boat_…`), device tokens
-/// (`fdt_…`), Claude tokens (`sk-ant-…`), GitHub tokens (`ghp_…`, `gho_…`, `github_pat_…`…),
+/// Hide secrets before anything is logged or shown: boat API keys (`boat_…`), client tokens
+/// (`fct_…`), Claude tokens (`sk-ant-…`), GitHub tokens (`ghp_…`, `gho_…`, `github_pat_…`…),
 /// whatever follows `Bearer ` (an `Authorization` header), and preview tokens and tickets in
 /// URLs (`_token=…`, `ticket=…`).
 pub fn redact(s: &str) -> String {
     // (marker, the secret's characters run to the first that isn't a key's, shortest to hide)
     const MARKERS: &[(&str, bool, usize)] = &[
         ("boat_", true, 8),
-        ("fdt_", true, 8),
+        (crate::clients::TOKEN_PREFIX, true, 8),
         ("sk-ant-", true, 8),
         ("ghp_", true, 8),
         ("gho_", true, 8),
@@ -392,10 +392,10 @@ mod tests {
             "boat api-key create Flotilla --actions sandbox.create"
         );
         assert_eq!(
-            redact("authorization: bearer fdt_0123456789abcdef_AAAA"),
+            redact("authorization: bearer fct_0123456789abcdef_AAAA"),
             "authorization: bearer …"
         );
-        assert_eq!(redact("token fdt_0123456789abcdef_AbC-x_9."), "token fdt_…");
+        assert_eq!(redact("token fct_0123456789abcdef_AbC-x_9."), "token fct_…");
         assert_eq!(
             redact("/v1/ws?ticket=abc123&proto=1"),
             "/v1/ws?ticket=…&proto=1"

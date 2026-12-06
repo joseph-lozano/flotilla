@@ -318,6 +318,8 @@ fn requests() -> Vec<Request> {
         Request::Set(Setting::BranchPrefix(s("flotilla/"))),
         Request::Set(Setting::SummaryModel(String::new())),
         Request::SetBoatKey(Secret(s("boat_test"))),
+        Request::SetClaudeToken(Some(Secret(s("sk-ant-oat01-test")))),
+        Request::SetClaudeToken(None),
         Request::SetInstructions(s("Use pnpm.")),
         Request::PutSkill {
             skill: Skill {
@@ -335,9 +337,9 @@ fn requests() -> Vec<Request> {
             ttl_secs: Some(600),
         },
         Request::PairCode { ttl_secs: None },
-        Request::RevokeDevice(s("0123456789abcdef")),
-        Request::RenameDevice {
-            device: s("0123456789abcdef"),
+        Request::RevokeClient(s("0123456789abcdef")),
+        Request::RenameClient {
+            client: s("0123456789abcdef"),
             name: s("Work phone"),
         },
         Request::RegisterPush(PushToken {
@@ -383,11 +385,11 @@ fn requests() -> Vec<Request> {
     ]
 }
 
-/// An agent (`Scope::Agent`) may read, start, send, answer, interrupt, archive, open a preview
+/// An assistant (`Scope::Assistant`) may read, start, send, answer, interrupt, archive, open a preview
 /// and sign itself out: every other request is refused, files and hand-offs too, and making a
 /// link public or private, for any time.
 #[test]
-fn an_agent_may_send_only_its_few_requests() {
+fn an_assistant_may_send_only_its_few_requests() {
     let me = "0123456789abcdef";
     for r in requests() {
         let may = match &r {
@@ -396,14 +398,14 @@ fn an_agent_may_send_only_its_few_requests() {
             | Request::Archive(_)
             | Request::Preview { .. }
             | Request::Search { .. } => true,
-            Request::RevokeDevice(d) => d == me,
+            Request::RevokeClient(d) => d == me,
             // The samples carry files.
             _ => false,
         };
-        let why = r.agent_refusal(Some(me));
+        let why = r.assistant_refusal(Some(me));
         assert_eq!(why.is_none(), may, "{r:?}: {why:?}");
         if let Some(why) = why {
-            assert!(why.starts_with("Agents can't"), "{why}");
+            assert!(why.starts_with("Assistants can't"), "{why}");
         }
     }
     let plain = NewThread {
@@ -412,11 +414,11 @@ fn an_agent_may_send_only_its_few_requests() {
         ..new_thread()
     };
     assert_eq!(
-        Request::NewThread(Box::new(plain.clone())).agent_refusal(Some(me)),
+        Request::NewThread(Box::new(plain.clone())).assistant_refusal(Some(me)),
         None
     );
     assert_eq!(
-        Request::NewThread(Box::new(plain.clone())).agent_refusal(None),
+        Request::NewThread(Box::new(plain.clone())).assistant_refusal(None),
         None
     );
     assert!(
@@ -424,12 +426,12 @@ fn an_agent_may_send_only_its_few_requests() {
             parent: Some(s("t0")),
             ..plain
         }))
-        .agent_refusal(Some(me))
+        .assistant_refusal(Some(me))
         .is_some()
     );
     assert!(
         Request::NewThread(Box::new(new_thread()))
-            .agent_refusal(Some(me))
+            .assistant_refusal(Some(me))
             .unwrap()
             .contains("files")
     );
@@ -440,18 +442,22 @@ fn an_agent_may_send_only_its_few_requests() {
             files: vec![],
             local: s("local-1")
         }
-        .agent_refusal(Some(me)),
+        .assistant_refusal(Some(me)),
         None
     );
-    // Signing out another device, or this machine (no device) signing out anyone.
+    // Signing out another client, or this machine (no client) signing out anyone.
     assert!(
-        Request::RevokeDevice(s("fedcba9876543210"))
-            .agent_refusal(Some(me))
+        Request::RevokeClient(s("fedcba9876543210"))
+            .assistant_refusal(Some(me))
             .is_some()
     );
-    assert!(Request::RevokeDevice(s(me)).agent_refusal(None).is_some());
+    assert!(
+        Request::RevokeClient(s(me))
+            .assistant_refusal(None)
+            .is_some()
+    );
     assert_eq!(
-        Request::RevokeDevice(format!(" {me} ")).agent_refusal(Some(me)),
+        Request::RevokeClient(format!(" {me} ")).assistant_refusal(Some(me)),
         None
     );
     for for_ in crate::PublicFor::ALL {
@@ -460,10 +466,10 @@ fn an_agent_may_send_only_its_few_requests() {
             port: 3000,
             for_,
         }
-        .agent_refusal(Some(me));
+        .assistant_refusal(Some(me));
         assert_eq!(
             why.as_deref(),
-            Some("Agents can't make the link public"),
+            Some("Assistants can't make the link public"),
             "{for_:?}"
         );
     }
@@ -472,26 +478,26 @@ fn an_agent_may_send_only_its_few_requests() {
             thread: s("t1"),
             port: 3000
         }
-        .agent_refusal(None)
+        .assistant_refusal(None)
         .as_deref(),
-        Some("Agents can't make the link private")
+        Some("Assistants can't make the link private")
     );
 }
 
 #[test]
-fn an_agent_may_see_the_threads_and_models_only() {
+fn an_assistant_may_see_the_threads_and_models_only() {
     for (view, may) in [
         (ViewKey::Sidebar, true),
         (ViewKey::Catalog, true),
         (ViewKey::Thread(s("t1")), true),
         (ViewKey::Settings, false),
-        (ViewKey::Devices, false),
+        (ViewKey::Clients, false),
         (ViewKey::Project(s("p1")), false),
         (ViewKey::Mentions(s("t1")), false),
         (ViewKey::AgentUsage, false),
         (ViewKey::Schedules, false),
     ] {
-        assert_eq!(view.agent_may(), may, "{view:?}");
+        assert_eq!(view.assistant_may(), may, "{view:?}");
     }
 }
 
@@ -635,12 +641,12 @@ fn request_variant(r: &Request) -> usize {
         Request::SetInstructions(_) => 41,
         Request::PutSkill { .. } => 42,
         Request::PairCode { .. } => 43,
-        Request::RevokeDevice(_) => 44,
+        Request::RevokeClient(_) => 44,
         Request::RemoveSkill(_) => 45,
         Request::RunDoctor => 46,
         Request::RegisterPush(_) => 47,
         Request::UnregisterPush => 48,
-        Request::RenameDevice { .. } => 49,
+        Request::RenameClient { .. } => 49,
         Request::ReadUsage => 50,
         Request::Search { .. } => 51,
         Request::Opened { .. } => 52,
@@ -653,6 +659,7 @@ fn request_variant(r: &Request) -> usize {
         Request::MakePublic { .. } => 59,
         Request::MakePrivate { .. } => 60,
         Request::SetMachineType { .. } => 61,
+        Request::SetClaudeToken(_) => 62,
     }
 }
 
@@ -940,6 +947,7 @@ pub(crate) fn sample_views() -> Vec<View> {
             }],
             database: s("/tmp/db"),
             boat_key: Some(s("ab12")),
+            claude_token: true,
             doctor: Some(Doctor {
                 checks: vec![
                     Diagnosis {
@@ -990,6 +998,7 @@ pub(crate) fn sample_views() -> Vec<View> {
             projects: vec![],
             database: s("/tmp/db"),
             boat_key: None,
+            claude_token: false,
             doctor: None,
         }),
         View::Thread(Box::new(detail())),
@@ -1004,9 +1013,9 @@ pub(crate) fn sample_views() -> Vec<View> {
             scripts: vec![SetupScript::every("npm ci")],
             github_error: Some(s("403")),
         }),
-        View::Devices(crate::Devices {
-            devices: vec![
-                crate::DeviceRow {
+        View::Clients(crate::Clients {
+            clients: vec![
+                crate::ClientRow {
                     id: s("0123456789abcdef"),
                     name: s("MacBook"),
                     platform: s("macos"),
@@ -1015,18 +1024,18 @@ pub(crate) fn sample_views() -> Vec<View> {
                     connected: true,
                     scope: crate::Scope::Full,
                 },
-                crate::DeviceRow {
+                crate::ClientRow {
                     id: s("fedcba9876543210"),
                     name: s("Phone"),
                     platform: s("ios"),
                     paired_ms: 3,
                     last_seen_ms: 4,
                     connected: false,
-                    scope: crate::Scope::Agent,
+                    scope: crate::Scope::Assistant,
                 },
             ],
         }),
-        View::Devices(crate::Devices::default()),
+        View::Clients(crate::Clients::default()),
         View::AgentUsage(crate::AgentUsage {
             hours: vec![
                 crate::UsageHour {
@@ -1081,7 +1090,7 @@ fn view_variant(v: &View) -> usize {
         View::Thread(_) => 3,
         View::Mentions { .. } => 4,
         View::Project(_) => 5,
-        View::Devices(_) => 6,
+        View::Clients(_) => 6,
         View::AgentUsage(_) => 7,
         View::Schedules(_) => 8,
     }
@@ -1236,7 +1245,7 @@ fn view_keys() -> Vec<ViewKey> {
         ViewKey::Thread(s("t1")),
         ViewKey::Mentions(s("t1")),
         ViewKey::Project(s("p1")),
-        ViewKey::Devices,
+        ViewKey::Clients,
         ViewKey::AgentUsage,
         ViewKey::Schedules,
     ]
@@ -1254,7 +1263,7 @@ fn back<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt
 
 #[test]
 fn every_message_round_trips_through_json() {
-    covers(&requests(), request_variant, 62);
+    covers(&requests(), request_variant, 63);
     covers(&replies(), reply_variant, 12);
     covers(&sample_views(), view_variant, 9);
     covers(&notes(), note_variant, 16);
@@ -1352,7 +1361,7 @@ fn every_wire_message_round_trips() {
         resumed: true,
         seen: Some(4),
         caps: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-        device: Some(s("0123456789abcdef")),
+        client: Some(s("0123456789abcdef")),
         adopted: vec![s("srv_mac")],
     }));
     back(Down::Res {
@@ -1402,13 +1411,13 @@ fn every_wire_message_round_trips() {
     });
     back(PairRequest {
         code: crate::Secret(s("ABCD-EFGH-JKMN")),
-        device_name: s("MacBook"),
+        client_name: s("MacBook"),
         platform: s("macos"),
-        scope: Some(crate::Scope::Agent),
+        scope: Some(crate::Scope::Assistant),
     });
     back(Paired {
-        device: s("0123456789abcdef"),
-        token: crate::Secret(s("fdt_0123456789abcdef_x")),
+        client: s("0123456789abcdef"),
+        token: crate::Secret(s("fct_0123456789abcdef_x")),
         server: server.clone(),
     });
     // The shapes the plan sketches.
@@ -1529,17 +1538,17 @@ fn the_envelope_reads_as_the_plan_sketches_it() {
         .unwrap(),
         json!({"t": "req", "id": 1, "m": "sync.now"})
     );
-    // As the phone writes it (FlotillaKit's `Request.renameDevice`).
+    // As the phone writes it (FlotillaKit's `Request.renameClient`).
     let rename = ClientMsg::Req {
         id: 2,
-        req: Request::RenameDevice {
-            device: s("0123456789abcdef"),
+        req: Request::RenameClient {
+            client: s("0123456789abcdef"),
             name: s("Work phone"),
         },
     };
     assert_eq!(
         serde_json::to_value(rename).unwrap(),
-        json!({"t": "req", "id": 2, "m": "devices.rename", "p": {"device": "0123456789abcdef", "name": "Work phone"}})
+        json!({"t": "req", "id": 2, "m": "clients.rename", "p": {"client": "0123456789abcdef", "name": "Work phone"}})
     );
     assert_eq!(
         serde_json::to_value(ClientMsg::Sub {
@@ -1576,7 +1585,7 @@ fn a_secret_never_shows_in_debug_output() {
     let req = Request::SetBoatKey(Secret(s("boat_very_secret")));
     assert!(!format!("{req:?}").contains("very_secret"));
     assert!(!format!("{:?}", ClientMsg::Req { id: 1, req }).contains("very_secret"));
-    // A pairing code, and a device's token on its way out of pairing.
+    // A pairing code, and a client's token on its way out of pairing.
     let code = Reply::Code(crate::PairingCode {
         code: s("ABCDEFGHJKMN"),
         expires_ms: 1,
@@ -1584,17 +1593,17 @@ fn a_secret_never_shows_in_debug_output() {
     });
     assert!(!format!("{code:?}").contains("ABCDEFGHJKMN"));
     let paired = crate::wire::Paired {
-        device: s("d"),
-        token: Secret(s("fdt_secret")),
+        client: s("d"),
+        token: Secret(s("fct_secret")),
         server: crate::wire::ServerInfo {
             id: s("srv"),
             version: s("0"),
         },
     };
-    assert!(!format!("{paired:?}").contains("fdt_secret"));
+    assert!(!format!("{paired:?}").contains("fct_secret"));
     let req = crate::wire::PairRequest {
         code: Secret(s("ABCDEFGHJKMN")),
-        device_name: s("Mac"),
+        client_name: s("Mac"),
         platform: s("macos"),
         scope: None,
     };
@@ -1865,7 +1874,7 @@ fn which_failing_checks_stop_threads() {
         CheckOf::Mcp,
     ];
     assert!(!doctor(others.iter().map(|&c| check(c, Health::Fail)).collect()).stops_threads());
-    for needed in [CheckOf::BoatKey, CheckOf::Database] {
+    for needed in [CheckOf::BoatKey, CheckOf::Agents, CheckOf::Database] {
         assert!(
             doctor(vec![
                 check(CheckOf::Push, Health::Off),
@@ -1910,4 +1919,83 @@ fn optional_parts_that_are_off_leave_the_count_whole() {
     assert_eq!(doctor(checks).tally(), (3, 5));
     assert_eq!(CheckOf::Mcp.label(), "Remote MCP");
     assert_eq!(serde_json::to_value(CheckOf::Mcp).unwrap(), json!("mcp"));
+}
+
+/// One name per concept on the wire: clients and assistants (CONTEXT.md), and an assistant's
+/// old scope name, `agent`, isn't read.
+#[test]
+fn clients_and_assistants_have_one_name_on_the_wire() {
+    let req = |v: serde_json::Value| serde_json::from_value::<ClientMsg>(v);
+    for (sent, read) in [
+        (
+            json!({"t": "req", "id": 1, "m": "clients.pair", "p": {"ttl_secs": null}}),
+            Request::PairCode { ttl_secs: None },
+        ),
+        (
+            json!({"t": "req", "id": 1, "m": "clients.revoke", "p": "c1"}),
+            Request::RevokeClient(s("c1")),
+        ),
+        (
+            json!({"t": "req", "id": 1, "m": "clients.rename", "p": {"client": "c1", "name": "Phone"}}),
+            Request::RenameClient {
+                client: s("c1"),
+                name: s("Phone"),
+            },
+        ),
+    ] {
+        let msg = ClientMsg::Req { id: 1, req: read };
+        assert_eq!(req(sent.clone()).unwrap(), msg);
+        assert_eq!(serde_json::to_value(msg).unwrap(), sent);
+    }
+    let sub = json!({"t": "sub", "view": "clients"});
+    let msg = ClientMsg::Sub {
+        view: ViewKey::Clients,
+    };
+    assert_eq!(req(sub.clone()).unwrap(), msg);
+    assert_eq!(serde_json::to_value(msg).unwrap(), sub);
+    assert_eq!(ViewKey::Clients.name(), "clients");
+    let view = View::Clients(Clients {
+        clients: vec![ClientRow {
+            id: s("c1"),
+            name: s("Claude Code"),
+            platform: s("mcp"),
+            paired_ms: 1,
+            last_seen_ms: 2,
+            connected: false,
+            scope: Scope::Assistant,
+        }],
+    });
+    let data = view.data();
+    assert_eq!(data["clients"][0]["scope"], "assistant", "{data}");
+    assert_eq!(View::from_data(&ViewKey::Clients, data).unwrap(), view);
+    assert!(serde_json::from_value::<Scope>(json!("agent")).is_err());
+    let pair = json!({"code": "ABCDEFGHJKMN", "client_name": "Mac", "platform": "macos", "scope": "assistant"});
+    let read: wire::PairRequest = serde_json::from_value(pair.clone()).unwrap();
+    assert_eq!(
+        (read.client_name.as_str(), read.scope),
+        ("Mac", Some(Scope::Assistant))
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), pair);
+    let paired = wire::Paired {
+        client: s("c1"),
+        token: Secret(s("fct_x")),
+        server: wire::ServerInfo {
+            id: s("srv"),
+            version: s("0"),
+        },
+    };
+    let sent = serde_json::to_value(&paired).unwrap();
+    assert_eq!(sent["client"], "c1", "{sent}");
+    let welcome = wire::Welcome {
+        proto: PROTOCOL,
+        server: paired.server.clone(),
+        epoch: s("e1"),
+        resumed: false,
+        seen: None,
+        caps: vec![],
+        client: Some(s("c1")),
+        adopted: vec![],
+    };
+    let sent = serde_json::to_value(&welcome).unwrap();
+    assert_eq!(sent["client"], "c1", "{sent}");
 }

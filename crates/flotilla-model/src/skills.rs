@@ -1,4 +1,4 @@
-//! Skills on the device that adds them (folders with a SKILL.md): read, found where harnesses
+//! Skills on the client that adds them (folders with a SKILL.md): read, found where harnesses
 //! keep them, and packed to upload (`flotilla_core::skills` keeps the ones every agent gets).
 
 use flotilla_proto::Skill;
@@ -57,7 +57,7 @@ fn description(text: &str) -> String {
     out
 }
 
-/// The skills in the folders harnesses keep them in on this device, by name (the first of a
+/// The skills in the folders harnesses keep them in on this client, by name (the first of a
 /// name).
 pub fn on_this_mac() -> Vec<Skill> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {

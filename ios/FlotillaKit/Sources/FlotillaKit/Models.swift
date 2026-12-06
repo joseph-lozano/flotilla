@@ -849,7 +849,8 @@ public struct ThreadSettings: Sendable, Hashable {
 
 /// One of the server's setup checks (`flotilla doctor`), and the commands that fix it there.
 public struct Diagnosis: Sendable, Hashable {
-    /// `boat_key`, `git_hub`, `claude`, `tailscale`, `database`, `others`, `push`, `mcp`…
+    /// `boat_key`, `git_hub`, `agents`, `claude`, `tailscale`, `database`, `others`, `push`,
+    /// `mcp`…
     public var check: String
     /// `ok`, `warn`, `fail` or `off`.
     public var health: String
@@ -864,14 +865,16 @@ public struct Diagnosis: Sendable, Hashable {
     }
 
     /// Threads can't run while it fails, as `CheckOf::threads_need` says: their VMs need the
-    /// boat key, and everything they do is written to the database.
-    public var threadsNeed: Bool { check == "boat_key" || check == "database" }
+    /// boat key, their agents the claude CLI and a Claude token on the server, and everything
+    /// they do is written to the database.
+    public var threadsNeed: Bool { check == "boat_key" || check == "agents" || check == "database" }
 
     /// What it's called, as `CheckOf::label` says.
     public var label: String {
         switch check {
         case "boat_key": "boat API key"
         case "git_hub": "GitHub"
+        case "agents": "Agents"
         case "claude": "Titles and previews"
         case "tailscale": "Tailscale"
         case "database": "Database"
@@ -920,8 +923,8 @@ public struct ServerSettings: Sendable, Hashable {
     }
 }
 
-/// A device paired with the server.
-public struct DeviceRow: Sendable, Hashable, Identifiable {
+/// A client paired with the server.
+public struct ClientRow: Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     /// `macos`, `linux`, `ios`…
@@ -929,8 +932,8 @@ public struct DeviceRow: Sendable, Hashable, Identifiable {
     public var pairedMs: Int64
     public var lastSeenMs: Int64
     public var connected: Bool
-    /// An assistant through `flotilla mcp`, which the server holds to what an agent may do.
-    public var agent: Bool
+    /// An assistant through `flotilla mcp`, which the server holds to what an assistant may do.
+    public var assistant: Bool
 
     init(json j: JSON) throws(ReadError) {
         id = try j.str("id")
@@ -939,7 +942,7 @@ public struct DeviceRow: Sendable, Hashable, Identifiable {
         pairedMs = j.optInt("paired_ms") ?? 0
         lastSeenMs = j.optInt("last_seen_ms") ?? 0
         connected = j.flag("connected")
-        agent = j.optStr("scope") == "agent"
+        assistant = j.optStr("scope") == "assistant"
     }
 }
 
@@ -981,8 +984,8 @@ public enum ServerView: Sendable, Hashable {
     case catalog(Catalog?)
     case thread(ThreadDetail)
     case settings(ServerSettings)
-    /// The devices paired with the server, most recently seen first.
-    case devices([DeviceRow])
+    /// The clients paired with the server, most recently seen first.
+    case clients([ClientRow])
     /// What the agents spent.
     case agentUsage(AgentUsage)
     /// Every scheduled prompt, due soonest first.
@@ -995,7 +998,7 @@ public enum ServerView: Sendable, Hashable {
         case .catalog: .catalog
         case .thread(let t): .thread(t.id)
         case .settings: .settings
-        case .devices: .devices
+        case .clients: .clients
         case .agentUsage: .agentUsage
         case .schedules: .schedules
         case .other(let k, _): k
@@ -1018,9 +1021,9 @@ public enum ServerView: Sendable, Hashable {
             self = .other(key, data)
         case .settings:
             self = .settings(try ServerSettings(json: data))
-        case .devices:
-            guard data.object != nil else { throw ReadError("not a devices view") }
-            self = .devices(try data.list("devices").map { (d: JSON) throws(ReadError) in try DeviceRow(json: d) })
+        case .clients:
+            guard data.object != nil else { throw ReadError("not a clients view") }
+            self = .clients(try data.list("clients").map { (d: JSON) throws(ReadError) in try ClientRow(json: d) })
         case .schedules:
             guard data.object != nil else { throw ReadError("not a schedules view") }
             // One this version can't read is left out, not the whole view.

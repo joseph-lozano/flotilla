@@ -20,7 +20,7 @@ const DOCTOR_PATIENCE: Duration = Duration::from_secs(180);
 struct Conn {
     client: Client,
     /// Where the server is, for its HTTP reads (older pages, whole strings), and this
-    /// machine's agent token there (`--server`; none on the Unix socket).
+    /// machine's assistant token there (`--server`; none on the Unix socket).
     target: Target,
     token: Option<Secret>,
     rx: mpsc::Receiver<ServerMsg>,
@@ -37,7 +37,7 @@ impl Conn {
     }
 
     /// The server's Unix socket needs no token (this machine's user); another server, this
-    /// machine's agent token there.
+    /// machine's assistant token there.
     fn connect_as(address: &str, token: Option<Secret>) -> Result<Conn, String> {
         let target = Target::parse(address)?;
         let (tx, rx) = mpsc::channel();
@@ -202,17 +202,17 @@ impl Conn {
     }
 }
 
-/// The devices connected to the server now.
-pub fn connected_devices(address: &str) -> Result<HashSet<String>, String> {
+/// The clients connected to the server now.
+pub fn connected_clients(address: &str) -> Result<HashSet<String>, String> {
     let mut c = Conn::connect(address)?;
-    match c.view(ViewKey::Devices)? {
-        View::Devices(d) => Ok(d
-            .devices
+    match c.view(ViewKey::Clients)? {
+        View::Clients(d) => Ok(d
+            .clients
             .into_iter()
             .filter(|d| d.connected)
             .map(|d| d.id)
             .collect()),
-        _ => Err("not the devices".into()),
+        _ => Err("not the clients".into()),
     }
 }
 
@@ -240,7 +240,7 @@ pub fn run(cmd: Cmd, address: &str) -> Result<(), String> {
     run_as(cmd, address, None)
 }
 
-/// [`run`] with a device's token: `--server`.
+/// [`run`] with a client's token: `--server`.
 pub fn run_as(cmd: Cmd, address: &str, token: Option<Secret>) -> Result<(), String> {
     let mut c = Conn::connect_as(address, token)?;
     match cmd {

@@ -20,10 +20,10 @@
 - Fix, Resolve and Address review (GitHub);
 - Rename's Generate (a name from a model), Rebuild, and Test summaries.
 
-**Pairing.** One standing code pairs any number of devices and never lapses. It's kept in the database and printed at every start. Only a demo honours it: each pairing mints and spends a one-time code in its place. Codes from `flotilla pair` work as usual.
+**Pairing.** One standing code pairs any number of clients and never lapses. It's kept in the database and printed at every start. Only a demo honours it: each pairing mints and spends a one-time code in its place. Codes from `flotilla pair` work as usual.
 
 **Reset.** Every start puts the database back to the demo's threads (`crates/flotilla-engine/src/demo/seed.sql`). It keeps:
-- the paired devices;
+- the paired clients;
 - their push registrations;
 - the standing code;
 - the server's id.
@@ -49,7 +49,7 @@ cargo build --release -p flotilla-cli        # or the release's binary
 install -m 755 target/release/flotilla ~/.local/bin/
 mkdir -p ~/flotilla-demo
 flotilla serve --demo --data-dir ~/flotilla-demo --url https://flotilla-demo.exe.xyz
-# prints: Demo: pairs any number of devices with ABCD-EFGH-JKMN, and doesn't expire.
+# prints: Demo: pairs any number of clients with ABCD-EFGH-JKMN, and doesn't expire.
 ```
 
 **2. Publish its port** (7777) through exe.dev's proxy:
@@ -109,7 +109,7 @@ Sign-in required: no. Paste this into **Notes**:
 > To connect: open Flotilla, and on the first screen enter
 > Server: https://flotilla-demo.exe.xyz
 > Code: ABCD-EFGH-JKMN
-> (any device name), then tap Connect. Allow notifications when asked. The code works on any number of devices and doesn't expire.
+> (any client name), then tap Connect. Allow notifications when asked. The code works on any number of clients and doesn't expire.
 >
 > Things to try:
 > 1. Open a thread from the list to read an agent's work.
@@ -117,7 +117,7 @@ Sign-in required: no. Paste this into **Notes**:
 > 3. Press Home right after starting another thread: a notification arrives when it finishes, and tapping it opens the thread.
 > 4. Send a follow-up from a thread's message box.
 > 5. In "Add retry onRetry callback", or in a thread you started in the project, press and hold "Hold to merge" to merge its pull request.
-> 6. Swipe a thread to archive it, and open Settings (the gear) to see the server's checks and devices.
+> 6. Swipe a thread to archive it, and open Settings (the gear) to see the server's checks and clients.
 >
 > Previews, adding projects and schedules need a real server: the demo says "Not in the demo" for those. The demo resets every night.
 

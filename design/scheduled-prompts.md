@@ -50,7 +50,7 @@ Joseph, 2026-11-01: "cron messages, or later messages … have the server be abl
   - **Once,** at a time ("Send later").
   - **Daily at**, **weekdays at**, and **weekly on** chosen days at a time.
   - **A cron expression**: 5 fields, with ranges, lists, steps and names. When both day fields are restricted, either may match, as in Vixie cron.
-  - Every time is in the **zone of the device that set it** (IANA, stored with the schedule), not the server's. This fixes T3's flaw for a remote Linux server.
+  - Every time is in the **zone of the client that set it** (IANA, stored with the schedule), not the server's. This fixes T3's flaw for a remote Linux server.
   - DST keeps the wall-clock time. A time the clocks skip runs as far after the jump as it was into the gap (02:30 runs at 03:30), as Temporal's "compatible" rule does and T3 does. A time repeated in a fall-back runs once, at its first occurrence.
 - **At most once a day** (Joseph, 2026-11-01), into a thread or starting new threads alike: "Runs must be at least a day apart." A one-off is unaffected.
   - Send later on Mac, Linux and iPhone offers nothing more often than daily. A cron stays, but must have one time of day (one minute, one hour): on the clock its runs are then whole days apart. A cron with two times or more runs twice on a day it matches, and is refused with that message.

@@ -149,7 +149,7 @@ public enum Setting: Sendable, Hashable {
     }
 }
 
-/// A one-time pairing code, for another device to type or scan.
+/// A one-time pairing code, for another client to type or scan.
 public struct PairingCode: Sendable, Hashable, CustomStringConvertible, CustomDebugStringConvertible {
     /// The 12 characters (`Pairing.display` groups them).
     public let code: String
@@ -184,11 +184,11 @@ extension Request {
         Request(method: "thread.on_branch", params: ["thread": .string(thread), "prompt": JSON(prompt)])
     }
 
-    /// A code (and link) that pairs another device: answers `.code`.
-    public static let pairCode = Request(method: "devices.pair", params: ["ttl_secs": .null])
-    public static func revokeDevice(_ id: String) -> Request { Request(method: "devices.revoke", params: .string(id)) }
-    /// Name a paired device: what Devices lists it as.
-    public static func renameDevice(_ id: String, name: String) -> Request { Request(method: "devices.rename", params: ["device": .string(id), "name": .string(name)]) }
+    /// A code (and link) that pairs another client: answers `.code`.
+    public static let pairCode = Request(method: "clients.pair", params: ["ttl_secs": .null])
+    public static func revokeClient(_ id: String) -> Request { Request(method: "clients.revoke", params: .string(id)) }
+    /// Name a paired client: what Clients lists it as.
+    public static func renameClient(_ id: String, name: String) -> Request { Request(method: "clients.rename", params: ["client": .string(id), "name": .string(name)]) }
     /// Check the server's setup again.
     public static let runDoctor = Request(method: "doctor.run")
     /// Read the account's usage from boat again: answers once it's in the sidebar.
@@ -197,7 +197,7 @@ extension Request {
     /// answers when it's done (the `agent_usage` view has it).
     public static let readAgentUsage = Request(method: "agent_usage.read")
 
-    /// Send this device notifications: its APNs token (hex), which APNs (`sandbox` or
+    /// Send this iPhone notifications: its APNs token (hex), which APNs (`sandbox` or
     /// `production`), and the app's bundle id; and what it registered with the push relay, for
     /// a server without the app's APNs key to send through.
     public static func registerPush(token: String, env: String, topic: String, relay: RelayRegistration? = nil) -> Request {

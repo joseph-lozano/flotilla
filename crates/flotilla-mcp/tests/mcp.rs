@@ -1,7 +1,7 @@
 //! `flotilla mcp` against a real server with a stand-in engine that plays each turn out at
 //! once (the prompt in, a reply out): the MCP protocol itself (initialize, tools/list,
-//! tools/call, its errors), every tool's happy path as an agent device over the network, and on
-//! this machine's socket, where the server holds it to an agent's scope too. Then remote MCP,
+//! tools/call, its errors), every tool's happy path as an assistant over the network, and on
+//! this machine's socket, where the server holds it to an assistant's scope too. Then remote MCP,
 //! the server's own listener: streamable HTTP and its sessions, who it lets in, OAuth with a
 //! stand-in client, and that it serves nothing of the main API.
 
@@ -23,7 +23,7 @@ struct World {
     db: PathBuf,
     url: String,
     socket: PathBuf,
-    /// The agent device's token.
+    /// The assistant's token.
     token: Secret,
     /// Where remote MCP listens.
     mcp: String,
@@ -233,14 +233,19 @@ fn start_with(name: &str, before: impl FnOnce(&Store)) -> World {
     };
     flotilla_core::asks::store(&store, t2, &[asked]).unwrap();
     store.rebuild_messages(t2).unwrap();
-    // The assistant's device, paired as an agent.
+    // The assistant, paired as one.
     let now = flotilla_core::util::now_ms();
     let code = store
-        .mint_code_as(flotilla_core::devices::CODE_TTL, "cli", Scope::Agent, now)
+        .mint_code_as(
+            flotilla_core::clients::CODE_TTL,
+            "cli",
+            Scope::Assistant,
+            now,
+        )
         .unwrap();
     let token = Secret(
         store
-            .pair_device(&code.code, "Claude Code", "macos", None, now)
+            .pair_client(&code.code, "Claude Code", "macos", None, now)
             .unwrap()
             .token,
     );
@@ -339,7 +344,7 @@ impl World {
         }
     }
 
-    /// The MCP server as an agent device, over the network.
+    /// The MCP server as an assistant, over the network.
     fn remote(&self) -> Mcp {
         Mcp::new(Link::connect(
             Door {
@@ -497,7 +502,7 @@ fn the_protocol_initializes_lists_its_tools_and_says_what_went_wrong() {
 }
 
 #[test]
-fn every_tool_works_for_an_agent_device() {
+fn every_tool_works_for_an_assistant() {
     let w = start("tools");
     let mcp = w.remote();
     // Listing and searching.
@@ -703,7 +708,7 @@ fn every_tool_works_for_an_agent_device() {
 }
 
 /// On this machine's socket, as the CLI connects: the same tools, and reading a thread leaves
-/// it unread for you, as an agent device's reading does.
+/// it unread for you, as an assistant's reading does.
 #[test]
 fn on_this_machines_socket_it_reads_without_marking_anything_read() {
     let w = start("local");
@@ -830,26 +835,26 @@ fn http_tool(w: &World, token: &str, session: &str, name: &str, args: Value) -> 
         .to_string()
 }
 
-/// A device paired straight into the database: its id and token.
-fn device(w: &World, name: &str, scope: Scope) -> (String, String) {
+/// A client paired straight into the database: its id and token.
+fn client(w: &World, name: &str, scope: Scope) -> (String, String) {
     let store = Store::open(&w.db).unwrap();
     let now = flotilla_core::util::now_ms();
     let code = store
-        .mint_code_as(flotilla_core::devices::CODE_TTL, "cli", scope, now)
+        .mint_code_as(flotilla_core::clients::CODE_TTL, "cli", scope, now)
         .unwrap();
     let p = store
-        .pair_device(&code.code, name, "linux", None, now)
+        .pair_client(&code.code, name, "linux", None, now)
         .unwrap();
-    (p.device, p.token)
+    (p.client, p.token)
 }
 
 #[test]
-fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
+fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     let w = start("http");
     let token = w.token.0.clone();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}});
 
-    // No token, a wrong one, a full device's: refused, the first two saying where to sign in.
+    // No token, a wrong one, a full client's: refused, the first two saying where to sign in.
     let r = post(&w, None, None, init.clone());
     assert_eq!(r.status(), 401);
     let challenge = r
@@ -868,7 +873,7 @@ fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
     );
     let r = post(
         &w,
-        Some("fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        Some("fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
         None,
         init.clone(),
     );
@@ -881,12 +886,16 @@ fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
             .unwrap()
             .contains("error=\"invalid_token\"")
     );
-    let (_, full) = device(&w, "My Mac", Scope::Full);
+    let (_, full) = client(&w, "My Mac", Scope::Full);
     let r = post(&w, Some(&full), None, init.clone());
     assert_eq!(r.status(), 403);
-    assert!(r.text().unwrap().contains("flotilla pair --agent --token"));
+    assert!(
+        r.text()
+            .unwrap()
+            .contains("flotilla pair --assistant --token")
+    );
 
-    // An agent's: a session, its tools, a call answered as JSON or as a stream.
+    // An assistant's: a session, its tools, a call answered as JSON or as a stream.
     let s1 = session(&w, &token);
     let r = post(
         &w,
@@ -954,7 +963,7 @@ fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
     );
     assert!(reply.contains("Done: Write a haiku about VMs"), "{reply}");
 
-    // It's an agent to the server: its reading marks nothing read.
+    // It's an assistant to the server: its reading marks nothing read.
     let store = Store::open(&w.db).unwrap();
     store
         .mark_unread("aaaa1111-0000-4000-8000-000000000001")
@@ -978,14 +987,14 @@ fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
         .unwrap();
     assert_eq!(row.activity, flotilla_proto::Activity::Unread);
 
-    // Sessions: none said, one unknown, another device's: each refused as MCP says.
+    // Sessions: none said, one unknown, another client's: each refused as MCP says.
     let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list"});
     assert_eq!(post(&w, Some(&token), None, call.clone()).status(), 400);
     assert_eq!(
         post(&w, Some(&token), Some("nope"), call.clone()).status(),
         404
     );
-    let (other_id, other) = device(&w, "Muse", Scope::Agent);
+    let (other_id, other) = client(&w, "Muse", Scope::Assistant);
     assert_eq!(
         post(&w, Some(&other), Some(&s1), call.clone()).status(),
         404
@@ -1076,7 +1085,7 @@ fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
     );
     drop(held);
 
-    // Ending a session; revoking a device ends its way in at once.
+    // Ending a session; revoking a client ends its way in at once.
     let del = web()
         .delete(format!("{}/mcp", w.mcp))
         .bearer_auth(&other)
@@ -1088,9 +1097,9 @@ fn remote_mcp_speaks_streamable_http_to_agent_devices_only() {
         post(&w, Some(&other), Some(&s2), call.clone()).status(),
         404
     );
-    assert!(store.revoke_device(&other_id).unwrap());
+    assert!(store.revoke_client(&other_id).unwrap());
     assert_eq!(post(&w, Some(&other), None, init.clone()).status(), 401);
-    // The first device is still in.
+    // The first client is still in.
     assert_eq!(post(&w, Some(&token), Some(&s1), call).status(), 200);
 }
 
@@ -1140,7 +1149,7 @@ fn answers(conns: &mut [std::net::TcpStream], within: std::time::Duration) -> Ve
 #[test]
 fn one_address_holding_slow_bodies_leaves_room_for_everyone_else() {
     let w = start("slow");
-    let (_, theirs) = device(&w, "Their agent", Scope::Agent);
+    let (_, theirs) = client(&w, "Their assistant", Scope::Assistant);
     let (one, other) = ("203.0.113.7", "198.51.100.9");
     // From one address, bodies that never finish arriving, more than there's room for in all: to
     // nowhere, to MCP without a token and with one, and OAuth's forms.
@@ -1453,7 +1462,7 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         let store = Store::open(&w.db).unwrap();
         store
             .mint_code(
-                flotilla_core::devices::CODE_TTL,
+                flotilla_core::clients::CODE_TTL,
                 "test",
                 flotilla_core::util::now_ms(),
             )
@@ -1488,33 +1497,33 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
             .send()
             .unwrap()
     };
-    let devices = || {
+    let clients = || {
         Store::open(&w.db)
             .unwrap()
-            .devices(flotilla_core::util::now_ms())
+            .clients(flotilla_core::util::now_ms())
             .unwrap()
     };
-    let before = devices().len();
+    let before = clients().len();
 
-    // The wrong verifier: no token, and the device it made goes.
+    // The wrong verifier: no token, and the client it made goes.
     let code = allow(&mint());
-    assert_eq!(devices().len(), before + 1);
+    assert_eq!(clients().len(), before + 1);
     let r = token_for(&code, "a-verifier-that-is-not-the-one-it-started-with-xyz");
     assert_eq!(r.status(), 400);
     assert_eq!(r.json::<Value>().unwrap()["error"], "invalid_grant");
     for _ in 0..50 {
-        if devices().len() == before {
+        if clients().len() == before {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert_eq!(
-        devices().len(),
+        clients().len(),
         before,
-        "the device a failed exchange made is revoked"
+        "the client a failed exchange made is revoked"
     );
 
-    // The right one: an agent device named for the client, whose token works for MCP.
+    // The right one: an assistant named for the client, whose token works for MCP.
     let code = allow(&mint());
     let r = token_for(&code, verifier);
     assert_eq!(r.status(), 200);
@@ -1522,17 +1531,20 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     let t: Value = r.json().unwrap();
     assert_eq!(t["token_type"], "Bearer");
     let access = t["access_token"].as_str().unwrap().to_string();
-    assert!(access.starts_with("fdt_"));
-    let made = devices()
+    assert!(access.starts_with("fct_"));
+    let made = clients()
         .into_iter()
         .find(|d| d.name == "Grok")
-        .expect("a device named for the client");
-    assert_eq!((made.scope, made.platform.as_str()), (Scope::Agent, "mcp"));
+        .expect("a client named for the client");
+    assert_eq!(
+        (made.scope, made.platform.as_str()),
+        (Scope::Assistant, "mcp")
+    );
     let s = session(&w, &access);
     assert!(http_tool(&w, &access, &s, "list_threads", json!({})).contains("Make a file"));
     // A code works once.
     assert_eq!(token_for(&code, verifier).status(), 400);
-    // A refresh gives the token again while its device is paired.
+    // A refresh gives the token again while its client is paired.
     let refresh = |t: &str| {
         web()
             .post(format!("{}/token", w.mcp))
@@ -1544,13 +1556,13 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         .json()
         .unwrap();
     assert_eq!(again["access_token"], access);
-    assert!(Store::open(&w.db).unwrap().revoke_device(&made.id).unwrap());
+    assert!(Store::open(&w.db).unwrap().revoke_client(&made.id).unwrap());
     assert_eq!(
         refresh(&access).json::<Value>().unwrap()["error"],
         "invalid_grant"
     );
 
-    // A code given out and never swapped: its device goes as the server stops (its code goes
+    // A code given out and never swapped: its client goes as the server stops (its code goes
     // with it). One whose client has its token stays.
     let pending = || {
         Store::open(&w.db)
@@ -1559,11 +1571,11 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
             .unwrap()
             .len()
     };
-    let grok = || devices().iter().filter(|d| d.name == "Grok").count();
+    let grok = || clients().iter().filter(|d| d.name == "Grok").count();
     assert_eq!(token_for(&allow(&mint()), verifier).status(), 200);
     assert_eq!((grok(), pending()), (1, 0));
     // Its note can't be cleared (the database refuses, injected here): no token goes, and the
-    // device stays noted, for the sweep to revoke.
+    // client stays noted, for the sweep to revoke.
     let db = Store::open(&w.db).unwrap();
     db.conn().execute_batch("CREATE TRIGGER keep_notes BEFORE DELETE ON kv WHEN old.key LIKE 'mcp:pending:%' BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
     let r = token_for(&allow(&mint()), verifier);
@@ -1577,13 +1589,13 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     assert_eq!(
         (grok(), pending()),
         (2, 1),
-        "the device made for a code never swapped is revoked as the server stops"
+        "the client made for a code never swapped is revoked as the server stops"
     );
 }
 
-/// Sign-ins a server forgot (it stopped without revoking their devices: a crash) are revoked
+/// Sign-ins a server forgot (it stopped without revoking their clients: a crash) are revoked
 /// as the next one starts, once their codes would have expired. One still in time, one whose
-/// client has its token, and agent devices made another way are left.
+/// client has its token, and assistants made another way are left.
 #[test]
 fn sign_ins_a_crash_left_unfinished_are_revoked_as_the_server_starts() {
     let now = flotilla_core::util::now_ms();
@@ -1594,14 +1606,19 @@ fn sign_ins_a_crash_left_unfinished_are_revoked_as_the_server_starts() {
             ("Finished", None),
         ] {
             let code = store
-                .mint_code_as(flotilla_core::devices::CODE_TTL, "cli", Scope::Agent, now)
+                .mint_code_as(
+                    flotilla_core::clients::CODE_TTL,
+                    "cli",
+                    Scope::Assistant,
+                    now,
+                )
                 .unwrap();
             let paired = store
-                .pair_device(&code.code, name, "mcp", None, now)
+                .pair_client(&code.code, name, "mcp", None, now)
                 .unwrap();
             if let Some(at) = pending_at {
                 store
-                    .kv_set(&format!("mcp:pending:{}", paired.device), &at.to_string())
+                    .kv_set(&format!("mcp:pending:{}", paired.client), &at.to_string())
                     .unwrap();
             }
         }
@@ -1609,7 +1626,7 @@ fn sign_ins_a_crash_left_unfinished_are_revoked_as_the_server_starts() {
     let names = || {
         let mut n: Vec<String> = Store::open(&w.db)
             .unwrap()
-            .devices(flotilla_core::util::now_ms())
+            .clients(flotilla_core::util::now_ms())
             .unwrap()
             .into_iter()
             .map(|d| d.name)
@@ -1635,7 +1652,7 @@ fn sign_ins_a_crash_left_unfinished_are_revoked_as_the_server_starts() {
 #[test]
 fn the_mcp_listener_serves_nothing_of_the_main_api() {
     let w = start("only-mcp");
-    let (_, full) = device(&w, "My Mac", Scope::Full);
+    let (_, full) = client(&w, "My Mac", Scope::Full);
     for token in [None, Some(w.token.0.as_str()), Some(full.as_str())] {
         let with = |r: reqwest::blocking::RequestBuilder| match token {
             Some(t) => r.bearer_auth(t),

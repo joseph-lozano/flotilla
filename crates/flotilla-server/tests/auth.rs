@@ -1,10 +1,10 @@
-//! Pairing and devices against a real server: codes used once (and why one doesn't pair), the
+//! Pairing and clients against a real server: codes used once (and why one doesn't pair), the
 //! limit on wrong codes from one address, an upload refused before its body is read, tokens
-//! wrong or revoked refused, a revoked device's socket closed at
-//! once, a session another device can't resume, and the Unix socket needing no token.
+//! wrong or revoked refused, a revoked client's socket closed at
+//! once, a session another client can't resume, and the Unix socket needing no token.
 
 use flotilla_client::{Client, Info, Target};
-use flotilla_core::devices::CODE_TTL;
+use flotilla_core::clients::CODE_TTL;
 use flotilla_core::store::Store;
 use flotilla_engine::host::{Mode, REVOKED, Role};
 use flotilla_proto::wire::{Down, Hello, Up};
@@ -77,7 +77,7 @@ fn start(name: &str) -> Running {
 }
 
 impl Running {
-    /// Another connection to the database, as `flotilla pair` and `flotilla devices` open.
+    /// Another connection to the database, as `flotilla pair` and `flotilla clients` open.
     fn store(&self) -> Store {
         Store::open(&self.db).unwrap()
     }
@@ -89,10 +89,10 @@ impl Running {
             .code
     }
 
-    /// A device paired over HTTP, as the app does it: its id and token.
+    /// A client paired over HTTP, as the app does it: its id and token.
     fn pair(&self, name: &str) -> (String, Secret) {
         let p = flotilla_client::pair(&self.url, &self.code(), name, "macos").unwrap();
-        (p.device, p.token)
+        (p.client, p.token)
     }
 
     fn client(&self, target: Target, token: Option<Secret>) -> (Client, mpsc::Receiver<ServerMsg>) {
@@ -141,7 +141,7 @@ fn a_code_pairs_once_and_one_that_doesnt_says_why() {
         "macos",
     )
     .unwrap();
-    assert!(p.token.0.starts_with("fdt_") && p.server.id.starts_with("srv_"));
+    assert!(p.token.0.starts_with("fct_") && p.server.id.starts_with("srv_"));
     assert!(!format!("{p:?}").contains(&p.token.0));
     let again = flotilla_client::pair(&s.url, &code, "Another", "macos").unwrap_err();
     assert!(again.contains("already used"), "{again}");
@@ -168,9 +168,9 @@ fn a_code_pairs_once_and_one_that_doesnt_says_why() {
     let e = flotilla_client::pair(&s.url, "not a code", "x", "macos").unwrap_err();
     assert!(e.contains("isn't right"), "{e}");
     // Only the first paired.
-    let devices = s.store().devices(flotilla_core::util::now_ms()).unwrap();
+    let clients = s.store().clients(flotilla_core::util::now_ms()).unwrap();
     assert_eq!(
-        devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        clients.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
         ["My MacBook"]
     );
     // Its token connects.
@@ -184,7 +184,7 @@ fn pair_from(s: &Running, from: &str, code: &str) -> (String, String) {
     use std::io::{Read, Write};
     let addr = s.url.trim_start_matches("http://");
     let body =
-        serde_json::json!({"code": code, "device_name": "x", "platform": "macos"}).to_string();
+        serde_json::json!({"code": code, "client_name": "x", "platform": "macos"}).to_string();
     let mut c = std::net::TcpStream::connect(addr).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     write!(c, "POST /v1/pair HTTP/1.1\r\nHost: {addr}\r\nX-Forwarded-For: {from}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
@@ -216,7 +216,7 @@ fn wrong_codes_from_one_address_dont_lock_out_another() {
     assert_eq!(s.store().unused_codes().unwrap().len(), 1);
     assert!(
         s.store()
-            .devices(flotilla_core::util::now_ms())
+            .clients(flotilla_core::util::now_ms())
             .unwrap()
             .is_empty()
     );
@@ -225,7 +225,7 @@ fn wrong_codes_from_one_address_dont_lock_out_another() {
     assert!(status.contains("200"), "{status} {body}");
     assert_eq!(
         s.store()
-            .devices(flotilla_core::util::now_ms())
+            .clients(flotilla_core::util::now_ms())
             .unwrap()
             .len(),
         1
@@ -263,7 +263,7 @@ fn a_wrong_or_revoked_token_is_refused_for_good() {
     for token in [
         None,
         Some(Secret(
-            "fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            "fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         )),
         Some(Secret(format!("{}x", good.0))),
     ] {
@@ -277,7 +277,7 @@ fn a_wrong_or_revoked_token_is_refused_for_good() {
 }
 
 #[test]
-fn revoking_a_device_closes_its_socket_at_once() {
+fn revoking_a_client_closes_its_socket_at_once() {
     let s = start("revoke");
     let (a, token_a) = s.pair("A");
     let (b, token_b) = s.pair("B");
@@ -285,9 +285,9 @@ fn revoking_a_device_closes_its_socket_at_once() {
     let (_cb, rx_b) = s.client(s.tcp(), Some(token_b.clone()));
     assert_eq!(connection(&rx_a, 10), Some(Connection::Online));
     assert_eq!(connection(&rx_b, 10), Some(Connection::Online));
-    // As `flotilla devices revoke` does it: straight into the database. The server notices.
+    // As `flotilla clients revoke` does it: straight into the database. The server notices.
     let at = std::time::Instant::now();
-    assert!(s.store().revoke_device(&a).unwrap());
+    assert!(s.store().revoke_client(&a).unwrap());
     assert!(
         matches!(connection(&rx_a, 3), Some(Connection::Refused { reason }) if reason == REVOKED)
     );
@@ -302,7 +302,7 @@ fn revoking_a_device_closes_its_socket_at_once() {
     assert_eq!(connection(&rx_l, 10), Some(Connection::Online));
     local.send(ClientMsg::Req {
         id: 1,
-        req: Request::RevokeDevice(b.clone()),
+        req: Request::RevokeClient(b.clone()),
     });
     assert!(
         matches!(connection(&rx_b, 3), Some(Connection::Refused { reason }) if reason == REVOKED)
@@ -368,19 +368,19 @@ async fn hello(url: &str, token: &Secret, session: &str) -> Down {
 }
 
 #[test]
-fn a_session_cant_be_resumed_by_another_device() {
+fn a_session_cant_be_resumed_by_another_client() {
     let s = start("sessions");
     let (a, token_a) = s.pair("A");
     let (_, token_b) = s.pair("B");
     let first = s.rt.block_on(hello(&s.url, &token_a, "s-1"));
     assert!(
-        matches!(&first, Down::Welcome(w) if w.device.as_deref() == Some(a.as_str()) && !w.resumed),
+        matches!(&first, Down::Welcome(w) if w.client.as_deref() == Some(a.as_str()) && !w.resumed),
         "{first:?}"
     );
     std::thread::sleep(Duration::from_millis(200));
     let stolen = s.rt.block_on(hello(&s.url, &token_b, "s-1"));
     assert!(
-        matches!(&stolen, Down::Error { msg } if msg.contains("another device")),
+        matches!(&stolen, Down::Error { msg } if msg.contains("another client")),
         "{stolen:?}"
     );
     let back = s.rt.block_on(hello(&s.url, &token_a, "s-1"));
@@ -402,7 +402,7 @@ fn this_machines_user_needs_no_token_on_the_socket() {
     .unwrap();
     assert_eq!(
         s.store()
-            .devices(flotilla_core::util::now_ms())
+            .clients(flotilla_core::util::now_ms())
             .unwrap()
             .len(),
         1
@@ -507,37 +507,37 @@ fn after_an_unknown_request_the_connection_goes_on() {
     });
 }
 
-/// A device paired as an agent (`flotilla mcp`), whatever its client sends: requests outside an
-/// agent's scope are refused by the server, the views it may not see never come (subscribed
+/// A client paired as an assistant (`flotilla mcp`), whatever it sends: requests outside an
+/// assistant's scope are refused by the server, the views it may not see never come (subscribed
 /// to, or held in a hello it writes itself), and it may not upload; reading a thread's older
-/// pages, and what an agent may do, work. A device that asks to pair as an agent with an
+/// pages, and what an assistant may do, work. A client that asks to pair as an assistant with an
 /// ordinary code is one too.
 #[test]
-fn an_agent_device_is_held_to_its_scope_by_the_server() {
+fn an_assistant_is_held_to_its_scope_by_the_server() {
     use flotilla_proto::{Scope, ViewKey};
-    let s = start("agent");
+    let s = start("assistant");
     let p = flotilla_client::pair_as(
         &s.url,
         &s.code(),
         "Claude Code",
         "macos",
-        Some(Scope::Agent),
+        Some(Scope::Assistant),
     )
     .unwrap();
-    let device = s
+    let client = s
         .store()
-        .devices(flotilla_core::util::now_ms())
+        .clients(flotilla_core::util::now_ms())
         .unwrap()
         .into_iter()
-        .find(|d| d.id == p.device)
+        .find(|d| d.id == p.client)
         .unwrap();
-    assert_eq!(device.scope, Scope::Agent);
+    assert_eq!(client.scope, Scope::Assistant);
     let (phone, _) = s.pair("iPhone");
     let (c, rx) = s.client(s.tcp(), Some(p.token.clone()));
     assert_eq!(connection(&rx, 10), Some(Connection::Online));
     for view in [
         ViewKey::Settings,
-        ViewKey::Devices,
+        ViewKey::Clients,
         ViewKey::Schedules,
         ViewKey::Catalog,
     ] {
@@ -548,8 +548,9 @@ fn an_agent_device_is_held_to_its_scope_by_the_server() {
         Request::MergePr("t1".into()),
         Request::Set(flotilla_proto::Setting::IdleMinutes(1)),
         Request::SetBoatKey(Secret("boat_x".into())),
+        Request::SetClaudeToken(Some(Secret("sk-ant-oat01-x".into()))),
         Request::PairCode { ttl_secs: None },
-        Request::RevokeDevice(phone.clone()),
+        Request::RevokeClient(phone.clone()),
         Request::RemoveProject("p1".into()),
         Request::Rebuild,
     ];
@@ -582,7 +583,7 @@ fn an_agent_device_is_held_to_its_scope_by_the_server() {
     }
     for (i, req) in forbidden.iter().enumerate() {
         assert!(
-            matches!(&answers.get(&(i as u64 + 1)), Some(Err(why)) if why.starts_with("Agents can't")),
+            matches!(&answers.get(&(i as u64 + 1)), Some(Err(why)) if why.starts_with("Assistants can't")),
             "{req:?}: {:?}",
             answers.get(&(i as u64 + 1))
         );
@@ -591,7 +592,16 @@ fn an_agent_device_is_held_to_its_scope_by_the_server() {
         matches!(answers.get(&50), Some(Ok(flotilla_proto::Reply::Hits(_)))),
         "{answers:?}"
     );
-    // A moment more for any view that was going to come.
+    // Its two views can come late on a busy machine: wait for them, then a moment more for any
+    // view it shouldn't get (a leak shows as an extra view, never as a late one).
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !(views.contains("catalog") && views.contains("sidebar"))
+        && std::time::Instant::now() < deadline
+    {
+        if let Ok(ServerMsg::Snap { view }) = rx.recv_timeout(Duration::from_millis(200)) {
+            views.insert(view.key().name());
+        }
+    }
     while let Ok(m) = rx.recv_timeout(Duration::from_millis(500)) {
         if let ServerMsg::Snap { view } = m {
             views.insert(view.key().name());
@@ -601,12 +611,15 @@ fn an_agent_device_is_held_to_its_scope_by_the_server() {
         views,
         std::collections::BTreeSet::from(["catalog", "sidebar"])
     );
-    assert!(s.store().device_paired(&phone).unwrap());
-    // No uploads; reading history goes on as for any device.
+    assert!(s.store().client_paired(&phone).unwrap());
+    // No uploads; reading history goes on as for any client.
     let e = flotilla_client::upload(&s.tcp(), Some(&p.token), b"a file").unwrap_err();
-    assert!(e.contains("Agents can't send files"), "{e}");
+    assert!(e.contains("Assistants can't send files"), "{e}");
     let e = flotilla_client::history(&s.tcp(), Some(&p.token), "no-such-thread", 50).unwrap_err();
-    assert!(!e.contains("Agents") && !e.contains("isn't paired"), "{e}");
+    assert!(
+        !e.contains("Assistants") && !e.contains("isn't paired"),
+        "{e}"
+    );
     // A raw socket's own hello holding the settings: not sent either.
     let first = s.rt.block_on(async {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -626,7 +639,7 @@ fn an_agent_device_is_held_to_its_scope_by_the_server() {
                 rev: None,
             },
             flotilla_proto::wire::Held {
-                view: ViewKey::Devices,
+                view: ViewKey::Clients,
                 rev: None,
             },
         ];

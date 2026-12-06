@@ -15,7 +15,7 @@ pub fn keyed(view: &ViewKey, field: &str) -> Option<&'static [&'static str]> {
         (ViewKey::Thread(_), "messages") => Some(&["seq"]),
         (ViewKey::Thread(_), "pages") => Some(&["page"]),
         (ViewKey::Sidebar, "threads") => Some(&["thread", "id"]),
-        (ViewKey::Devices, "devices") => Some(&["id"]),
+        (ViewKey::Clients, "clients") => Some(&["id"]),
         (ViewKey::Schedules, "schedules") => Some(&["id"]),
         _ => None,
     }

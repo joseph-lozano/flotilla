@@ -110,25 +110,25 @@
     <p class="lede">An agent can hand work to other agents: a review by another model, a second opinion, or a task that needs a machine of its own. You ask for it in plain words, and the answers come back to your thread.</p>
 
     <h2 id="ways">Three ways to hand off</h2>
-    <p>The first is built into the agents. The other two come from the <code>flotilla</code> command in every VM, which every agent knows about and when to use:</p>
+    <p>The first is built into Claude Code. The other two are tools Flotilla gives every agent, which it knows when to use:</p>
     <div class="table"><table>
       <thead><tr><th>Way</th><th>Where it runs</th><th>Good for</th></tr></thead>
       <tbody>
-        <tr><td>Subagents</td><td class="wrap-ok">Inside the agent, as Claude Code, Codex and OpenCode do on their own.</td><td class="wrap-ok">Splitting up the agent's own work.</td></tr>
-        <tr><td><code>flotilla agent</code></td><td class="wrap-ok">Another agent in the same VM, on the same files. It can be a different agent and model.</td><td class="wrap-ok">A review or second opinion from another model, or parallel work that doesn't need its own ports, database or branch. The agents started in one turn answer together, in one message.</td></tr>
-        <tr><td><code>flotilla delegate</code></td><td class="wrap-ok">A new thread with a VM of its own, its own copy of the repo and its own branch.</td><td class="wrap-ok">Work that needs its own ports, database or checkout, or that runs long. Each one answers on its own.</td></tr>
+        <tr><td>Subagents</td><td class="wrap-ok">Inside the agent, as Claude Code does on its own.</td><td class="wrap-ok">Splitting up the agent's own work.</td></tr>
+        <tr><td>Another agent</td><td class="wrap-ok">Another agent working in the same VM, on the same files. It can be a different model.</td><td class="wrap-ok">A review or second opinion from another model, or parallel work that doesn't need its own ports, database or branch. The agents started in one turn answer together, in one message.</td></tr>
+        <tr><td>A delegate</td><td class="wrap-ok">A new thread with a VM of its own, its own copy of the repo and its own branch.</td><td class="wrap-ok">Work that needs its own ports, database or checkout, or that runs long. Each one answers on its own.</td></tr>
       </tbody>
     </table></div>
     <p>An agent in the same VM costs no extra VM. A delegate is a VM like any thread: a start, and its time.</p>
 
     <h2 id="ask-for-it">Ask for it</h2>
-    <p>Say what you want in your prompt; the agent runs the command. For example:</p>
+    <p>Say what you want in your prompt; the agent does the rest. For example:</p>
     <ul>
-      <li><em>Write the median function, then get reviews from Codex on GPT-6.1 Sol and from Claude Code on Fable 5.1, and sum up what they found.</em></li>
-      <li><em>Delegate the database migration to a Codex agent in its own VM, and tell me when it's pushed.</em></li>
+      <li><em>Write the median function, then get reviews from Fable 5.1 and from Haiku 5.5, and sum up what they found.</em></li>
+      <li><em>Delegate the database migration to an agent in its own VM, and tell me when it's pushed.</em></li>
     </ul>
-    <p>Unless you name one, the other agent runs the same agent and model as the first. The first agent then ends its turn with a line on what it handed off. When the answers arrive, they come into your thread as a new message, and the agent gets a new turn to tell you what they said.</p>
-    <p>An agent can also send a follow-up to an agent it started (<code>flotilla message</code>) or stop one (<code>flotilla cancel</code>). Ask for those in plain words too, such as <em>ask the reviewer to look at the tests as well</em>, or <em>stop the migration</em>.</p>
+    <p>Unless you name one, the other agent runs the same model as the first. The first agent then ends its turn with a line on what it handed off. When the answers arrive, they come into your thread as a new message, and the agent gets a new turn to tell you what they said.</p>
+    <p>An agent can also send a follow-up to an agent it started, or stop one. Ask for those in plain words too, such as <em>ask the reviewer to look at the tests as well</em>, or <em>stop the migration</em>.</p>
 
     <h2 id="how-it-looks">How it looks</h2>
     <p>Each agent the thread starts gets a card in the thread: its task's title, its agent and model, how many calls it made and how long it took. While it works, the card shows its latest call; open the card for <strong>Asked to</strong>, the task it was given, and its answer.</p>

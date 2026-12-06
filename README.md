@@ -4,7 +4,7 @@
 
 <p align="center"><strong>A fleet of coding agents, each in its own boat.</strong></p>
 
-<p align="center">Run Claude Code, Codex and OpenCode side by side on your Mac.<br>Each agent works alone in its own isolated cloud VM: its own machine, its own files, its own processes.</p>
+<p align="center">Run Claude Code threads side by side from your Mac. Codex and OpenCode come back soon.<br>Each agent works alone in its own isolated cloud VM: its own machine, its own files, its own processes.</p>
 
 <p align="center"><a href="docs/flotilla-demo.mp4"><img src="docs/images/flotilla.gif" width="820" alt="Flotilla: four coding agents at work, each in its own cloud VM, then a pull request merged with a press and hold"></a></p>
 
@@ -12,7 +12,8 @@
 
 ## Why Flotilla
 
-- **Every agent gets its own machine.** Each thread runs in an isolated [boat.dev](https://boat.dev) VM. Agents never step on each other, or on your laptop, your ports or your working copy.
+- **Every agent gets its own machine.** Each thread works in an isolated [boat.dev](https://boat.dev) VM. Agents never step on each other, or on your laptop, your ports or your working copy.
+- **Agents on the server, tools in the VM.** Claude Code runs on Flotilla's server (the app on your Mac, or a Linux box), and every command it runs and file it touches is in the thread's VM. It can't run anything on the server, and your Claude sign-in never goes into a VM.
 - **Run as many as you like.** Start a thread, start another, switch away. Flotilla tells you when one finishes, and what it said, in a line.
 - **From prompt to merged PR.** Add a GitHub repo and every thread starts in its own VM, set up and ready to work. When the pull request needs something, one button writes the prompt. When it's green, hold to merge.
 - **Pay for work, not for waiting.** Idle VMs stop on their own and wake the moment you send.
@@ -21,7 +22,7 @@
 
 ### Threads in the cloud
 
-- **Claude Code, Codex and OpenCode,** with any model boat.dev offers for them, effort and fast mode.
+- **Claude Code,** with any model boat.dev offers for it, effort and fast mode. Your instructions and skills, the repo's `AGENTS.md` and its `.claude` skills, commands and subagents come with it. Codex and OpenCode come back in 0.2.x.
 - **Subagents in view.** When an agent hands work to subagents, each gets a card: what it's doing while it runs, its calls and report when it's done.
 - **Watch it work.** Replies and tool calls stream in as they happen. Steer a running turn without stopping it, or stop it.
 - **A sidebar that knows what needs you.** Unread first, then idle; working and archived wait at the bottom. A small model on your Mac titles each thread and sums up its latest reply in a line.
@@ -78,9 +79,9 @@ Services appear in the **Preview** menu with their state, output and Restart, an
 
 <p align="center"><img src="docs/images/services.png" width="720" alt="Services in the Preview menu"></p>
 
-### Other agents can use it
+### Assistants can use it
 
-Claude Code, OpenClaw, Hermes Agent and other assistants can start threads, follow them and answer their agents' questions through `flotilla mcp`, an MCP server, as an agent device that can't delete, merge or change settings:
+Claude Code, OpenClaw, Hermes Agent and other assistants can start threads, follow them and answer their agents' questions through `flotilla mcp`, an MCP server, as an assistant that can't delete, merge or change settings:
 
 ```sh
 claude mcp add flotilla -- flotilla mcp
@@ -101,7 +102,7 @@ Day and Night themes follow macOS, and everything is a keystroke away: ⌘N for 
 - A Mac (macOS 13 or later), or a Linux desktop.
 - A [boat.dev](https://boat.dev) account on a paid plan.
 - For projects: the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and boat.dev's GitHub app installed on the repos you add.
-- Optional: the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) signed in, for thread titles and summaries.
+- The [Claude Code CLI](https://docs.claude.com/en/docs/claude-code), and a Claude sign-in it can use without a browser (`claude setup-token`). It runs the agents, and titles and summarizes threads. [Getting started](https://useflotilla.com/docs/main/getting-started.html#claude) says where Flotilla looks for the token.
 
 **Download it**
 
@@ -147,7 +148,7 @@ open target/release/Flotilla.app
 ```sh
 sudo apt install build-essential cmake pkg-config libfontconfig-dev libxkbcommon-x11-dev dpkg-dev imagemagick
 script/bundle-linux
-sudo apt install ./target/release/flotilla_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./target/release/flotilla_0.2.0_$(dpkg --print-architecture).deb
 ```
 
 Then open Flotilla from your apps.
@@ -155,31 +156,33 @@ Then open Flotilla from your apps.
 **Connect boat.dev.** Make an API key with everything Flotilla uses, and paste it into Settings. It's kept in your macOS Keychain, or on Linux in a file only you can read.
 
 ```sh
-boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
+boat api-key create Flotilla --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
 ```
+
+**Sign Claude Code in.** Make a token with `claude setup-token`, and paste it into Settings, under the Agents check: the agents can't run without it. It's kept in your Keychain (on Linux, in a file only you can read). `flotilla setup` can keep it too, and `CLAUDE_CODE_OAUTH_TOKEN` works as well.
 
 Then press ⌘N and tell an agent what to do. [Getting started](https://useflotilla.com/docs/main/getting-started.html) in the docs walks through it.
 
 ## FAQ
 
 **Where does my data live?**
-On your computer. Your boat.dev key is in the Keychain (on Linux, in a file only you can read), and your threads' history is in a local database. If you use a server, both live on it instead, with the files you attach and the skills you add.
+On your computer. Your boat.dev key and Claude token are in the Keychain (on Linux, in files only you can read), and your threads' history is in a local database, with each agent's conversation in the `server-agents` folder beside it (back them up together). If you use a server, all of it lives on the server instead, with the files you attach and the skills you add.
 
 **Can I use it from more than one Mac, or my iPhone?**
-Yes. Agents keep working in their VMs with your laptop shut. To keep the rest going too (hand-offs between agents, schedules, setup, notifications, your iPhone), run Flotilla's server on a machine that's always on, like a Linux box, and pair your devices with it. With [the `flotilla` command](#get-started) there:
+Yes. The agents run on Flotilla's server, which is the app until you run one of your own. To keep them going with your laptop shut, and the rest too (hand-offs between agents, schedules, setup, notifications, your iPhone), run Flotilla's server on a machine that's always on, like a Linux box, and pair your clients with it. With [the `flotilla` command](#get-started) there:
 
 ```sh
 flotilla setup --tailscale-serve
 flotilla service install
 ```
 
-[Run a server](https://useflotilla.com/docs/main/server.html) covers pairing, devices, Tailscale, Caddy, Docker and moving your Mac's threads over.
+[Run a server](https://useflotilla.com/docs/main/server.html) covers Claude Code on the server, pairing, clients, Tailscale, Caddy, Docker, moving your Mac's threads over, and updating to 0.2.0.
 
 **What does it cost?**
-Flotilla itself costs nothing. boat.dev bills VM time, and your model providers bill tokens, as they would anyway. Idle VMs stop on their own, so a quiet thread costs nothing.
+Flotilla itself costs nothing. boat.dev bills VM time, and your Claude account pays for tokens, as it would anyway. Idle VMs stop on their own, so a quiet thread costs nothing.
 
 **Which agents can I use?**
-Claude Code, Codex and OpenCode, with the models boat.dev offers for them. New models show up on their own.
+Claude Code, with the models boat.dev offers for it. New models show up on their own. Codex and OpenCode come back in 0.2.x, running on the server too.
 
 ## License
 
@@ -187,4 +190,4 @@ Flotilla is free and open source, under the [MIT License](LICENSE).
 
 ## Acknowledgements
 
-Flotilla is inspired by [T3 Code](https://github.com/pingdotgg/t3code) from [Theo](https://t3.gg). Much of Flotilla was built by pointing my coding agents at the T3 Code repo. The new-thread page, the small touches in a thread, and the way the server pairs devices and talks to them all started there. Thank you.
+Flotilla is inspired by [T3 Code](https://github.com/pingdotgg/t3code) from [Theo](https://t3.gg). Much of Flotilla was built by pointing my coding agents at the T3 Code repo. The new-thread page, the small touches in a thread, and the way the server pairs clients and talks to them all started there. Thank you.

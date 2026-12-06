@@ -1,6 +1,6 @@
-//! Where a device keeps secrets: files only their owner can read, and (macOS) the login
+//! Where a client keeps secrets: files only their owner can read, and (macOS) the login
 //! Keychain. `flotilla_core::secrets` keeps the engine's there (the boat key, the Claude
-//! token), and flotilla-client this device's token for each server it's paired with.
+//! token), and flotilla-client this client's token for each server it's paired with.
 
 use std::path::Path;
 
@@ -145,6 +145,22 @@ pub mod keychain {
         Ok(())
     }
 
+    /// Remove the item, if there is one.
+    pub fn delete(service: &str, account: &str, what: &str) -> Result<(), Error> {
+        let out = Command::new("/usr/bin/security")
+            .args(["delete-generic-password", "-s", service, "-a", account])
+            .output()?;
+        // 44: there was no such item, which is what's wanted.
+        if out.status.success() || out.status.code() == Some(44) {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        Err(Error::Invalid(format!(
+            "couldn't remove {what} from the keychain: {}",
+            crate::util::redact(stderr.trim())
+        )))
+    }
+
     /// `Missing` when there's no such item.
     pub fn password(service: &str, account: &str) -> Result<String, Error> {
         let out = Command::new("/usr/bin/security")
@@ -189,14 +205,14 @@ mod tests {
             .output()
             .unwrap();
         assert!(keychain::set(service, "probe", "has \"quotes\"", "a boat API key").is_err());
-        assert!(keychain::set(service, "bad account", "fdt_x", "a device token").is_err());
+        assert!(keychain::set(service, "bad account", "fct_x", "a client token").is_err());
     }
 
     #[test]
     fn errors_say_what_flotilla_core_says() {
         assert_eq!(
-            Error::Invalid("that doesn't look like a device token".into()).to_string(),
-            "that doesn't look like a device token"
+            Error::Invalid("that doesn't look like a client token".into()).to_string(),
+            "that doesn't look like a client token"
         );
         assert_eq!(
             Error::Missing("the keychain item is empty".into()).to_string(),

@@ -7,7 +7,7 @@
 //! resumes from the deltas the server kept; for longer, with more changes than it keeps, so
 //! the views come whole; and the server restarts, so everything comes whole from a new run.
 //!
-//! It runs twice: over TCP with a device's token, as another device reaches a server, and over
+//! It runs twice: over TCP with a client's token, as another client reaches a server, and over
 //! the in-memory pipe the app on This Mac uses to reach its own.
 
 use flotilla_client::{Client, Info, Pipe, Target};
@@ -264,13 +264,13 @@ impl Run {
                 is_default: true,
             }])
             .unwrap();
-        // A paired device: every TCP connection needs one's token.
+        // A paired client: every TCP connection needs one's token.
         let now = flotilla_core::util::now_ms();
         let code = store
-            .mint_code(flotilla_core::devices::CODE_TTL, "cli", now)
+            .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
             .unwrap();
         let token = store
-            .pair_device(&code.code, "replay", "test", None, now)
+            .pair_client(&code.code, "replay", "test", None, now)
             .unwrap()
             .token;
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -401,7 +401,7 @@ impl Run {
             let want = match &key {
                 ViewKey::Sidebar => View::Sidebar(sidebar.clone()),
                 ViewKey::Settings => {
-                    View::Settings(views::settings(&self.store, None, None).unwrap())
+                    View::Settings(views::settings(&self.store, None, false, None).unwrap())
                 }
                 ViewKey::Thread(t) => View::Thread(Box::new(
                     views::thread(&self.store, t, &sidebar.threads, &sidebar.parents).unwrap(),
@@ -415,7 +415,7 @@ impl Run {
                 ViewKey::Schedules => View::Schedules(views::schedules(&self.store).unwrap()),
                 // Who's connected is the host's to know, not the database's; what agents spent is
                 // priced as it's sent.
-                ViewKey::Devices | ViewKey::AgentUsage => continue,
+                ViewKey::Clients | ViewKey::AgentUsage => continue,
             };
             let got = self.seen.views.get(&key);
             if got != Some(&want) {

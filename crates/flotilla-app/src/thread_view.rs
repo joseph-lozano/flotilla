@@ -1166,26 +1166,12 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// The cards for a tool call that ran `flotilla delegate` or `flotilla agent` (one each,
-    /// however many one call started): each agent as it is now. Only agents Flotilla started
-    /// get one: a line that only looks like a request (a file or a comment the agent read)
-    /// started nothing.
+    /// The card for a call of the `delegate` or `agent` tool: the agent it started as it is
+    /// now. Only an agent Flotilla started gets one.
     fn handoffs(&self, msg: &Message) -> Vec<Rc<HandOff>> {
-        use flotilla_model::orchestrate::{self as orch, Request, Seen};
-        orch::requests(std::slice::from_ref(msg))
+        flotilla_model::orchestrate::started(msg)
+            .and_then(|(child, task)| self.handoff(child, task))
             .into_iter()
-            .filter_map(|s| match s {
-                Seen::Whole {
-                    request: Request::Delegate { id, task, .. },
-                    ..
-                } => Some((id, task)),
-                Seen::Whole {
-                    request: Request::Agent { id, task, .. },
-                    ..
-                } => Some((id, task)),
-                _ => None,
-            })
-            .filter_map(|(child, task)| self.handoff(child, task))
             .collect()
     }
 
@@ -1973,11 +1959,7 @@ impl ThreadView {
                     h_flex()
                         .gap_2()
                         .text_sm()
-                        .child(
-                            Icon::new(IconName::Loader)
-                                .xsmall()
-                                .text_color(theme.warning),
-                        )
+                        .child(Spinner::new().xsmall().color(theme.warning))
                         .child(c)
                 }))
                 .into_any_element(),

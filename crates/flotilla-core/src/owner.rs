@@ -448,10 +448,10 @@ mod tests {
     }
 
     /// `flotilla import`: everything comes but who may connect; the server keeps its own id,
-    /// devices and settings for this machine, and adopts the Mac's id, so the Mac's VMs for
+    /// clients and settings for this machine, and adopts the Mac's id, so the Mac's VMs for
     /// those threads are its now.
     #[test]
-    fn an_import_moves_the_threads_and_their_vms_but_not_the_devices() {
+    fn an_import_moves_the_threads_and_their_vms_but_not_the_clients() {
         let dir = std::env::temp_dir().join(format!("flotilla-import-{}", uuid::Uuid::new_v4()));
         let (mac_db, box_db) = (dir.join("mac/flotilla.db"), dir.join("box/flotilla.db"));
         let now = crate::util::now_ms();
@@ -470,7 +470,7 @@ mod tests {
                 .mint_code(std::time::Duration::from_secs(300), "cli", now)
                 .unwrap();
             let token = mac
-                .pair_device(&c.code, "Phone", "ios", None, now)
+                .pair_client(&c.code, "Phone", "ios", None, now)
                 .unwrap()
                 .token;
             mac.mint_code(std::time::Duration::from_secs(300), "cli", now)
@@ -485,7 +485,7 @@ mod tests {
             let c = b
                 .mint_code(std::time::Duration::from_secs(300), "cli", now)
                 .unwrap();
-            b.pair_device(&c.code, "MacBook", "macos", None, now)
+            b.pair_client(&c.code, "MacBook", "macos", None, now)
                 .unwrap()
                 .token
         };
@@ -522,7 +522,7 @@ mod tests {
             b.kv_get(crate::summarize::MODEL_KEY).unwrap().as_deref(),
             Some("claude-sonnet-5-5")
         );
-        // Its own id, URL, Tailscale and devices; not the Mac's.
+        // Its own id, URL, Tailscale and clients; not the Mac's.
         assert_eq!(server_id(&b).unwrap(), "srv_box");
         assert_eq!(
             b.kv_get("server_url").unwrap().as_deref(),
@@ -543,7 +543,7 @@ mod tests {
         )));
         // The source is as it was.
         let mac = Store::open(&mac_db).unwrap();
-        assert_eq!(mac.devices(now).unwrap().len(), 1);
+        assert_eq!(mac.clients(now).unwrap().len(), 1);
         assert_eq!(
             mac.kv_get(SERVER_ID_KEY).unwrap().as_deref(),
             Some("srv_mac")

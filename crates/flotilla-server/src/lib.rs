@@ -3,15 +3,15 @@
 //!
 //! - `GET /v1/health` and `GET /.well-known/flotilla` (its id, version, protocol and
 //!   capabilities): public;
-//! - `POST /v1/pair`: a one-time pairing code swapped for a device token (public, with a limit
+//! - `POST /v1/pair`: a one-time pairing code swapped for a client token (public, with a limit
 //!   on wrong codes);
 //! - `PUT /v1/blobs`: store a file (an attachment, a packed skill) and get its id back. They're
 //!   kept in `blobs/` beside the database (`flotilla_core::blobs`), where the engine reads them.
 //!
-//! **Who gets in.** Over TCP, the WebSocket and blobs need a paired device's token
-//! (`Authorization: Bearer fdt_…`), on loopback too: `tailscale serve` forwards your tailnet's
-//! requests to 127.0.0.1. A device paired as an agent (`flotilla_proto::Scope::Agent`, for
-//! `flotilla mcp`) is held to what an agent may do: the host refuses its other requests and
+//! **Who gets in.** Over TCP, the WebSocket and blobs need a paired client's token
+//! (`Authorization: Bearer fct_…`), on loopback too: `tailscale serve` forwards your tailnet's
+//! requests to 127.0.0.1. A client paired as an assistant (`flotilla_proto::Scope::Assistant`, for
+//! `flotilla mcp`) is held to what an assistant may do: the host refuses its other requests and
 //! views, and it may not upload. Over the Unix socket (in a directory only its owner can enter, the
 //! socket itself 0600, and the peer's uid checked as each connection is accepted) this
 //! machine's own user needs no token. Requests from web pages (an `Origin` header) are refused:
@@ -22,14 +22,14 @@
 //! database that moved to another Flotilla (`flotilla import`; see `flotilla_core::owner`).
 //!
 //! **Remote MCP** ([`mcp`]), only when it's asked for ([`Listen::Mcp`]): a listener of its own
-//! that serves the MCP tools over HTTP to agent devices, and the OAuth that signs them in, and
+//! that serves the MCP tools over HTTP to assistants, and the OAuth that signs them in, and
 //! nothing else, so it can be published to the internet while the rest stays private. Its
-//! sessions reach this server as their devices through a pipe that takes a token, as TCP does.
+//! sessions reach this server as their clients through a pipe that takes a token, as TCP does.
 //!
 //! **In the app.** The app on This Mac runs its own server, in its own process ([`Local`]): the
 //! app's window reaches it through an in-memory pipe ([`Listen::Memory`], a [`Doorway`]), with
 //! the same WebSocket and messages as a remote one; the CLI through its Unix socket; and other
-//! devices over TCP only while the app lets them in ([`Access`]). It stops, and lets go of the
+//! clients over TCP only while the app lets them in ([`Access`]). It stops, and lets go of the
 //! database, when the app switches to another server or quits.
 
 use axum::extract::rejection::JsonRejection;
@@ -44,7 +44,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use flotilla_core::devices::{AuthError, PairError};
+use flotilla_core::clients::{AuthError, PairError};
 use flotilla_core::lock::{Busy, Holder, Lock};
 use flotilla_core::owner::Moved;
 use flotilla_engine::host::{Host, Mode, Outbox, Peer, ReadError, Role};
@@ -69,13 +69,13 @@ pub enum Listen {
     Unix(PathBuf),
     /// In this process, through a [`Doorway`]: trusted as the Unix socket is.
     Memory,
-    /// Remote MCP on TCP at this address (`flotilla serve --mcp-port`), for agent devices only,
+    /// Remote MCP on TCP at this address (`flotilla serve --mcp-port`), for assistants only,
     /// and the address clients reach it at if it's set (else each request's own).
     Mcp(SocketAddr, Option<String>),
 }
 
 /// What binding anywhere but this machine says.
-pub const INSECURE_WARNING: &str = "Flotilla speaks plain HTTP: pairing codes and device tokens will cross the network unencrypted. Anyone who can see that traffic can take them. Prefer --tailscale-serve.";
+pub const INSECURE_WARNING: &str = "Flotilla speaks plain HTTP: pairing codes and client tokens will cross the network unencrypted. Anyone who can see that traffic can take them. Prefer --tailscale-serve.";
 
 impl Listen {
     /// `--host` and `--port`. Only this machine's own addresses unless `insecure`.
@@ -90,7 +90,7 @@ impl Listen {
         };
         if !ip.is_loopback() && !insecure {
             return Err(format!(
-                "Flotilla listens only on this machine (127.0.0.1 or ::1) unless you say --insecure: it speaks plain HTTP, so codes and tokens to {ip} would cross the network unencrypted. Use --tailscale-serve to reach it from your other devices."
+                "Flotilla listens only on this machine (127.0.0.1 or ::1) unless you say --insecure: it speaks plain HTTP, so codes and tokens to {ip} would cross the network unencrypted. Use --tailscale-serve to reach it from your other clients."
             ));
         }
         Ok(Listen::Tcp(SocketAddr::new(ip, port)))
@@ -100,7 +100,7 @@ impl Listen {
 pub struct Config {
     pub db: PathBuf,
     /// At least one. The CLI uses the Unix socket, the app's own window the pipe, other
-    /// devices TCP.
+    /// clients TCP.
     pub listen: Vec<Listen>,
     pub mode: Mode,
     /// `flotilla serve`, or the app on This Mac (whose lock says `app`, whose setup fixes are
@@ -259,7 +259,7 @@ impl axum::serve::Listener for Inside {
 
 /// What can change while a server runs ([`Server::run_with`]).
 pub enum Control {
-    /// Listen for devices on TCP at this address too (in place of any listening now): where
+    /// Listen for clients on TCP at this address too (in place of any listening now): where
     /// it's bound, or why not.
     Open(
         SocketAddr,
@@ -489,7 +489,7 @@ impl Server {
         self.run_with(shutdown, control).await
     }
 
-    /// [`run`](Server::run), taking what `control` says meanwhile: devices let in over TCP, or
+    /// [`run`](Server::run), taking what `control` says meanwhile: clients let in over TCP, or
     /// no longer.
     pub async fn run_with(
         self,
@@ -553,14 +553,14 @@ impl Server {
                     inside,
                     db,
                 } => {
-                    // The pipe takes a device's token, as TCP does: never trusted.
-                    let devices = router(App {
+                    // The pipe takes a client's token, as TCP does: never trusted.
+                    let clients = router(App {
                         trusted: false,
                         ..app.clone()
                     });
                     let piped = rx.clone();
                     serving.push(tokio::spawn(async move {
-                        axum::serve(inside, devices)
+                        axum::serve(inside, clients)
                             .with_graceful_shutdown(stopping(piped))
                             .await
                             .map_err(|e| e.to_string())
@@ -579,7 +579,7 @@ impl Server {
                     // under way end as the server stops, so their answers don't hold it up.
                     let (closing, mut stopped) = (l.clone(), rx.clone());
                     tokio::spawn(async move {
-                        let mut every = tokio::time::interval(mcp::GRANT_SWEEP);
+                        let mut every = tokio::time::interval(mcp::AUTH_CODE_SWEEP);
                         loop {
                             tokio::select! {
                                 _ = stopped.wait_for(|stop| *stop) => break,
@@ -598,7 +598,7 @@ impl Server {
                 }
             }
         }
-        // Devices let in while running: their own stop, so closing them leaves the rest.
+        // Clients let in while running: their own stop, so closing them leaves the rest.
         let mut extra: Option<Extra> = None;
         let shutdown = std::pin::pin!(shutdown);
         let mut shutdown = shutdown;
@@ -675,7 +675,7 @@ async fn stopping(mut rx: tokio::sync::watch::Receiver<bool>) {
     let _ = rx.wait_for(|stop| *stop).await;
 }
 
-/// TCP for devices, opened while the server runs.
+/// TCP for clients, opened while the server runs.
 struct Extra {
     port: u16,
     stop: tokio::sync::watch::Sender<bool>,
@@ -815,7 +815,7 @@ pub fn serve(
 }
 
 /// The server the app on This Mac runs inside itself, on its own thread: the app's window
-/// reaches it through [`Local::doorway`], the CLI through its Unix socket, other devices over
+/// reaches it through [`Local::doorway`], the CLI through its Unix socket, other clients over
 /// TCP only while [`Access`] lets them. Dropping it closes all of that, stops the engine and
 /// lets go of the database's lock before it returns, so another server can take it at once.
 pub struct Local {
@@ -832,7 +832,7 @@ impl Local {
     /// to use instead when there's something.
     pub fn start(db: PathBuf, socket: Option<PathBuf>, mode: Mode) -> Result<Local, Refusal> {
         // A link given out by a run that's gone (or by `flotilla serve`) doesn't lead here:
-        // devices are let in afresh.
+        // clients are let in afresh.
         let (ready, started) =
             std::sync::mpsc::channel::<Result<(Doorway, Option<PathBuf>), Refusal>>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -925,7 +925,7 @@ impl Local {
         self.socket.as_deref()
     }
 
-    /// Letting other devices in, from any thread.
+    /// Letting other clients in, from any thread.
     pub fn access(&self) -> Access {
         self.access.clone()
     }
@@ -943,18 +943,18 @@ impl Drop for Local {
     }
 }
 
-/// Where other devices reach an app's server, once it lets them in.
+/// Where other clients reach an app's server, once it lets them in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     /// What pairing links give out: `https://<this Mac>.<tailnet>.ts.net`, or
     /// `http://127.0.0.1:<port>`.
     pub url: String,
-    /// Asked for Tailscale, but it didn't forward: why (devices on this Mac can still connect).
+    /// Asked for Tailscale, but it didn't forward: why (clients on this Mac can still connect).
     pub tailscale: Option<String>,
 }
 
-/// Letting other devices in to an app's server ([`Local::access`]), as a server lets them in:
-/// over TCP on this machine, with a paired device's token, and through Tailscale's HTTPS if
+/// Letting other clients in to an app's server ([`Local::access`]), as a server lets them in:
+/// over TCP on this machine, with a paired client's token, and through Tailscale's HTTPS if
 /// asked. Cloneable, for a thread that can wait on Tailscale.
 #[derive(Clone)]
 pub struct Access {
@@ -972,7 +972,7 @@ struct Doors {
 }
 
 impl Access {
-    /// Listen for devices on 127.0.0.1:`port` (in place of any listening now), and through
+    /// Listen for clients on 127.0.0.1:`port` (in place of any listening now), and through
     /// Tailscale's HTTPS when `tailscale`. Blocks while Tailscale is asked (up to 20 s), so
     /// call it off the UI's thread. One open or close at a time, and none once the server is
     /// stopping: its links and forwarding are never written after that. One the server can't
@@ -1007,7 +1007,7 @@ impl Access {
         }
     }
 
-    /// No more devices: those connected now are dropped, Tailscale stops forwarding, and
+    /// No more clients: those connected now are dropped, Tailscale stops forwarding, and
     /// pairing codes can't be made.
     pub fn close(&self) {
         let mut doors = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1079,7 +1079,7 @@ impl Access {
                 let _ = store.kv_delete(flotilla_engine::host::SERVER_URL_KEY);
             }
         }
-        // The checks look at Tailscale only while devices are let in: again, now it forwards.
+        // The checks look at Tailscale only while clients are let in: again, now it forwards.
         if opened.is_some() {
             let _ = self.control.send(Control::Recheck);
         }
@@ -1125,7 +1125,7 @@ async fn guard(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Where a TCP request comes from, to show beside the device and to count limits by: behind a
+/// Where a TCP request comes from, to show beside the client and to count limits by: behind a
 /// proxy that connects from loopback (`tailscale serve`, Funnel, a tunnel) the address it says it
 /// forwarded for. That's the last one the header lists (in its last line), the one the proxy
 /// added: a proxy that adds to the header rather than replacing it keeps what the client sent
@@ -1165,7 +1165,7 @@ fn refused(status: StatusCode, msg: String) -> Response {
     r
 }
 
-/// Who a request is: this machine's user (the socket), or a paired device by its token. If
+/// Who a request is: this machine's user (the socket), or a paired client by its token. If
 /// neither, what to answer.
 async fn peer(
     app: &App,
@@ -1183,13 +1183,13 @@ async fn peer(
         let _ = tx.send(r);
     });
     match rx.await {
-        Ok(Ok(device)) if device.scope == flotilla_proto::Scope::Agent => {
-            Ok(Peer::Agent(device.id))
+        Ok(Ok(client)) if client.scope == flotilla_proto::Scope::Assistant => {
+            Ok(Peer::Assistant(client.id))
         }
-        Ok(Ok(device)) => Ok(Peer::Device(device.id)),
+        Ok(Ok(client)) => Ok(Peer::Client(client.id)),
         Ok(Err(e @ (AuthError::Unknown | AuthError::Lapsed))) => {
             eprintln!(
-                "[server] refused a device from {}: {e}",
+                "[server] refused a client from {}: {e}",
                 ip.as_deref().unwrap_or("?")
             );
             Err((StatusCode::UNAUTHORIZED, e.to_string()))
@@ -1217,7 +1217,7 @@ async fn descriptor(State(app): State<App>) -> Json<Descriptor> {
     })
 }
 
-/// Swap a pairing code for a device token. Wrong codes are limited for each address and, more
+/// Swap a pairing code for a client token. Wrong codes are limited for each address and, more
 /// loosely, across every address; while a limit is reached no code it covers is checked at all.
 async fn pair(
     State(app): State<App>,
@@ -1228,7 +1228,7 @@ async fn pair(
     let Ok(Json(req)) = body else {
         return refused(
             StatusCode::BAD_REQUEST,
-            "Send {code, device_name, platform}".into(),
+            "Send {code, client_name, platform}".into(),
         );
     };
     let ip = ip_of(&ext, &headers);
@@ -1250,7 +1250,7 @@ async fn pair(
         }
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let name = req.device_name.clone();
+    let name = req.client_name.clone();
     app.host.pair(req, ip.clone(), move |r| {
         let _ = tx.send(r);
     });
@@ -1267,25 +1267,25 @@ async fn pair(
     let from = ip.as_deref().unwrap_or("this machine");
     match result {
         Ok(p) => {
-            let agent = if p.scope == flotilla_proto::Scope::Agent {
-                " as an agent"
+            let assistant = if p.scope == flotilla_proto::Scope::Assistant {
+                " as an assistant"
             } else {
                 ""
             };
             eprintln!(
-                "[server] paired {:?} (device {}){agent} from {from}",
+                "[server] paired {:?} (client {}){assistant} from {from}",
                 flotilla_core::util::ellipsize(&name, 40),
-                p.device
+                p.client
             );
             let paired = Paired {
-                device: p.device,
+                client: p.client,
                 token: Secret(p.token),
                 server: app.host.info().clone(),
             };
             ([(header::CACHE_CONTROL, "no-store")], Json(paired)).into_response()
         }
         Err(e) => {
-            eprintln!("[server] didn't pair a device from {from}: {e}");
+            eprintln!("[server] didn't pair a client from {from}: {e}");
             let status = match &e {
                 PairError::Wrong => StatusCode::UNAUTHORIZED,
                 PairError::Used | PairError::Expired | PairError::Revoked => StatusCode::GONE,
@@ -1311,9 +1311,9 @@ async fn blob(
             return refused(status, msg);
         }
         // An agent sends no files.
-        Ok(Peer::Agent(_)) => {
+        Ok(Peer::Assistant(_)) => {
             drain_small(&headers, req.into_body()).await;
-            return refused(StatusCode::FORBIDDEN, "Agents can't send files".into());
+            return refused(StatusCode::FORBIDDEN, "Assistants can't send files".into());
         }
         Ok(_) => {}
     }
@@ -1371,7 +1371,7 @@ fn read_refused(e: ReadError) -> Response {
 
 /// `GET /v1/threads/:id/history?before=<seq>`: the page of older messages that ends at
 /// `before`, cut as the thread's view is, with its mark (`flotilla_proto::history`). It needs a
-/// device's token over TCP, as everything else does.
+/// client's token over TCP, as everything else does.
 async fn history(
     State(app): State<App>,
     ext: Extensions,
@@ -1587,7 +1587,7 @@ impl Outgoing {
 }
 
 /// One client: what it sends goes to the host; what the host has for it is written out. The
-/// host closes it (an `error`, then the socket) when its device is revoked.
+/// host closes it (an `error`, then the socket) when its client is revoked.
 async fn connection(app: App, socket: WebSocket, peer: Peer) {
     let _open = app.open.clone();
     let mut stop = app.stop.clone();
@@ -1698,8 +1698,8 @@ mod tests {
             })
             .await
             .unwrap();
-            // As devices are let in on This Mac (`Control::Open`).
-            let devices = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            // As clients are let in on This Mac (`Control::Open`).
+            let clients = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let mut fds: Vec<(i32, bool)> = server
                 .bound
                 .iter()
@@ -1709,7 +1709,7 @@ mod tests {
                     Bound::Memory(_) => None,
                 })
                 .collect();
-            fds.push((devices.as_raw_fd(), true));
+            fds.push((clients.as_raw_fd(), true));
             assert_eq!(fds.len(), 4);
             for (fd, tcp) in fds {
                 // SAFETY: reads flags of a descriptor this test holds open.
@@ -1996,11 +1996,11 @@ mod tests {
     fn a_bearer_token_is_read_from_its_header() {
         let mut h = HeaderMap::new();
         assert_eq!(bearer(&h), None);
-        h.insert(header::AUTHORIZATION, "Bearer fdt_abc".parse().unwrap());
-        assert_eq!(bearer(&h).as_deref(), Some("fdt_abc"));
-        h.insert(header::AUTHORIZATION, "bearer  fdt_abc ".parse().unwrap());
-        assert_eq!(bearer(&h).as_deref(), Some("fdt_abc"));
-        for bad in ["Basic abc", "Bearer", "Bearer ", "fdt_abc"] {
+        h.insert(header::AUTHORIZATION, "Bearer fct_abc".parse().unwrap());
+        assert_eq!(bearer(&h).as_deref(), Some("fct_abc"));
+        h.insert(header::AUTHORIZATION, "bearer  fct_abc ".parse().unwrap());
+        assert_eq!(bearer(&h).as_deref(), Some("fct_abc"));
+        for bad in ["Basic abc", "Bearer", "Bearer ", "fct_abc"] {
             h.insert(header::AUTHORIZATION, bad.parse().unwrap());
             assert_eq!(bearer(&h), None, "{bad}");
         }

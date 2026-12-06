@@ -49,13 +49,23 @@ import Testing
     @Test func `one paired server, kept as soon as it's saved`() throws {
         let d = try #require(UserDefaults(suiteName: "flotilla-tests-\(UUID().uuidString)"))
         #expect(PairedServer.load(d).server == nil)
-        let one = PairedServer(url: "https://box.tail1234.ts.net", id: "srv_1", device: "d1")
+        let one = PairedServer(url: "https://box.tail1234.ts.net", id: "srv_1", client: "d1")
         PairedServer.save(one, d)
         #expect(PairedServer.load(d).server == one && PairedServer.load(d).dropped.isEmpty)
-        let two = PairedServer(url: "http://127.0.0.1:7792", id: "srv_2", device: "d2")
+        let two = PairedServer(url: "http://127.0.0.1:7792", id: "srv_2", client: "d2")
         #expect(two.name == "127.0.0.1:7792" && one.name == "box")
         PairedServer.save(nil, d)
         #expect(PairedServer.load(d).server == nil)
+    }
+
+    /// A pairing is saved with its client id as `"client"`, and reads back.
+    @Test func `a pairing is saved with its client`() throws {
+        let d = try #require(UserDefaults(suiteName: "flotilla-tests-\(UUID().uuidString)"))
+        d.set(Data(#"{"url":"https://box.tail1234.ts.net","id":"srv_1","client":"c1"}"#.utf8), forKey: "pairedServer")
+        let server = try #require(PairedServer.load(d).server)
+        #expect(server == PairedServer(url: "https://box.tail1234.ts.net", id: "srv_1", client: "c1"))
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(server)) as? [String: String]
+        #expect(saved == ["url": "https://box.tail1234.ts.net", "id": "srv_1", "client": "c1"])
     }
 
     /// Before one server per phone, a phone kept a list: it keeps the one it was using, and
@@ -64,11 +74,11 @@ import Testing
         let d = try #require(UserDefaults(suiteName: "flotilla-tests-\(UUID().uuidString)"))
         let run = UUID().uuidString.prefix(8).lowercased()
         let (a, b, c) = (
-            PairedServer(url: "https://box.tail1234.ts.net", id: "srv_a\(run)", device: "da"),
-            PairedServer(url: "http://127.0.0.1:7792", id: "srv_b\(run)", device: "db"),
-            PairedServer(url: "https://work.example.com", id: "srv_c\(run)", device: "dc")
+            PairedServer(url: "https://box.tail1234.ts.net", id: "srv_a\(run)", client: "da"),
+            PairedServer(url: "http://127.0.0.1:7792", id: "srv_b\(run)", client: "db"),
+            PairedServer(url: "https://work.example.com", id: "srv_c\(run)", client: "dc")
         )
-        for s in [a, b, c] { #expect(Keychain.set("token-\(s.device)", server: s.id)) }
+        for s in [a, b, c] { #expect(Keychain.set("token-\(s.client)", server: s.id)) }
         defer { for s in [a, b, c] { Keychain.delete(server: s.id) } }
         struct List: Encodable { var all: [PairedServer]; var current: String? }
         d.set(try JSONEncoder().encode(List(all: [a, b, c], current: b.id)), forKey: "pairedServers")
@@ -93,7 +103,7 @@ import Testing
 
     /// A notification from a server this phone left (it couldn't be told) does nothing.
     @Test func `a notification from another server is ignored`() {
-        let model = AppModel(server: PairedServer(url: "http://127.0.0.1:7791", id: "srv_1", device: "d1"), token: nil)
+        let model = AppModel(server: PairedServer(url: "http://127.0.0.1:7791", id: "srv_1", client: "d1"), token: nil)
         let other: [AnyHashable: Any] = ["flotilla": ["server": "srv_2", "kind": "turn_finished", "thread": "t2"]]
         #expect(!model.shows(other))
         model.opened(other)

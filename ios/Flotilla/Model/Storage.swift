@@ -1,10 +1,10 @@
 import Foundation
 import Security
 
-/// The device's token for a server, in the Keychain: this device only, readable after the
+/// The client's token for a server, in the Keychain: this iPhone only, readable after the
 /// first unlock (so a reconnect in the background works), never in a file or the defaults.
 enum Keychain {
-    private static let service = "com.useflotilla.flotilla.device-token"
+    private static let service = "com.useflotilla.flotilla.client-token"
 
     static func token(server: String) -> String? {
         if case .found(let t) = lookup(server: server) { t } else { nil }
@@ -78,8 +78,8 @@ struct PairedServer: Codable, Hashable, Identifiable {
     var url: String
     /// The server's id (kept with its database, the same across restarts).
     var id: String
-    /// This phone's device id there.
-    var device: String
+    /// This phone's client id there.
+    var client: String
 
     /// What Settings calls it: the host's first label ("box" for
     /// `box.tail1234.ts.net`), or the address (with its port) for an IP.

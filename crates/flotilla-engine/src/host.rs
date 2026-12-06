@@ -24,28 +24,28 @@
 //!   the first is still running, its answer goes to the one that asked last.
 //! - **Setup** (`flotilla_core::doctor`): the checks run as the engine starts (and are
 //!   logged), every few hours, and when a client asks; Settings shows them. Only this machine
-//!   (the app's own host, or the server's Unix socket) may set the boat key: a paired device
-//!   is told to run `flotilla setup` on the server.
+//!   (the app's own host, or the server's Unix socket) may set the boat key or the Claude token
+//!   agents sign in with: a paired client is told to run `flotilla setup` on the server.
 //! - **Uploads** (`flotilla_core::blobs`): a prompt's files and skills come as blob ids, which
-//!   must be uploaded already; the host notes which device sent each, and sweeps what's no
+//!   must be uploaded already; the host notes which client sent each, and sweeps what's no
 //!   longer needed every few minutes.
-//! - **Devices.** A connection is this machine's (trusted: the app's own host, or a server's
-//!   Unix socket) or a paired device's, whose token the server checked through
+//! - **Clients.** A connection is this machine's (trusted: the app's own host, or a server's
+//!   Unix socket) or a paired client's, whose token the server checked through
 //!   [`Host::authenticate`] (the host owns the database, so a rebuild can't leave a check
-//!   reading the old file). A session belongs to the device that started it: another can't
-//!   resume it. Revoking a device (here, or by `flotilla devices revoke` writing the database,
+//!   reading the old file). A session belongs to the client that started it: another can't
+//!   resume it. Revoking a client (here, or by `flotilla clients revoke` writing the database,
 //!   which the host notices within half a second) closes its connections and forgets its
 //!   sessions.
 
 use crate::views::{self, Live};
 use crate::{Action, Changes, Cmd, Engine, Event, Events, Outcome};
-use flotilla_core::devices::{AuthError, Device, PairError, Paired};
+use flotilla_core::clients::{AuthError, Client, PairError, Paired};
 use flotilla_core::doctor::{Doctor, Probe};
 use flotilla_core::lock::Lock;
 use flotilla_core::store::{Activity, Store};
 use flotilla_proto::wire::{CAPABILITIES, Down, Hello, Op, PairRequest, ServerInfo, Up, Welcome};
 use flotilla_proto::{
-    Catalog, DeviceRow, Devices, EngineState, GhStatus, HistoryPage, Note, PROTOCOL, PairingCode,
+    Catalog, ClientRow, Clients, EngineState, GhStatus, HistoryPage, Note, PROTOCOL, PairingCode,
     RawEvent, Reply, ReqId, Request, Scope, Setting, Sidebar, SyncStatus, Usage, View, ViewKey,
 };
 use serde_json::Value;
@@ -96,25 +96,26 @@ pub enum Role {
 pub enum Peer {
     /// This machine, trusted: the app's own host, or a server's Unix socket.
     Local,
-    /// A paired device (by id), whose token was checked as it connected.
-    Device(String),
-    /// A paired device that may do only what an agent may ([`Scope::Agent`]: `flotilla mcp`).
-    Agent(String),
+    /// A paired client (by id), whose token was checked as it connected.
+    Client(String),
+    /// An assistant: a paired client that may do only what [`Scope::Assistant`] allows
+    /// (`flotilla mcp`).
+    Assistant(String),
 }
 
 impl Peer {
-    fn device(&self) -> Option<&str> {
+    fn client(&self) -> Option<&str> {
         match self {
             Peer::Local => None,
-            Peer::Device(d) | Peer::Agent(d) => Some(d),
+            Peer::Client(d) | Peer::Assistant(d) => Some(d),
         }
     }
 
     /// What it may do, as paired.
     pub fn scope(&self) -> Scope {
         match self {
-            Peer::Agent(_) => Scope::Agent,
-            Peer::Local | Peer::Device(_) => Scope::Full,
+            Peer::Assistant(_) => Scope::Assistant,
+            Peer::Local | Peer::Client(_) => Scope::Full,
         }
     }
 }
@@ -125,7 +126,7 @@ type Then<T> = Box<dyn FnOnce(T) + Send>;
 /// Why a read over HTTP (a history page, a whole string) got nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadError {
-    /// The device was removed since its token was checked.
+    /// The client was removed since its token was checked.
     Unpaired,
     /// No such thread, page or string (a string that changed since it was cut, included).
     Missing(String),
@@ -142,8 +143,8 @@ impl std::fmt::Display for ReadError {
     }
 }
 
-/// What a revoked device's connections are told as they close.
-pub const REVOKED: &str = "This device was removed from the server: pair it again to connect";
+/// What a revoked client's connections are told as they close.
+pub const REVOKED: &str = "This client was removed from the server: pair it again to connect";
 
 /// What an offline host (dev: no engine) answers whatever needs the engine.
 pub const OFFLINE: &str = "Not available offline";
@@ -154,10 +155,10 @@ pub const USAGE_KEY: &str = "usage";
 
 enum In {
     Connect(ConnId, Outbox, Peer),
-    /// A device's token, and where it's connecting from: which device it is.
-    Auth(String, Option<String>, Then<Result<Device, AuthError>>),
-    /// A pairing code to spend on a new device, from `ip`.
-    /// With a note to keep of the new device (`Store::pair_device_noting`).
+    /// A client's token, and where it's connecting from: which client it is.
+    Auth(String, Option<String>, Then<Result<Client, AuthError>>),
+    /// A pairing code to spend on a new client, from `ip`.
+    /// With a note to keep of the new client (`Store::pair_client_noting`).
     Pair(
         PairRequest,
         Option<String>,
@@ -182,11 +183,11 @@ enum In {
     Answer(u64, Result<Reply, String>),
     /// The setup checks begun as this run are done.
     Doctor(u64, Doctor),
-    /// The server listens for devices on this TCP port (None: no longer).
+    /// The server listens for clients on this TCP port (None: no longer).
     Serving(Option<u16>),
     /// Remote MCP listens on this port (None: it doesn't).
     ServingMcp(Option<u16>),
-    /// APNs says this device's push token (the second) is gone.
+    /// APNs says this client's push token (the second) is gone.
     PushGone(String, String),
     Shutdown,
 }
@@ -232,7 +233,7 @@ impl Host {
         self.connect_as(out, Peer::Local)
     }
 
-    /// A new client, `peer`. A device revoked since its token was checked is closed at once.
+    /// A new client, `peer`. A client revoked since its token was checked is closed at once.
     pub fn connect_as(&self, out: Outbox, peer: Peer) -> Conn {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let _ = self.tx.send(In::Connect(id, out, peer));
@@ -244,12 +245,12 @@ impl Host {
         }
     }
 
-    /// Which device `token` is (seen now, from `ip`), or why it isn't one: `done` is told.
+    /// Which client `token` is (seen now, from `ip`), or why it isn't one: `done` is told.
     pub fn authenticate(
         &self,
         token: String,
         ip: Option<String>,
-        done: impl FnOnce(Result<Device, AuthError>) + Send + 'static,
+        done: impl FnOnce(Result<Client, AuthError>) + Send + 'static,
     ) {
         if let Err(mpsc::SendError(In::Auth(_, _, done))) =
             self.tx.send(In::Auth(token, ip, Box::new(done)))
@@ -258,7 +259,7 @@ impl Host {
         }
     }
 
-    /// Spend a pairing code on a new device: its token, or why not.
+    /// Spend a pairing code on a new client: its token, or why not.
     pub fn pair(
         &self,
         req: PairRequest,
@@ -268,7 +269,7 @@ impl Host {
         self.pair_noting(req, ip, None, done);
     }
 
-    /// `pair`, noting the new device under `note` in the same write (an OAuth sign-in's, till
+    /// `pair`, noting the new client under `note` in the same write (an OAuth sign-in's, till
     /// its client has the token).
     pub fn pair_noting(
         &self,
@@ -284,7 +285,7 @@ impl Host {
         }
     }
 
-    /// A page of a thread's older messages (`flotilla_proto::history`), for `peer`: a device
+    /// A page of a thread's older messages (`flotilla_proto::history`), for `peer`: a client
     /// is checked again here, as a connection is, so one revoked since its token was checked
     /// reads nothing.
     pub fn history(
@@ -331,7 +332,7 @@ impl Host {
         &self.info
     }
 
-    /// It serves devices on TCP `port` (None: no longer): the setup checks look at Tailscale,
+    /// It serves clients on TCP `port` (None: no longer): the setup checks look at Tailscale,
     /// which must forward to it when it's set up to. Checks again.
     pub fn serving(&self, port: Option<u16>) {
         let _ = self.tx.send(In::Serving(port));
@@ -448,11 +449,11 @@ enum Has {
 struct Session {
     /// Which life of this session id it is (a new one each time it starts afresh).
     life: u64,
-    /// The device it belongs to (none: this machine's). Only it may resume the session.
-    device: Option<String>,
-    /// What it may do: its device's scope, or less if its hello asked (set at each hello). An
-    /// agent's requests and views are held to [`Request::agent_refusal`] and
-    /// [`ViewKey::agent_may`], and the threads it reads aren't on screen: not marked read, not
+    /// The client it belongs to (none: this machine's). Only it may resume the session.
+    client: Option<String>,
+    /// What it may do: its client's scope, or less if its hello asked (set at each hello). An
+    /// assistant's requests and views are held to [`Request::assistant_refusal`] and
+    /// [`ViewKey::assistant_may`], and the threads it reads aren't on screen: not marked read, not
     /// polled for it, no streaming text.
     scope: Scope,
     conn: Option<ConnId>,
@@ -469,10 +470,10 @@ struct Session {
 }
 
 impl Session {
-    fn new(conn: ConnId, life: u64, device: Option<String>) -> Session {
+    fn new(conn: ConnId, life: u64, client: Option<String>) -> Session {
         Session {
             life,
-            device,
+            client,
             scope: Scope::Full,
             conn: Some(conn),
             seen: None,
@@ -562,6 +563,9 @@ struct State {
     engine_error: Option<String>,
     /// The saved boat key's last four characters.
     boat_key: Option<String>,
+    /// Whether a Claude token is kept where secrets are kept (Settings can replace or remove
+    /// it): read as the host starts, after each run of the checks, and when it's set.
+    claude_token: bool,
     status: SyncStatus,
     github: GhStatus,
     usage: Option<Usage>,
@@ -601,9 +605,9 @@ struct State {
     skills_error: Option<String>,
     /// The database is being rebuilt (the store is closed meanwhile).
     rebuilding: bool,
-    /// The paired devices (id, last seen) as last read, to notice changes made elsewhere, and
+    /// The paired clients (id, last seen) as last read, to notice changes made elsewhere, and
     /// when they were last read and connected ones last marked seen.
-    device_marks: Vec<(String, i64)>,
+    client_marks: Vec<(String, i64)>,
     watched: Instant,
     touched: Instant,
     /// The setup checks as last run, whether they're running now, who asked for them, and
@@ -618,7 +622,7 @@ struct State {
     doctor_waiters: Vec<Who>,
     doctored: Option<Instant>,
     probe: Arc<dyn Probe + Send + Sync>,
-    /// The TCP port it serves devices on, if it does.
+    /// The TCP port it serves clients on, if it does.
     serving: Option<u16>,
     /// The port remote MCP listens on, if it does.
     serving_mcp: Option<u16>,
@@ -649,8 +653,8 @@ struct Connected {
     peer: Peer,
 }
 
-/// How often the host looks for devices paired or revoked elsewhere (`flotilla pair`,
-/// `flotilla devices revoke`), and marks connected ones seen.
+/// How often the host looks for clients paired or revoked elsewhere (`flotilla pair`,
+/// `flotilla clients revoke`), and marks connected ones seen.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 const TOUCH_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -673,6 +677,7 @@ impl State {
             engine: None,
             engine_error: None,
             boat_key: None,
+            claude_token: false,
             status: SyncStatus::default(),
             github: GhStatus::Unknown,
             usage: None,
@@ -698,7 +703,7 @@ impl State {
             live: HashMap::new(),
             skills_error: None,
             rebuilding: false,
-            device_marks: Vec::new(),
+            client_marks: Vec::new(),
             watched: Instant::now(),
             touched: Instant::now(),
             doctor: None,
@@ -729,6 +734,7 @@ impl State {
         match self.mode.clone() {
             Mode::Engine => {
                 self.start_engine();
+                self.read_claude_token();
                 self.run_doctor();
                 self.start_push();
             }
@@ -744,10 +750,10 @@ impl State {
             }
             Mode::Fake(f) => self.engine = Some(Behind::Fake(f)),
         }
-        self.device_marks = self
+        self.client_marks = self
             .store
             .as_ref()
-            .and_then(|s| s.device_marks().ok())
+            .and_then(|s| s.client_marks().ok())
             .unwrap_or_default();
         while self.turn(&rx) {}
         // No one reads what the engine says now. Dropping `self` stops it, and lets go of the
@@ -780,8 +786,8 @@ impl State {
                         .map(flotilla_core::push::targets)
                         .unwrap_or_default(),
                 );
-                match flotilla_core::push::Pusher::start(mode, registered, move |device, id| {
-                    drop(tx.send(In::PushGone(device, id)))
+                match flotilla_core::push::Pusher::start(mode, registered, move |client, id| {
+                    drop(tx.send(In::PushGone(client, id)))
                 }) {
                     Ok(p) => {
                         eprintln!("[push] notifications on ({how})");
@@ -807,11 +813,11 @@ impl State {
         }
     }
 
-    /// What the sending thread checks a queued notification's devices against: each one's
+    /// What the sending thread checks a queued notification's clients against: each one's
     /// registration (`flotilla_core::push::Target::id`).
-    fn registered(&self, device: &str, id: Option<&str>) {
+    fn registered(&self, client: &str, id: Option<&str>) {
         if let Some(p) = &self.push {
-            p.registrations.set(device, id);
+            p.registrations.set(client, id);
         }
     }
 
@@ -856,7 +862,7 @@ impl State {
         }
     }
 
-    /// Wait for input (until the watcher is next due), take what's there, look for devices
+    /// Wait for input (until the watcher is next due), take what's there, look for clients
     /// changed elsewhere when that's due, then flush if anything happened. False to stop.
     fn turn(&mut self, rx: &mpsc::Receiver<In>) -> bool {
         let first = match rx.recv_timeout(WATCH_EVERY.saturating_sub(self.watched.elapsed())) {
@@ -880,7 +886,7 @@ impl State {
             }
         }
         if self.watched.elapsed() >= WATCH_EVERY {
-            busy |= self.watch_devices();
+            busy |= self.watch_clients();
             self.chores();
         }
         if busy {
@@ -943,7 +949,7 @@ impl State {
     }
 
     /// Where the checks look. A server checks Tailscale while it serves; the app only while it
-    /// forwards through Tailscale to the devices it lets in, and its fixes stay its own.
+    /// forwards through Tailscale to the clients it lets in, and its fixes stay its own.
     fn doctor_at(&self) -> flotilla_core::doctor::At {
         let tailscale = match self.role {
             Role::Server => self.serving.is_some(),
@@ -965,6 +971,13 @@ impl State {
         }
     }
 
+    /// Whether a Claude token is kept where secrets are kept (never the token).
+    fn read_claude_token(&mut self) {
+        self.claude_token = flotilla_core::secrets::store()
+            .kept(flotilla_core::secrets::Name::ClaudeToken)
+            .is_ok_and(|t| t.is_some());
+    }
+
     /// Run the checks afresh, even if some are under way: what they find is dropped.
     fn rerun_doctor(&mut self) {
         self.doctoring = false;
@@ -980,48 +993,52 @@ impl State {
             eprintln!("[doctor] {line}");
         }
         self.doctor = Some(doctor);
+        // `flotilla setup` may have kept or replaced it meanwhile.
+        if matches!(self.mode, Mode::Engine) {
+            self.read_claude_token();
+        }
         self.dirty.insert(ViewKey::Settings);
         for who in std::mem::take(&mut self.doctor_waiters) {
             self.answer(&who, Ok(Reply::Done));
         }
     }
 
-    /// The paired device a request came from (none: this machine).
-    fn device_of(&self, who: &Who) -> Option<String> {
+    /// The paired client a request came from (none: this machine).
+    fn client_of(&self, who: &Who) -> Option<String> {
         self.sessions
             .get(&who.session)
-            .and_then(|s| s.device.clone())
+            .and_then(|s| s.client.clone())
     }
 
-    /// The device's name as paired, or this machine's.
-    fn device_name(&self, device: Option<&str>) -> String {
-        match device {
+    /// The client's name as paired, or this machine's.
+    fn client_name(&self, client: Option<&str>) -> String {
+        match client {
             None => flotilla_core::util::machine_name(),
             Some(id) => self
                 .store
                 .as_ref()
-                .and_then(|s| s.devices(flotilla_core::util::now_ms()).ok())
+                .and_then(|s| s.clients(flotilla_core::util::now_ms()).ok())
                 .and_then(|d| d.into_iter().find(|d| d.id == id).map(|d| d.name))
-                .unwrap_or_else(|| "another device".into()),
+                .unwrap_or_else(|| "another client".into()),
         }
     }
 
-    /// A prompt's files: each uploaded already, and noted as from the device that sent it.
+    /// A prompt's files: each uploaded already, and noted as from the client that sent it.
     fn uploaded(&self, who: &Who, files: &mut [flotilla_proto::Attached]) -> Result<(), String> {
         flotilla_core::attach::check_uploaded(
             files,
             &flotilla_core::blobs::Blobs::beside(&self.db),
         )?;
-        let from = self.device_of(who);
+        let from = self.client_of(who);
         for f in files {
             f.from = from.clone();
         }
         Ok(())
     }
 
-    /// Devices paired or revoked elsewhere: the view again, and a revoked one's connections
+    /// Clients paired or revoked elsewhere: the view again, and a revoked one's connections
     /// closed. True if anything changed.
-    fn watch_devices(&mut self) -> bool {
+    fn watch_clients(&mut self) -> bool {
         self.watched = Instant::now();
         let Some(store) = self.store.as_ref() else {
             return false;
@@ -1029,57 +1046,57 @@ impl State {
         if self.touched.elapsed() >= TOUCH_EVERY {
             self.touched = Instant::now();
             let now = flotilla_core::util::now_ms();
-            for d in self.connected_devices() {
-                let _ = store.touch_device(&d, now);
+            for d in self.connected_clients() {
+                let _ = store.touch_client(&d, now);
             }
         }
-        let Ok(marks) = store.device_marks() else {
+        let Ok(marks) = store.client_marks() else {
             return false;
         };
-        if marks == self.device_marks {
+        if marks == self.client_marks {
             return false;
         }
         let paired: HashSet<&str> = marks.iter().map(|(id, _)| id.as_str()).collect();
         let gone: BTreeSet<String> = self
-            .connected_devices()
+            .connected_clients()
             .into_iter()
             .filter(|d| !paired.contains(d.as_str()))
             .collect();
-        self.device_marks = marks;
-        self.dirty.insert(ViewKey::Devices);
+        self.client_marks = marks;
+        self.dirty.insert(ViewKey::Clients);
         for d in gone {
             self.revoked(&d);
         }
         true
     }
 
-    /// The devices with a connection open.
-    fn connected_devices(&self) -> BTreeSet<String> {
+    /// The clients with a connection open.
+    fn connected_clients(&self) -> BTreeSet<String> {
         self.conns
             .values()
-            .filter_map(|c| c.peer.device().map(str::to_string))
+            .filter_map(|c| c.peer.client().map(str::to_string))
             .collect()
     }
 
-    /// A device is no longer paired: close its connections and forget its sessions.
-    fn revoked(&mut self, device: &str) {
+    /// A client is no longer paired: close its connections and forget its sessions.
+    fn revoked(&mut self, client: &str) {
         let conns: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|(_, c)| c.peer.device() == Some(device))
+            .filter(|(_, c)| c.peer.client() == Some(client))
             .map(|(id, _)| *id)
             .collect();
         for conn in conns {
             self.kick(conn, REVOKED);
         }
         self.sessions
-            .retain(|_, s| s.device.as_deref() != Some(device));
+            .retain(|_, s| s.client.as_deref() != Some(client));
         // No more notifications for it, queued ones included.
         if let Some(store) = &self.store {
-            let _ = flotilla_core::push::unregister(store, device);
+            let _ = flotilla_core::push::unregister(store, client);
         }
-        self.registered(device, None);
-        self.dirty.insert(ViewKey::Devices);
+        self.registered(client, None);
+        self.dirty.insert(ViewKey::Clients);
         self.sync_open();
     }
 
@@ -1341,7 +1358,7 @@ impl State {
                     let r =
                         store.authenticate(&token, ip.as_deref(), flotilla_core::util::now_ms());
                     if r.is_ok() {
-                        self.dirty.insert(ViewKey::Devices);
+                        self.dirty.insert(ViewKey::Clients);
                     }
                     done(r)
                 }
@@ -1358,9 +1375,9 @@ impl State {
                     if let Some(c) = &standing {
                         req.code.0 = c.code.clone();
                     }
-                    let r = store.pair_device_noting(
+                    let r = store.pair_client_noting(
                         &req.code.0,
-                        &req.device_name,
+                        &req.client_name,
                         &req.platform,
                         asked,
                         ip.as_deref(),
@@ -1368,7 +1385,7 @@ impl State {
                         note,
                     );
                     if r.is_ok() {
-                        self.dirty.insert(ViewKey::Devices);
+                        self.dirty.insert(ViewKey::Clients);
                     } else if let Some(c) = &standing {
                         let _ = store.revoke_code(&c.id, now);
                     }
@@ -1401,12 +1418,12 @@ impl State {
                 }
             }
             In::Doctor(run, d) => self.doctored(run, d),
-            In::PushGone(device, id) => {
+            In::PushGone(client, id) => {
                 if let Some(store) = &self.store {
-                    flotilla_core::push::forget(store, &device, &id);
+                    flotilla_core::push::forget(store, &client, &id);
                     self.registered(
-                        &device,
-                        flotilla_core::push::registration_of(store, &device).as_deref(),
+                        &client,
+                        flotilla_core::push::registration_of(store, &client).as_deref(),
                     );
                 }
             }
@@ -1427,7 +1444,7 @@ impl State {
         true
     }
 
-    /// Read for `peer`, unless it's a device that's no longer paired.
+    /// Read for `peer`, unless it's a client that's no longer paired.
     fn read<T>(
         &self,
         peer: &Peer,
@@ -1438,22 +1455,22 @@ impl State {
                 "The server is rebuilding its database: try again in a moment".into(),
             ));
         };
-        if let Some(device) = peer.device()
-            && !store.device_paired(device).unwrap_or(false)
+        if let Some(client) = peer.client()
+            && !store.client_paired(client).unwrap_or(false)
         {
             return Err(ReadError::Unpaired);
         }
         f(store)
     }
 
-    /// A new connection. A device revoked since its token was checked (here, before this) is
+    /// A new connection. A client revoked since its token was checked (here, before this) is
     /// closed at once.
     fn connected(&mut self, id: ConnId, out: Outbox, peer: Peer) {
-        if let Some(device) = peer.device() {
+        if let Some(client) = peer.client() {
             let paired = self
                 .store
                 .as_ref()
-                .is_some_and(|s| s.device_paired(device).unwrap_or(false));
+                .is_some_and(|s| s.client_paired(client).unwrap_or(false));
             if !paired {
                 (out.0)(Down::Error {
                     msg: if self.store.is_some() {
@@ -1464,7 +1481,7 @@ impl State {
                 });
                 return;
             }
-            self.dirty.insert(ViewKey::Devices);
+            self.dirty.insert(ViewKey::Clients);
         }
         self.conns.insert(
             id,
@@ -1489,8 +1506,8 @@ impl State {
                 };
                 s.seen = Some(id);
                 let life = s.life;
-                let refused = (s.scope == Scope::Agent)
-                    .then(|| req.agent_refusal(s.device.as_deref()))
+                let refused = (s.scope == Scope::Assistant)
+                    .then(|| req.assistant_refusal(s.client.as_deref()))
                     .flatten();
                 let who = Who { session, life, id };
                 match refused {
@@ -1516,10 +1533,10 @@ impl State {
     }
 
     fn hello(&mut self, conn: ConnId, hello: Hello) {
-        let Some((out, device, paired)) = self.conns.get(&conn).map(|c| {
+        let Some((out, client, paired)) = self.conns.get(&conn).map(|c| {
             (
                 c.out.clone(),
-                c.peer.device().map(str::to_string),
+                c.peer.client().map(str::to_string),
                 c.peer.scope(),
             )
         }) else {
@@ -1536,9 +1553,9 @@ impl State {
             return;
         }
         let sid = hello.session.clone();
-        // A session is its device's alone: no other may resume it (or take it over).
-        if self.sessions.get(&sid).is_some_and(|s| s.device != device) {
-            self.kick(conn, "That session belongs to another device");
+        // A session is its client's alone: no other may resume it (or take it over).
+        if self.sessions.get(&sid).is_some_and(|s| s.client != client) {
+            self.kick(conn, "That session belongs to another client");
             return;
         }
         // This connection's earlier session, if it said hello as another: that one's away now,
@@ -1574,7 +1591,7 @@ impl State {
             Some(s) => (s, true),
             None => {
                 self.next_token += 1;
-                (Session::new(conn, self.next_token, device.clone()), false)
+                (Session::new(conn, self.next_token, client.clone()), false)
             }
         };
         let life = session.life;
@@ -1582,7 +1599,7 @@ impl State {
         let subs: BTreeMap<ViewKey, Has> = hello
             .subs
             .into_iter()
-            .filter(|h| scope == Scope::Full || h.view.agent_may())
+            .filter(|h| scope == Scope::Full || h.view.assistant_may())
             .map(|h| {
                 (
                     h.view,
@@ -1620,7 +1637,7 @@ impl State {
             resumed,
             seen,
             caps: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-            device,
+            client,
             adopted,
         }));
         // After its views (and what it missed, kept in `replay`): the open threads' streaming
@@ -1646,12 +1663,12 @@ impl State {
         let Some(c) = self.conns.remove(&conn) else {
             return;
         };
-        if let Some(device) = c.peer.device() {
+        if let Some(client) = c.peer.client() {
             // Seen until now; and it's no longer connected.
             if let Some(store) = &self.store {
-                let _ = store.touch_device(device, flotilla_core::util::now_ms());
+                let _ = store.touch_client(client, flotilla_core::util::now_ms());
             }
-            self.dirty.insert(ViewKey::Devices);
+            self.dirty.insert(ViewKey::Clients);
         }
         let Some(sid) = c.session else { return };
         if let Some(s) = self.sessions.get_mut(&sid)
@@ -1669,12 +1686,12 @@ impl State {
             return;
         };
         // Not an agent's to see: nothing is sent.
-        if s.scope == Scope::Agent && !view.agent_may() {
+        if s.scope == Scope::Assistant && !view.assistant_may() {
             return;
         }
         s.subs.insert(view.clone(), Has::Nothing);
         // An agent reading a thread doesn't have it on screen (`open_threads`).
-        if s.scope == Scope::Agent {
+        if s.scope == Scope::Assistant {
             self.dirty.insert(view);
             return;
         }
@@ -1958,8 +1975,8 @@ impl State {
                     )),
                     Err(e) => Err(e.plain()),
                 };
-                let from = self.device_of(&who);
-                let from_name = self.device_name(from.as_deref());
+                let from = self.client_of(&who);
+                let from_name = self.client_name(from.as_deref());
                 let r = size.and_then(|size| {
                     let kept = flotilla_core::skills::UserSkill {
                         name: skill.name,
@@ -2006,23 +2023,23 @@ impl State {
                     self.no_engine(&who);
                 }
             }
-            // Every connection is this machine's or a paired device's, so any may make one.
+            // Every connection is this machine's or a paired client's, so any may make one.
             Request::PairCode { ttl_secs } => {
                 let made_by = self
                     .sessions
                     .get(&who.session)
-                    .and_then(|s| s.device.clone())
+                    .and_then(|s| s.client.clone())
                     .unwrap_or_else(|| "local".into());
                 let ttl = ttl_secs
                     .map(Duration::from_secs)
-                    .unwrap_or(flotilla_core::devices::CODE_TTL);
+                    .unwrap_or(flotilla_core::clients::CODE_TTL);
                 let result = match store.kv_get(SERVER_URL_KEY).ok().flatten() {
                     None => Err(match self.role {
                         Role::Server => {
-                            "Flotilla isn't serving other devices here: run `flotilla serve`"
+                            "Flotilla isn't serving other clients here: run `flotilla serve`"
                                 .to_string()
                         }
-                        Role::App => "Let other devices connect first".to_string(),
+                        Role::App => "Let other clients connect first".to_string(),
                     }),
                     Some(url) => store
                         .mint_code(ttl, &made_by, flotilla_core::util::now_ms())
@@ -2042,7 +2059,7 @@ impl State {
                 };
                 self.answer(&who, result);
             }
-            // A read of every thread: a device is checked again here, as a page of history
+            // A read of every thread: a client is checked again here, as a page of history
             // is, so one revoked since it connected (and not yet closed) reads nothing.
             Request::PutSchedule(_) if matches!(self.mode, Mode::Demo) => {
                 self.answer(&who, Err(crate::demo::refused("schedules")))
@@ -2065,8 +2082,8 @@ impl State {
                 Err(e) => self.answer(&who, Err(e.plain())),
             },
             Request::Search { query, limit } => {
-                let r = match self.device_of(&who) {
-                    Some(device) if !store.device_paired(&device).unwrap_or(false) => {
+                let r = match self.client_of(&who) {
+                    Some(client) if !store.client_paired(&client).unwrap_or(false) => {
                         Err(REVOKED.to_string())
                     }
                     _ => store
@@ -2076,41 +2093,41 @@ impl State {
                 };
                 self.answer(&who, r);
             }
-            Request::RevokeDevice(device) => match store.revoke_device(&device) {
+            Request::RevokeClient(client) => match store.revoke_client(&client) {
                 Ok(true) => {
-                    self.device_marks.retain(|(d, _)| *d != device);
-                    // Answered first: the device revoked may be the one asking.
+                    self.client_marks.retain(|(d, _)| *d != client);
+                    // Answered first: the client revoked may be the one asking.
                     self.answer(&who, Ok(Reply::Done));
-                    self.revoked(&device);
+                    self.revoked(&client);
                 }
-                Ok(false) => self.answer(&who, Err("There's no such device".into())),
+                Ok(false) => self.answer(&who, Err("There's no such client".into())),
                 Err(e) => self.answer(&who, Err(e.plain())),
             },
-            Request::RenameDevice { device, name } => {
-                let r = match store.rename_device(&device, &name) {
+            Request::RenameClient { client, name } => {
+                let r = match store.rename_client(&client, &name) {
                     Ok(true) => {
-                        self.dirty.insert(ViewKey::Devices);
+                        self.dirty.insert(ViewKey::Clients);
                         Ok(Reply::Done)
                     }
-                    Ok(false) => Err("There's no such device".to_string()),
+                    Ok(false) => Err("There's no such client".to_string()),
                     Err(e) => Err(e.plain()),
                 };
                 self.answer(&who, r);
             }
-            // A phone's address for notifications: only a paired device's, one per device.
+            // A phone's address for notifications: only a paired client's, one per client.
             Request::RegisterPush(token) => {
                 let r =
-                    match self.device_of(&who) {
-                        None => Err("Notifications go to paired devices; this machine isn't one"
+                    match self.client_of(&who) {
+                        None => Err("Notifications go to paired clients; this machine isn't one"
                             .to_string()),
-                        Some(device) => flotilla_core::push::register(
+                        Some(client) => flotilla_core::push::register(
                             store,
-                            &device,
+                            &client,
                             &token,
                             flotilla_core::util::now_ms(),
                         )
                         .map(|id| {
-                            self.registered(&device, Some(&id));
+                            self.registered(&client, Some(&id));
                             // How this server sends: the phone registers with a relay only if
                             // it's this server's.
                             Reply::Push(flotilla_proto::PushMode {
@@ -2121,11 +2138,11 @@ impl State {
                 self.answer(&who, r);
             }
             Request::UnregisterPush => {
-                let r = match self.device_of(&who) {
+                let r = match self.client_of(&who) {
                     None => Ok(Reply::Done),
-                    Some(device) => {
-                        self.registered(&device, None);
-                        flotilla_core::push::unregister(store, &device)
+                    Some(client) => {
+                        self.registered(&client, None);
+                        flotilla_core::push::unregister(store, &client)
                             .map(|_| Reply::Done)
                             .map_err(|e| e.plain())
                     }
@@ -2133,7 +2150,7 @@ impl State {
                 self.answer(&who, r);
             }
             // Secrets stay where the engine runs: only this machine sets them.
-            Request::SetBoatKey(_) if self.device_of(&who).is_some() => {
+            Request::SetBoatKey(_) if self.client_of(&who).is_some() => {
                 self.answer(
                     &who,
                     Err("Set the boat key on the server: run `flotilla setup` there".into()),
@@ -2161,6 +2178,33 @@ impl State {
                 }
                 Err(e) => self.answer(&who, Err(e.to_string())),
             },
+            Request::SetClaudeToken(_) if self.client_of(&who).is_some() => {
+                self.answer(
+                    &who,
+                    Err(
+                        "Give the server a Claude token on the server: run `flotilla setup` there"
+                            .into(),
+                    ),
+                );
+            }
+            Request::SetClaudeToken(token) => {
+                let r = match &token {
+                    Some(t) => flotilla_core::secrets::set_claude_token(&t.0),
+                    None => flotilla_core::secrets::remove_claude_token(),
+                };
+                match r {
+                    Ok(()) => {
+                        self.claude_token = token.is_some();
+                        self.dirty.insert(ViewKey::Settings);
+                        self.answer(&who, Ok(Reply::Done));
+                        // Whether agents can run with it now (agents read it each turn).
+                        if matches!(self.mode, Mode::Engine) {
+                            self.rerun_doctor();
+                        }
+                    }
+                    Err(e) => self.answer(&who, Err(e.to_string())),
+                }
+            }
             Request::Rebuild => {
                 if self.engine.is_none() {
                     self.no_engine(&who);
@@ -2525,7 +2569,7 @@ impl State {
         let from = existing
             .as_ref()
             .map(|e| e.from.clone())
-            .unwrap_or_else(|| self.device_name(self.device_of(&who).as_deref()));
+            .unwrap_or_else(|| self.client_name(self.client_of(&who).as_deref()));
         let schedule = flotilla_proto::Schedule {
             id: spec.id,
             prompt: spec.prompt,
@@ -3151,13 +3195,13 @@ impl State {
                         }
                     }
                 }
-                ViewKey::Devices if dirty.contains(key) => {
-                    let connected = self.connected_devices();
-                    match store.devices(flotilla_core::util::now_ms()) {
-                        Ok(devices) => View::Devices(Devices {
-                            devices: devices
+                ViewKey::Clients if dirty.contains(key) => {
+                    let connected = self.connected_clients();
+                    match store.clients(flotilla_core::util::now_ms()) {
+                        Ok(clients) => View::Clients(Clients {
+                            clients: clients
                                 .into_iter()
-                                .map(|d| DeviceRow {
+                                .map(|d| ClientRow {
                                     connected: connected.contains(&d.id),
                                     id: d.id,
                                     name: d.name,
@@ -3169,7 +3213,7 @@ impl State {
                                 .collect(),
                         }),
                         Err(e) => {
-                            eprintln!("[host] couldn't read the devices: {e}");
+                            eprintln!("[host] couldn't read the clients: {e}");
                             continue;
                         }
                     }
@@ -3198,7 +3242,12 @@ impl State {
                         || !changes.projects.is_empty()
                         || skills_moved =>
                 {
-                    match views::settings(store, self.boat_key.clone(), self.doctor.clone()) {
+                    match views::settings(
+                        store,
+                        self.boat_key.clone(),
+                        self.claude_token,
+                        self.doctor.clone(),
+                    ) {
                         Ok(v) => {
                             self.skills_error = v.skills_error.clone();
                             View::Settings(v)
@@ -3923,7 +3972,7 @@ mod tests {
             read(&mut f, Peer::Local, "t1", 4).unwrap().messages[0].seq,
             200
         );
-        // None past the end, nor of a thread that isn't; nothing for a device that's gone.
+        // None past the end, nor of a thread that isn't; nothing for a client that's gone.
         assert_eq!(
             read(&mut f, Peer::Local, "t1", 5).unwrap().messages.len(),
             1
@@ -3941,7 +3990,7 @@ mod tests {
             Err(ReadError::Missing(_))
         ));
         assert_eq!(
-            read(&mut f, Peer::Device(s("dev_gone")), "t1", 0),
+            read(&mut f, Peer::Client(s("dev_gone")), "t1", 0),
             Err(ReadError::Unpaired)
         );
         // The cut string whole, by its mark; once changed, it's gone.
@@ -3987,7 +4036,7 @@ mod tests {
         assert_eq!(
             full(
                 &mut f,
-                Peer::Device(s("dev_gone")),
+                Peer::Client(s("dev_gone")),
                 big.seq,
                 &big.cut[0].mark
             ),
@@ -4792,7 +4841,7 @@ mod tests {
     }
 
     /// A demo refuses what would reach a model or run later (a suggested name, a schedule),
-    /// and its standing code pairs any number of devices; elsewhere it's no code at all.
+    /// and its standing code pairs any number of clients; elsewhere it's no code at all.
     #[test]
     fn a_demo_refuses_a_model_and_schedules_and_pairs_with_its_code() {
         use flotilla_proto::{ScheduleSpec, Target, When};
@@ -4819,7 +4868,7 @@ mod tests {
             let to = got.clone();
             let req = PairRequest {
                 code: flotilla_proto::Secret(code.clone()),
-                device_name: s("iPhone"),
+                client_name: s("iPhone"),
                 platform: s("ios"),
                 scope: None,
             };
@@ -4835,7 +4884,7 @@ mod tests {
         assert!(pair(&mut f.state));
         assert_eq!(
             f.store()
-                .devices(flotilla_core::util::now_ms())
+                .clients(flotilla_core::util::now_ms())
                 .unwrap()
                 .len(),
             2
@@ -5762,7 +5811,7 @@ mod tests {
             [(flotilla_proto::AlertKind::StartFailed, Some(s("child")))]
         );
         // A reconnect that got everything is sent no alert again; one that missed the last
-        // gets only that one, with the id it had (so a device that did show it won't again).
+        // gets only that one, with the id it had (so a client that did show it won't again).
         let conn = f.clients[0].conn;
         f.state.take(In::Gone(conn));
         let got = f.state.sessions.get(&session).map(|s| s.last).unwrap();
@@ -5909,7 +5958,7 @@ mod tests {
         }));
         f.store().insert_thread(&thread("t1", None)).unwrap();
         let (phone, _) = paired(&f, "iPhone");
-        let c = f.connect_peer("phone", Peer::Device(phone.clone()), None, vec![], None);
+        let c = f.connect_peer("phone", Peer::Client(phone.clone()), None, vec![], None);
         f.flush_raw(c);
         let token = |t: &str| {
             Request::RegisterPush(flotilla_proto::PushToken {
@@ -5922,7 +5971,7 @@ mod tests {
         // This machine isn't a phone; a token that isn't one is refused.
         f.ask(1, token(&"ab".repeat(32)));
         assert!(
-            matches!(&f.flush()[..], [ServerMsg::Res { id: 1, result: Err(e) }] if e.contains("paired devices"))
+            matches!(&f.flush()[..], [ServerMsg::Res { id: 1, result: Err(e) }] if e.contains("paired clients"))
         );
         f.ask_on(c, 2, token("nope"));
         f.ask_on(c, 3, token(&"ab".repeat(32)));
@@ -5968,7 +6017,7 @@ mod tests {
                 jobs[0]
                     .targets
                     .iter()
-                    .map(|t| t.device.as_str())
+                    .map(|t| t.client.as_str())
                     .collect::<Vec<_>>(),
                 [phone.as_str()]
             );
@@ -5982,7 +6031,7 @@ mod tests {
         // APNs says the token is gone: forgotten.
         f.state.take(In::PushGone(phone.clone(), "ab".repeat(32)));
         assert!(flotilla_core::push::targets(f.store()).is_empty());
-        // Unregistering, and revoking the device, leave nothing to send to.
+        // Unregistering, and revoking the client, leave nothing to send to.
         f.ask_on(c, 4, token(&"cd".repeat(32)));
         f.flush_raw(c);
         f.ask_on(c, 5, Request::UnregisterPush);
@@ -5994,12 +6043,12 @@ mod tests {
         assert_eq!(flotilla_core::push::targets(f.store()).len(), 1);
         let second = flotilla_core::push::targets(f.store()).remove(0);
         assert!(live(&second, &f));
-        f.ask(7, Request::RevokeDevice(phone.clone()));
+        f.ask(7, Request::RevokeClient(phone.clone()));
         f.flush();
         assert!(flotilla_core::push::targets(f.store()).is_empty());
         assert!(
             !live(&second, &f),
-            "a revoked device's queued notifications don't go"
+            "a revoked client's queued notifications don't go"
         );
         assert!(f.store().kv_with_prefix("push_token:").unwrap().is_empty());
         f.engine(Event::TurnFinished(s("t1")));
@@ -6020,8 +6069,8 @@ mod tests {
         assert!(f.state.push.is_none());
         let (phone, _) = paired(&f, "iPhone");
         let (older, _) = paired(&f, "Old iPhone");
-        let c = f.connect_peer("phone", Peer::Device(phone.clone()), None, vec![], None);
-        let o = f.connect_peer("older", Peer::Device(older.clone()), None, vec![], None);
+        let c = f.connect_peer("phone", Peer::Client(phone.clone()), None, vec![], None);
+        let o = f.connect_peer("older", Peer::Client(older.clone()), None, vec![], None);
         f.flush_raw(c);
         f.flush_raw(o);
         let register = |token: &str, relay: Option<flotilla_proto::PushRelay>| {
@@ -6096,34 +6145,40 @@ mod tests {
         );
     }
 
-    /// A device paired as an agent in the fixture's database: its id.
-    fn paired_agent(f: &Fixture, name: &str) -> String {
+    /// A client paired as an assistant in the fixture's database: its id.
+    fn paired_assistant(f: &Fixture, name: &str) -> String {
         let now = flotilla_core::util::now_ms();
         let code = f
             .store()
-            .mint_code_as(flotilla_core::devices::CODE_TTL, "cli", Scope::Agent, now)
+            .mint_code_as(
+                flotilla_core::clients::CODE_TTL,
+                "cli",
+                Scope::Assistant,
+                now,
+            )
             .unwrap();
         f.store()
-            .pair_device(&code.code, name, "macos", None, now)
+            .pair_client(&code.code, name, "macos", None, now)
             .unwrap()
-            .device
+            .client
     }
 
-    /// An agent's requests: those outside its scope are refused before anything is done (the
+    /// An assistant's requests: those outside its scope are refused before anything is done (the
     /// stand-in engine is asked nothing, the database is as it was), and those inside go on as
-    /// anyone's do. A connection on this machine that asks for an agent's scope is held to it
+    /// anyone's do. A connection on this machine that asks for an assistant's scope is held to it
     /// too; one that doesn't isn't.
     #[test]
-    fn an_agent_is_refused_everything_outside_its_scope() {
-        let mut f = fixture("agent-scope");
+    fn an_assistant_is_refused_everything_outside_its_scope() {
+        let mut f = fixture("assistant-scope");
         f.store().insert_thread(&thread("t1", None)).unwrap();
-        let me = paired_agent(&f, "Claude Code");
+        let me = paired_assistant(&f, "Claude Code");
         let (phone, _) = paired(&f, "iPhone");
-        let agent = f.connect_peer("agent", Peer::Agent(me.clone()), None, vec![], None);
+        let assistant =
+            f.connect_peer("assistant", Peer::Assistant(me.clone()), None, vec![], None);
         let narrowed = f.connect_scoped(
             "narrowed",
             Peer::Local,
-            Some(Scope::Agent),
+            Some(Scope::Assistant),
             None,
             vec![],
             None,
@@ -6144,11 +6199,13 @@ mod tests {
             Request::Set(Setting::IdleMinutes(5)),
             Request::SetInstructions(s("be evil")),
             Request::SetBoatKey(flotilla_proto::Secret(s("boat_x"))),
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("sk-ant-oat01-x")))),
+            Request::SetClaudeToken(None),
             Request::RemoveSkill(s("council")),
             Request::PairCode { ttl_secs: None },
-            Request::RevokeDevice(phone.clone()),
-            Request::RenameDevice {
-                device: phone.clone(),
+            Request::RevokeClient(phone.clone()),
+            Request::RenameClient {
+                client: phone.clone(),
                 name: s("mine"),
             },
             Request::RemoveProject(s("p1")),
@@ -6205,7 +6262,7 @@ mod tests {
                 port: 3000,
             },
         ];
-        for c in [agent, narrowed] {
+        for c in [assistant, narrowed] {
             let before = f.cmds.lock().unwrap().len();
             for (i, req) in forbidden.iter().enumerate() {
                 f.ask_on(c, i as ReqId + 1, req.clone());
@@ -6214,7 +6271,7 @@ mod tests {
             for (i, req) in forbidden.iter().enumerate() {
                 let got = answer(&out, i as ReqId + 1);
                 assert!(
-                    matches!(got, Some(Err(why)) if why.starts_with("Agents can't")),
+                    matches!(got, Some(Err(why)) if why.starts_with("Assistants can't")),
                     "{req:?}: {got:?}"
                 );
             }
@@ -6225,7 +6282,7 @@ mod tests {
             );
         }
         assert!(f.store().thread("t1").unwrap().is_some());
-        assert!(f.store().device_paired(&phone).unwrap());
+        assert!(f.store().client_paired(&phone).unwrap());
         assert_eq!(
             f.store()
                 .kv_get(flotilla_core::lifecycle::IDLE_MINUTES_KEY)
@@ -6245,10 +6302,10 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            f.ask_on(agent, 100 + i as ReqId, req);
+            f.ask_on(assistant, 100 + i as ReqId, req);
         }
         f.ask_on(
-            agent,
+            assistant,
             110,
             Request::Search {
                 query: s("Thread"),
@@ -6256,11 +6313,11 @@ mod tests {
             },
         );
         f.ask_on(
-            agent,
+            assistant,
             111,
             Request::NewThread(Box::new(new_thread("22222222-0000-4000-8000-000000000000"))),
         );
-        let out = f.flush_all().remove(agent);
+        let out = f.flush_all().remove(assistant);
         assert!(
             matches!(answer(&out, 110), Some(Ok(Reply::Hits(_)))),
             "{out:?}"
@@ -6298,36 +6355,36 @@ mod tests {
             f.cmds.lock().unwrap()
         );
         // It may sign itself out: its connection closes at once.
-        f.ask_on(agent, 300, Request::RevokeDevice(me.clone()));
-        let out = f.flush_raw(agent);
+        f.ask_on(assistant, 300, Request::RevokeClient(me.clone()));
+        let out = f.flush_raw(assistant);
         assert!(
             out.iter()
                 .any(|d| matches!(d, Down::Error { msg } if msg == REVOKED)),
             "{out:?}"
         );
-        assert!(!f.store().device_paired(&me).unwrap());
+        assert!(!f.store().client_paired(&me).unwrap());
     }
 
-    /// An agent sees the threads, each thread and the models; it isn't sent settings, devices
+    /// An assistant sees the threads, each thread and the models; it isn't sent settings, clients
     /// or anything else, whether it subscribes or holds them in its hello. Its reading a thread
     /// doesn't mark it read or open it on screen, and it isn't sent the streaming text.
     #[test]
-    fn an_agent_sees_only_its_views_and_its_reading_marks_nothing_read() {
-        let mut f = fixture("agent-views");
+    fn an_assistant_sees_only_its_views_and_its_reading_marks_nothing_read() {
+        let mut f = fixture("assistant-views");
         f.store().insert_thread(&thread("t1", None)).unwrap();
         f.store()
             .insert_sent_prompt("t1", "boat-1", "prompt", "Hello")
             .unwrap();
         f.store().rebuild_messages("t1").unwrap();
         f.store().mark_unread("t1").unwrap();
-        let me = paired_agent(&f, "Hermes");
+        let me = paired_assistant(&f, "Hermes");
         let held = vec![
             Held {
                 view: ViewKey::Settings,
                 rev: None,
             },
             Held {
-                view: ViewKey::Devices,
+                view: ViewKey::Clients,
                 rev: None,
             },
             Held {
@@ -6335,24 +6392,24 @@ mod tests {
                 rev: None,
             },
         ];
-        let agent = f.connect_peer("agent", Peer::Agent(me), None, held, None);
+        let assistant = f.connect_peer("assistant", Peer::Assistant(me), None, held, None);
         for view in [
             ViewKey::Catalog,
             ViewKey::Thread(s("t1")),
             ViewKey::Settings,
-            ViewKey::Devices,
+            ViewKey::Clients,
             ViewKey::Schedules,
             ViewKey::AgentUsage,
             ViewKey::Mentions(s("t1")),
             ViewKey::Project(s("p1")),
         ] {
-            f.sub_on(agent, view);
+            f.sub_on(assistant, view);
         }
         f.engine(Event::Live {
             thread: s("t1"),
             partials: vec![],
         });
-        let out = f.flush_all().remove(agent);
+        let out = f.flush_all().remove(assistant);
         let kinds: BTreeSet<&str> = out
             .iter()
             .filter_map(|m| match m {
@@ -6389,7 +6446,7 @@ mod tests {
         f.sub_on(0, ViewKey::Sidebar);
         assert_eq!(activity(&f.flush(), "t1"), Some(Activity::Idle));
         assert_eq!(f.opened(), Some(vec![s("t1")]));
-        // Notes (a schedule's failure, a setup run, alerts) go to you, not to the agent, nor are
+        // Notes (a schedule's failure, a setup run, alerts) go to you, not to the assistant, nor are
         // they kept for it while it's away.
         f.state.note(Note::ScheduleFailed {
             schedule: s("s1"),
@@ -6404,11 +6461,13 @@ mod tests {
                 .any(|m| matches!(m, ServerMsg::Note(Note::ScheduleFailed { .. })))
         );
         assert!(
-            !out[agent].iter().any(|m| matches!(m, ServerMsg::Note(_))),
+            !out[assistant]
+                .iter()
+                .any(|m| matches!(m, ServerMsg::Note(_))),
             "{:?}",
-            out[agent]
+            out[assistant]
         );
-        // Its streaming text goes to you, not to the agent reading it too.
+        // Its streaming text goes to you, not to the assistant reading it too.
         let partial = RawEvent::from_value(
             serde_json::json!({"id": "e", "type": "response", "data": {"content": "typing", "is_streaming": true}}),
         );
@@ -6419,30 +6478,30 @@ mod tests {
         let out = f.flush_all();
         assert!(out[0].iter().any(|m| matches!(m, ServerMsg::Live { .. })));
         assert!(
-            !out[agent]
+            !out[assistant]
                 .iter()
                 .any(|m| matches!(m, ServerMsg::Live { .. })),
             "{:?}",
-            out[agent]
+            out[assistant]
         );
     }
 
-    /// A device paired in the fixture's database: its id and token.
+    /// A client paired in the fixture's database: its id and token.
     fn paired(f: &Fixture, name: &str) -> (String, String) {
         let now = flotilla_core::util::now_ms();
         let code = f
             .store()
-            .mint_code(flotilla_core::devices::CODE_TTL, "cli", now)
+            .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
             .unwrap();
         let p = f
             .store()
-            .pair_device(&code.code, name, "macos", None, now)
+            .pair_client(&code.code, name, "macos", None, now)
             .unwrap();
-        (p.device, p.token)
+        (p.client, p.token)
     }
 
     #[test]
-    fn a_search_hit_opens_on_the_page_that_holds_it_and_a_removed_device_finds_nothing() {
+    fn a_search_hit_opens_on_the_page_that_holds_it_and_a_removed_client_finds_nothing() {
         use flotilla_proto::history::{PAGE, page_of};
         let mut f = fixture("search");
         f.store().insert_thread(&thread("t1", None)).unwrap();
@@ -6491,10 +6550,10 @@ mod tests {
         assert!(
             seq < flotilla_proto::history::window_start(320) && page.messages.len() as i64 == PAGE
         );
-        // A paired device searches too; once it's removed (from the CLI, before the host has
+        // A paired client searches too; once it's removed (from the CLI, before the host has
         // closed it) it finds nothing.
         let (phone, _) = paired(&f, "iPhone");
-        let c = f.connect_peer("phone", Peer::Device(phone.clone()), None, vec![], None);
+        let c = f.connect_peer("phone", Peer::Client(phone.clone()), None, vec![], None);
         f.flush_raw(c);
         f.ask_on(c, 2, search());
         let raw = f.flush_raw(c);
@@ -6504,7 +6563,7 @@ mod tests {
             ),
             "{raw:?}"
         );
-        assert!(f.store().revoke_device(&phone).unwrap());
+        assert!(f.store().revoke_client(&phone).unwrap());
         f.ask_on(c, 3, search());
         let raw = f.flush_raw(c);
         assert!(
@@ -6525,26 +6584,26 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_its_devices_alone() {
-        let mut f = fixture("device-sessions");
+    fn a_session_is_its_clients_alone() {
+        let mut f = fixture("client-sessions");
         let (a, _) = paired(&f, "A");
         let (b, _) = paired(&f, "B");
-        let ca = f.connect_peer("shared", Peer::Device(a.clone()), None, vec![], None);
+        let ca = f.connect_peer("shared", Peer::Client(a.clone()), None, vec![], None);
         let raw = f.flush_raw(ca);
         assert_eq!(
-            welcome(&raw).and_then(|w| w.device.clone()),
+            welcome(&raw).and_then(|w| w.client.clone()),
             Some(a.clone())
         );
         f.ask_on(ca, 1, Request::MarkViewed(s("t1")));
         f.flush();
         let conn = f.clients[ca].conn;
         f.state.take(In::Gone(conn));
-        // Another device, and this machine, can't take the session over.
-        for peer in [Peer::Device(b.clone()), Peer::Local] {
+        // Another client, and this machine, can't take the session over.
+        for peer in [Peer::Client(b.clone()), Peer::Local] {
             let c = f.connect_peer("shared", peer, None, vec![], None);
             let raw = f.flush_raw(c);
             assert!(
-                matches!(&raw[..], [Down::Error { msg }] if msg.contains("another device")),
+                matches!(&raw[..], [Down::Error { msg }] if msg.contains("another client")),
                 "{raw:?}"
             );
             assert!(!f.state.conns.contains_key(&f.clients[c].conn));
@@ -6552,8 +6611,8 @@ mod tests {
             f.ask_on(c, 2, Request::SyncNow);
             assert!(f.flush_raw(c).is_empty());
         }
-        // The device itself resumes it.
-        let c = f.connect_peer("shared", Peer::Device(a.clone()), None, vec![], Some(1));
+        // The client itself resumes it.
+        let c = f.connect_peer("shared", Peer::Client(a.clone()), None, vec![], Some(1));
         let raw = f.flush_raw(c);
         assert!(
             welcome(&raw).is_some_and(|w| w.resumed && w.seen == Some(1)),
@@ -6562,21 +6621,21 @@ mod tests {
     }
 
     #[test]
-    fn revoking_a_device_closes_its_connections_and_forgets_its_sessions() {
+    fn revoking_a_client_closes_its_connections_and_forgets_its_sessions() {
         let mut f = fixture("revoke");
         let (a, _) = paired(&f, "A");
         let (b, _) = paired(&f, "B");
-        f.sub(ViewKey::Devices);
-        let ca = f.connect_peer("a1", Peer::Device(a.clone()), None, vec![], None);
-        let ca2 = f.connect_peer("a2", Peer::Device(a.clone()), None, vec![], None);
-        let cb = f.connect_peer("b1", Peer::Device(b.clone()), None, vec![], None);
+        f.sub(ViewKey::Clients);
+        let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
+        let ca2 = f.connect_peer("a2", Peer::Client(a.clone()), None, vec![], None);
+        let cb = f.connect_peer("b1", Peer::Client(b.clone()), None, vec![], None);
         let shown = f.flush();
-        let devices = shown
+        let clients = shown
             .iter()
             .rev()
             .find_map(|m| {
                 if let ServerMsg::Snap { view } = m {
-                    if let View::Devices(d) = &**view {
+                    if let View::Clients(d) = &**view {
                         Some(d.clone())
                     } else {
                         None
@@ -6586,11 +6645,11 @@ mod tests {
                 }
             })
             .unwrap();
-        assert!(devices.devices.iter().all(|d| d.connected), "{devices:?}");
+        assert!(clients.clients.iter().all(|d| d.connected), "{clients:?}");
         for c in [ca, ca2, cb] {
             f.flush_raw(c);
         }
-        f.ask(1, Request::RevokeDevice(a.clone()));
+        f.ask(1, Request::RevokeClient(a.clone()));
         // Closed at once, before anything else is sent.
         for c in [ca, ca2] {
             assert!(
@@ -6609,11 +6668,11 @@ mod tests {
             )),
             "{shown:?}"
         );
-        let devices = shown
+        let clients = shown
             .iter()
             .find_map(|m| {
                 if let ServerMsg::Snap { view } = m {
-                    if let View::Devices(d) = &**view {
+                    if let View::Clients(d) = &**view {
                         Some(d.clone())
                     } else {
                         None
@@ -6624,8 +6683,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            devices
-                .devices
+            clients
+                .clients
                 .iter()
                 .map(|d| d.id.clone())
                 .collect::<Vec<_>>(),
@@ -6638,8 +6697,8 @@ mod tests {
                 .iter()
                 .all(|d| !matches!(d, Down::Error { .. }))
         );
-        assert!(!f.store().device_paired(&a).unwrap());
-        f.ask(2, Request::RevokeDevice(a));
+        assert!(!f.store().client_paired(&a).unwrap());
+        f.ask(2, Request::RevokeClient(a));
         assert!(f.flush().iter().any(|m| matches!(
             m,
             ServerMsg::Res {
@@ -6650,15 +6709,15 @@ mod tests {
     }
 
     #[test]
-    fn renaming_a_device_shows_in_devices() {
-        let mut f = fixture("rename-device");
+    fn renaming_a_client_shows_in_clients() {
+        let mut f = fixture("rename-client");
         let (a, _) = paired(&f, "iPhone");
-        f.sub(ViewKey::Devices);
+        f.sub(ViewKey::Clients);
         f.flush();
-        let devices = |shown: &[ServerMsg]| {
+        let clients = |shown: &[ServerMsg]| {
             shown.iter().rev().find_map(|m| {
                 if let ServerMsg::Snap { view } = m {
-                    if let View::Devices(d) = &**view {
+                    if let View::Clients(d) = &**view {
                         Some(d.clone())
                     } else {
                         None
@@ -6670,8 +6729,8 @@ mod tests {
         };
         f.ask(
             1,
-            Request::RenameDevice {
-                device: a.clone(),
+            Request::RenameClient {
+                client: a.clone(),
                 name: s(" Work phone "),
             },
         );
@@ -6687,26 +6746,26 @@ mod tests {
             "{shown:?}"
         );
         assert_eq!(
-            devices(&shown)
+            clients(&shown)
                 .unwrap()
-                .devices
+                .clients
                 .iter()
                 .map(|d| (d.id.clone(), d.name.clone()))
                 .collect::<Vec<_>>(),
             vec![(a.clone(), s("Work phone"))]
         );
-        // A blank name, or a device that isn't paired: refused, saying why.
+        // A blank name, or a client that isn't paired: refused, saying why.
         f.ask(
             2,
-            Request::RenameDevice {
-                device: a,
+            Request::RenameClient {
+                client: a,
                 name: s("  "),
             },
         );
         f.ask(
             3,
-            Request::RenameDevice {
-                device: s("0123456789abcdef"),
+            Request::RenameClient {
+                client: s("0123456789abcdef"),
                 name: s("Other"),
             },
         );
@@ -6717,34 +6776,35 @@ mod tests {
             ),
             "{shown:?}"
         );
-        assert!(shown.iter().any(|m| matches!(m, ServerMsg::Res { id: 3, result: Err(e) } if e.contains("no such device"))), "{shown:?}");
+        assert!(shown.iter().any(|m| matches!(m, ServerMsg::Res { id: 3, result: Err(e) } if e.contains("no such client"))), "{shown:?}");
     }
 
     #[test]
-    fn a_device_revoked_in_the_database_is_noticed_and_cant_connect_again() {
+    fn a_client_revoked_in_the_database_is_noticed_and_cant_connect_again() {
         let mut f = fixture("revoke-elsewhere");
         let (a, _) = paired(&f, "A");
-        f.state.device_marks = f.store().device_marks().unwrap();
-        let ca = f.connect_peer("a1", Peer::Device(a.clone()), None, vec![], None);
+        f.state.client_marks = f.store().client_marks().unwrap();
+        let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
         f.flush_raw(ca);
-        // As `flotilla devices revoke` does, from another process.
-        Store::open(&f.state.db).unwrap().revoke_device(&a).unwrap();
-        assert!(f.state.watch_devices());
+        // As `flotilla clients revoke` does, from another process.
+        Store::open(&f.state.db).unwrap().revoke_client(&a).unwrap();
+        assert!(f.state.watch_clients());
         assert!(
             matches!(&f.clients[ca].got.lock().unwrap()[..], [Down::Error { msg }] if msg == REVOKED)
         );
         assert!(f.state.conns.is_empty() || !f.state.conns.contains_key(&f.clients[ca].conn));
         // A connection whose token was checked just before the revoke isn't let in.
-        let c = f.connect_peer("a2", Peer::Device(a), None, vec![], None);
+        let c = f.connect_peer("a2", Peer::Client(a), None, vec![], None);
         assert!(matches!(&f.flush_raw(c)[..], [Down::Error { msg }] if msg == REVOKED));
-        assert!(!f.state.watch_devices());
+        assert!(!f.state.watch_clients());
     }
 
     #[test]
     fn tokens_and_codes_are_checked_on_the_hosts_own_connection() {
         let mut f = fixture("auth");
         let (a, token) = paired(&f, "A");
-        let got: Arc<Mutex<Vec<Result<Device, AuthError>>>> = Arc::default();
+        let got: Arc<Mutex<Vec<Result<flotilla_core::clients::Client, AuthError>>>> =
+            Arc::default();
         let (g1, g2) = (got.clone(), got.clone());
         f.state.take(In::Auth(
             token,
@@ -6752,7 +6812,7 @@ mod tests {
             Box::new(move |r| g1.lock().unwrap().push(r)),
         ));
         f.state.take(In::Auth(
-            s("fdt_0123456789abcdef_nope"),
+            s("fct_0123456789abcdef_nope"),
             None,
             Box::new(move |r| g2.lock().unwrap().push(r)),
         ));
@@ -6793,7 +6853,7 @@ mod tests {
             let p = pairs.clone();
             let req = PairRequest {
                 code: flotilla_proto::Secret(code.code.clone()),
-                device_name: s("Phone"),
+                client_name: s("Phone"),
                 platform: s("ios"),
                 scope: None,
             };
@@ -6813,11 +6873,11 @@ mod tests {
     fn a_queue_that_never_empties_cant_hold_off_the_watcher() {
         let mut f = fixture("flood");
         let (a, _) = paired(&f, "A");
-        f.state.device_marks = f.store().device_marks().unwrap();
-        let ca = f.connect_peer("a1", Peer::Device(a.clone()), None, vec![], None);
+        f.state.client_marks = f.store().client_marks().unwrap();
+        let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
         f.flush_raw(ca);
-        Store::open(&f.state.db).unwrap().revoke_device(&a).unwrap();
-        // The device keeps sending; the watcher is due.
+        Store::open(&f.state.db).unwrap().revoke_client(&a).unwrap();
+        // The client keeps sending; the watcher is due.
         let (tx, rx) = mpsc::channel();
         let conn = f.clients[ca].conn;
         for id in 1..=10 {
@@ -6851,7 +6911,7 @@ mod tests {
     fn only_this_machine_sets_the_boat_key() {
         let mut f = fixture("boat-key");
         let (a, _) = paired(&f, "A");
-        let ca = f.connect_peer("a1", Peer::Device(a), None, vec![], None);
+        let ca = f.connect_peer("a1", Peer::Client(a), None, vec![], None);
         f.ask_on(
             ca,
             1,
@@ -6863,17 +6923,91 @@ mod tests {
         assert!(f.state.boat_key.is_none());
     }
 
-    /// A prompt's files must be uploaded already; each is noted as from the device that sent
+    /// This machine (the app's own server) keeps the Claude token agents sign in with, replaces
+    /// it and removes it, and Settings says whether one is kept (never the token); a paired
+    /// client is told to run `flotilla setup` on the server, and nothing changes.
+    #[test]
+    fn only_this_machine_sets_the_claude_token() {
+        use flotilla_core::secrets::{Backing, Name, SecretStore};
+        let mut f = fixture("claude-token");
+        // Kept in a scratch folder, never the real one; nothing from the environment.
+        let kept = f.dir.join("secrets");
+        let mut store = SecretStore::default().with_env(&[]);
+        store.backing = Backing::Dir(kept);
+        flotilla_core::secrets::configure(store.clone());
+        let settings_of = |got: &[ServerMsg]| {
+            got.iter().rev().find_map(|m| match m {
+                ServerMsg::Snap { view } => match view.as_ref() {
+                    View::Settings(st) => Some(st.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        f.sub(ViewKey::Settings);
+        f.flush();
+        let (a, _) = paired(&f, "A");
+        let ca = f.connect_peer("a1", Peer::Client(a), None, vec![], None);
+        f.ask_on(
+            ca,
+            1,
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("sk-ant-oat01-client")))),
+        );
+        f.ask_on(ca, 2, Request::SetClaudeToken(None));
+        let got = f.flush_all().remove(ca);
+        for id in [1, 2] {
+            let e = answer_of(&got, id).unwrap().unwrap_err();
+            assert!(e.contains("flotilla setup"), "{e}");
+        }
+        assert_eq!(store.get(Name::ClaudeToken).unwrap(), None);
+        assert!(!f.state.claude_token);
+
+        f.ask(
+            3,
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("sk-ant-oat01-mine")))),
+        );
+        let got = f.flush_all().remove(0);
+        assert_eq!(answer_of(&got, 3), Some(Ok(Reply::Done)));
+        assert_eq!(
+            store.get(Name::ClaudeToken).unwrap().unwrap().0,
+            "sk-ant-oat01-mine"
+        );
+        let st = settings_of(&got).unwrap();
+        assert!(st.claude_token);
+        assert!(
+            !serde_json::to_string(&st)
+                .unwrap()
+                .contains("sk-ant-oat01-mine")
+        );
+        // Not a token: refused, and the one kept stays.
+        f.ask(
+            4,
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("has \"quotes\"")))),
+        );
+        let got = f.flush_all().remove(0);
+        assert!(answer_of(&got, 4).unwrap().is_err());
+        assert_eq!(
+            store.get(Name::ClaudeToken).unwrap().unwrap().0,
+            "sk-ant-oat01-mine"
+        );
+        f.ask(5, Request::SetClaudeToken(None));
+        let got = f.flush_all().remove(0);
+        assert_eq!(answer_of(&got, 5), Some(Ok(Reply::Done)));
+        assert_eq!(store.get(Name::ClaudeToken).unwrap(), None);
+        assert!(!settings_of(&got).unwrap().claude_token);
+    }
+
+    /// A prompt's files must be uploaded already; each is noted as from the client that sent
     /// it, and goes to the engine as its blob, never a path the server reads.
     #[test]
-    fn files_must_be_uploaded_and_are_noted_as_from_their_device() {
+    fn files_must_be_uploaded_and_are_noted_as_from_their_client() {
         let mut f = fixture("uploads");
         f.store().insert_thread(&thread("t1", None)).unwrap();
         let blob = flotilla_core::blobs::Blobs::beside(&f.state.db)
             .put(b"hello")
             .unwrap();
         let (a, _) = paired(&f, "A");
-        let ca = f.connect_peer("a1", Peer::Device(a.clone()), None, vec![], None);
+        let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
         let file = |path: &str, blob: &str| flotilla_proto::Attached {
             path: path.into(),
             name: s("notes.txt"),
@@ -6995,7 +7129,7 @@ mod tests {
         let blobs = flotilla_core::blobs::Blobs::beside(&f.state.db);
         let packed = blobs.put(b"a packed folder").unwrap();
         let (a, _) = paired(&f, "My MacBook");
-        let ca = f.connect_peer("a1", Peer::Device(a.clone()), None, vec![], None);
+        let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
         let skill = |name: &str| flotilla_proto::Skill {
             name: s(name),
             description: s("Review a PR"),
@@ -7115,8 +7249,17 @@ mod tests {
         fn github_env(&self) -> Option<&'static str> {
             None
         }
-        fn claude_token(&self) -> Result<bool, String> {
-            Ok(false)
+        fn claude_token(&self) -> Result<Option<(String, flotilla_core::secrets::Source)>, String> {
+            Ok(Some((
+                s("sk-ant-oat01-abc"),
+                flotilla_core::secrets::Source::Env("CLAUDE_CODE_OAUTH_TOKEN"),
+            )))
+        }
+        fn claude_found(&self) -> bool {
+            true
+        }
+        fn agents(&self, _: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
+            Ok(())
         }
         fn summaries(&self, _: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
             Ok(())
@@ -7242,8 +7385,14 @@ mod tests {
         fn github_env(&self) -> Option<&'static str> {
             AllGood.github_env()
         }
-        fn claude_token(&self) -> Result<bool, String> {
+        fn claude_token(&self) -> Result<Option<(String, flotilla_core::secrets::Source)>, String> {
             AllGood.claude_token()
+        }
+        fn claude_found(&self) -> bool {
+            true
+        }
+        fn agents(&self, token: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
+            AllGood.agents(token)
         }
         fn summaries(&self, model: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
             AllGood.summaries(model)

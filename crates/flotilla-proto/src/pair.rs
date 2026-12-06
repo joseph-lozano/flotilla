@@ -10,46 +10,46 @@ pub const CODE_LEN: usize = 12;
 pub const SCHEME: &str = "flotilla";
 pub const DEV_SCHEME: &str = "flotilla-dev";
 
-/// What a paired device may do, kept with its token on the server and checked there on every
-/// request, view and upload. A pairing code can carry one (`flotilla pair --agent`), and a
-/// device pairing can ask for one: it gets the narrower of the two.
+/// What a paired client may do, kept with its token on the server and checked there on every
+/// request, view and upload. A pairing code can carry one (`flotilla pair --assistant`), and a
+/// client pairing can ask for one: it gets the narrower of the two.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    /// Everything a device does: the Mac, Linux and iPhone apps.
+    /// Everything a client does: the Mac, Linux and iPhone apps.
     #[default]
     Full,
     /// An assistant through `flotilla mcp` (Claude Code, OpenClaw, Hermes): it reads and
     /// searches threads, sees projects and models, starts threads, sends, answers its agents'
     /// questions, interrupts, archives and opens previews. Nothing else: no deleting, merging,
-    /// settings, keys, projects or devices (but signing itself out), and no uploads. Its
+    /// settings, keys, projects or clients (but signing itself out), and no uploads. Its
     /// reading a thread doesn't mark it read.
-    Agent,
+    Assistant,
 }
 
 impl Scope {
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::Full => "full",
-            Scope::Agent => "agent",
+            Scope::Assistant => "assistant",
         }
     }
 
-    /// As stored: anything but `agent` is a full device's (the column's default).
+    /// As stored: anything but `assistant` is a full client's (the column's default).
     pub fn parse(s: &str) -> Scope {
-        if s == "agent" {
-            Scope::Agent
+        if s == "assistant" {
+            Scope::Assistant
         } else {
             Scope::Full
         }
     }
 
-    /// The narrower of two: a code's and what the device asked for, say.
+    /// The narrower of two: a code's and what the client asked for, say.
     pub fn narrowest(self, other: Scope) -> Scope {
-        if self == Scope::Agent || other == Scope::Agent {
-            Scope::Agent
+        if self == Scope::Assistant || other == Scope::Assistant {
+            Scope::Assistant
         } else {
             Scope::Full
         }
@@ -300,13 +300,23 @@ mod tests {
 
     #[test]
     fn a_scope_is_the_narrower_of_two_and_reads_as_stored() {
-        assert_eq!(Scope::Full.narrowest(Scope::Agent), Scope::Agent);
-        assert_eq!(Scope::Agent.narrowest(Scope::Full), Scope::Agent);
+        assert_eq!(Scope::Full.narrowest(Scope::Assistant), Scope::Assistant);
+        assert_eq!(Scope::Assistant.narrowest(Scope::Full), Scope::Assistant);
         assert_eq!(Scope::Full.narrowest(Scope::Full), Scope::Full);
-        assert_eq!(Scope::parse("agent"), Scope::Agent);
+        assert_eq!(Scope::parse("assistant"), Scope::Assistant);
+        assert_eq!(Scope::Assistant.as_str(), "assistant");
         assert_eq!(Scope::parse("full"), Scope::Full);
         assert_eq!(Scope::parse(""), Scope::Full);
-        assert_eq!(serde_json::to_string(&Scope::Agent).unwrap(), "\"agent\"");
+        assert_eq!(
+            serde_json::to_string(&Scope::Assistant).unwrap(),
+            "\"assistant\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Scope>("\"assistant\"").unwrap(),
+            Scope::Assistant
+        );
+        // `agent`, an assistant's name before, isn't read.
+        assert!(serde_json::from_str::<Scope>("\"agent\"").is_err());
     }
 
     #[test]

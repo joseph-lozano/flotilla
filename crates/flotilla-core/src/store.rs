@@ -243,6 +243,14 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE projects ADD COLUMN machine_type TEXT;
     "#,
+    // 18: devices are called clients now (CONTEXT.md), and an assistant's scope `assistant`
+    // (`flotilla_proto::Scope`; it was `agent`). Migrations 10 and 15 keep the old names.
+    r#"
+    ALTER TABLE devices RENAME TO clients;
+    ALTER TABLE pairing_codes RENAME COLUMN device_id TO client_id;
+    UPDATE clients SET scope = 'assistant' WHERE scope = 'agent';
+    UPDATE pairing_codes SET scope = 'assistant' WHERE scope = 'agent';
+    "#,
 ];
 
 /// `messages` and its search index (`crate::search`), derived from `events` together: both are
@@ -318,9 +326,9 @@ pub use flotilla_proto::{
     Activity, Environment, Project, SentPrompt, SetupRun, Thread, ThreadState, ThreadSummary,
 };
 
-/// A `devices` row as it's stored (id, token hash, name, platform, created, last seen, IP,
+/// A `clients` row as it's stored (id, token hash, name, platform, created, last seen, IP,
 /// scope).
-type DeviceRaw = (
+type ClientRaw = (
     String,
     String,
     String,
@@ -340,7 +348,7 @@ pub struct Imported {
     pub adopted: Option<String>,
     /// Where the database that was there went.
     pub replaced: Option<PathBuf>,
-    /// This Flotilla's id, and the address it gives devices if it has one: where the source
+    /// This Flotilla's id, and the address it gives clients if it has one: where the source
     /// moved to.
     pub server: String,
     pub url: Option<String>,
@@ -348,7 +356,7 @@ pub struct Imported {
 
 /// What a rebuild carries into the new database.
 struct Carried {
-    devices: Vec<DeviceRaw>,
+    clients: Vec<ClientRaw>,
     kv: Vec<(String, String)>,
 }
 
@@ -416,6 +424,71 @@ mod opening {
             std::env::temp_dir().join(format!("flotilla-opening-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         (dir.join("flotilla.db"), dir)
+    }
+
+    /// Migration 18: the paired devices become clients, keeping their tokens, names and what
+    /// they may do (an `agent` is an `assistant` now), and a code's client keeps its column.
+    #[test]
+    fn paired_devices_become_clients_and_their_tokens_still_work() {
+        use crate::clients::Scope;
+        let (path, dir) = db("clients18");
+        let now = 1_800_000_000_000_i64;
+        let (mac, assistant) = {
+            let store = Store::open(&path).unwrap();
+            let mut made = Vec::new();
+            for scope in [Scope::Full, Scope::Assistant] {
+                let c = store
+                    .mint_code_as(crate::clients::CODE_TTL, "cli", scope, now)
+                    .unwrap();
+                made.push(
+                    store
+                        .pair_client(&c.code, "Mac", "macos", None, now)
+                        .unwrap(),
+                );
+            }
+            (made[0].clone(), made[1].clone())
+        };
+        // Put it back as it was before 18: as 0.1.0 left it.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "ALTER TABLE clients RENAME TO devices;
+                 ALTER TABLE pairing_codes RENAME COLUMN client_id TO device_id;
+                 UPDATE devices SET scope = 'agent' WHERE scope = 'assistant';
+                 UPDATE pairing_codes SET scope = 'agent' WHERE scope = 'assistant';",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 17).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let auth = |token: &str| store.authenticate(token, None, now + 1).unwrap();
+        assert_eq!(
+            (auth(&mac.token).id, auth(&mac.token).scope),
+            (mac.client.clone(), Scope::Full)
+        );
+        assert_eq!(auth(&assistant.token).scope, Scope::Assistant);
+        let stored: Vec<String> = store
+            .conn()
+            .prepare(
+                "SELECT scope FROM clients UNION ALL SELECT scope FROM pairing_codes ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(stored, ["assistant", "assistant", "full", "full"]);
+        let paired: i64 = store
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM pairing_codes WHERE client_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(paired, 2);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Migration 16: what the agents spent before keeps its rows, at tier 0 with no hour-long
@@ -2394,10 +2467,10 @@ impl Store {
         )?;
         // Its hand-offs' key, outcomes, count and kept messages.
         let (keys, prefixes) = crate::orchestrate::thread_keys(id);
-        for key in keys.into_iter().chain([
-            crate::lifecycle::stopped_by_user_key(id),
-            format!("provisioned:{id}"),
-        ]) {
+        for key in keys
+            .into_iter()
+            .chain([crate::lifecycle::stopped_by_user_key(id)])
+        {
             tx.execute("DELETE FROM kv WHERE key=?1", [key])?;
         }
         for prefix in prefixes
@@ -3648,14 +3721,14 @@ impl Store {
     /// backup, and return the backup's path. `sent_prompts` is local-only, so the old file is
     /// kept rather than deleted. No other connection may have the file open.
     ///
-    /// What isn't boat's to rebuild comes along into the new one: the paired devices (so a
+    /// What isn't boat's to rebuild comes along into the new one: the paired clients (so a
     /// rebuild doesn't unpair them all), the server's id and URL, and the links made public
     /// (`public`), which boat still serves. The new one is made whole beside it first
     /// (`.rebuilt`), then the two moves: cut off between them, the next open finishes it, so a
     /// crash never leaves a database without what was carried.
     pub fn backup(path: &Path) -> Result<PathBuf> {
-        // No revoke from outside the server between reading the devices and carrying them.
-        let _devices = crate::devices::hold(path)?;
+        // No revoke from outside the server between reading the clients and carrying them.
+        let _clients = crate::clients::hold(path)?;
         // No connection opens, and no link goes public or private, until it's done.
         let _gate = gate_write(path);
         Self::prepare_rebuilt(path)?;
@@ -3713,11 +3786,11 @@ impl Store {
 
     /// `flotilla import`: `source` (another Flotilla's database: a copy of a Mac's) becomes the
     /// database at `target`. All of it comes, what's only here included: what was typed, unread
-    /// and archived, summaries, projects, settings, hand-offs. Not who may connect: devices and
+    /// and archived, summaries, projects, settings, hand-offs. Not who may connect: clients and
     /// codes paired with another machine stay behind.
     ///
     /// The target keeps what's its own (its id, adopted ids, URL, Tailscale choice and paired
-    /// devices), and adopts the source's id, so the VMs that database's threads and projects
+    /// clients), and adopts the source's id, so the VMs that database's threads and projects
     /// run on are its own now (`owner`). A target with threads or projects of its own is put
     /// aside only with `replace`. The caller holds the target's lock; the source must not be
     /// in use.
@@ -3769,9 +3842,9 @@ impl Store {
         from.execute("VACUUM INTO ?1", params![copy.to_string_lossy()])?;
         drop(from);
         let result = (|| {
-            // No revoke from outside the server between reading the target's devices and
+            // No revoke from outside the server between reading the target's clients and
             // carrying them.
-            let _devices = crate::devices::hold(target)?;
+            let _clients = crate::clients::hold(target)?;
             let into = Store::open(&copy)?;
             let threads = into.threads()?.len();
             let projects = into.projects()?.len();
@@ -3783,13 +3856,13 @@ impl Store {
             adopted.extend(source_id.clone());
             {
                 let tx = into.write()?;
-                tx.execute("DELETE FROM devices", [])?;
+                tx.execute("DELETE FROM clients", [])?;
                 tx.execute("DELETE FROM pairing_codes", [])?;
                 tx.execute(
                     "DELETE FROM kv WHERE substr(key, 1, ?2) = ?1",
                     params![
-                        crate::devices::SIGN_IN_PENDING,
-                        crate::devices::SIGN_IN_PENDING.len() as i64
+                        crate::clients::SIGN_IN_PENDING,
+                        crate::clients::SIGN_IN_PENDING.len() as i64
                     ],
                 )?;
                 // Nor is where it moved before: it's here now.
@@ -3858,7 +3931,7 @@ impl Store {
 
     /// What a rebuild keeps (see [`Store::backup`]).
     fn carried(&self) -> Result<Carried> {
-        let devices = self.devices_raw()?;
+        let clients = self.clients_raw()?;
         let mut kv = Vec::new();
         for key in CARRIED_KV {
             if let Some(v) = self.kv_get(key)? {
@@ -3866,22 +3939,22 @@ impl Store {
             }
         }
         // What's public on boat stays known, and ends on time (`public`); a sign-in not finished
-        // still revokes the device it made.
-        // The paired phones' registrations go with their devices.
+        // still revokes the client it made.
+        // The paired phones' registrations go with their clients.
         for prefix in crate::public::CARRIED_PREFIXES
             .iter()
-            .chain([&crate::devices::SIGN_IN_PENDING, &crate::push::TOKEN_PREFIX])
+            .chain([&crate::clients::SIGN_IN_PENDING, &crate::push::TOKEN_PREFIX])
         {
             kv.extend(self.kv_with_prefix(prefix)?);
         }
-        Ok(Carried { devices, kv })
+        Ok(Carried { clients, kv })
     }
 
     fn carry(&self, c: &Carried) -> Result<()> {
         let tx = self.write()?;
-        for d in &c.devices {
+        for d in &c.clients {
             tx.execute(
-                "INSERT OR REPLACE INTO devices (id, token_hash, name, platform, created_ms, last_seen_ms, last_ip, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT OR REPLACE INTO clients (id, token_hash, name, platform, created_ms, last_seen_ms, last_ip, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7],
             )?;
         }
@@ -3895,8 +3968,8 @@ impl Store {
         Ok(())
     }
 
-    fn devices_raw(&self) -> Result<Vec<DeviceRaw>> {
-        let mut st = self.conn.prepare("SELECT id, token_hash, name, platform, created_ms, last_seen_ms, last_ip, scope FROM devices")?;
+    fn clients_raw(&self) -> Result<Vec<ClientRaw>> {
+        let mut st = self.conn.prepare("SELECT id, token_hash, name, platform, created_ms, last_seen_ms, last_ip, scope FROM clients")?;
         let rows = st.query_map([], |r| {
             Ok((
                 r.get(0)?,

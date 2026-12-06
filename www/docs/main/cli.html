@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The CLI · Flotilla docs</title>
-<meta name="description" content="The flotilla command: run and set up a server, pair devices, and start, follow and manage threads from a terminal.">
+<meta name="description" content="The flotilla command: run and set up a server, pair clients, and start, follow and manage threads from a terminal.">
 <link rel="canonical" href="https://useflotilla.com/docs/main/cli.html">
 <link rel="alternate" type="text/markdown" href="cli.md">
 <meta name="color-scheme" content="light dark">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Flotilla">
 <meta property="og:title" content="The CLI · Flotilla docs">
-<meta property="og:description" content="The flotilla command: run and set up a server, pair devices, and start, follow and manage threads from a terminal.">
+<meta property="og:description" content="The flotilla command: run and set up a server, pair clients, and start, follow and manage threads from a terminal.">
 <meta property="og:image" content="https://useflotilla.com/og.png">
 <link rel="stylesheet" href="docs.css">
 <script src="docs.js" defer></script>
@@ -110,7 +110,7 @@
   <main id="content" class="doc">
     <p class="version-note" hidden></p>
     <h1>The CLI</h1>
-    <p class="lede">The <code>flotilla</code> command runs the server, sets it up and pairs devices. It also starts, follows and manages threads from a terminal. This page lists the common commands; <code>flotilla --help</code> and <code>flotilla &lt;command&gt; --help</code> have every option.</p>
+    <p class="lede">The <code>flotilla</code> command runs the server, sets it up and pairs clients. It also starts, follows and manages threads from a terminal. This page lists the common commands; <code>flotilla --help</code> and <code>flotilla &lt;command&gt; --help</code> have every option.</p>
 
     <h2 id="install">Get it</h2>
     <p>Download it into <code>~/.local/bin</code>, and check that's on your <code>PATH</code>:</p>
@@ -124,7 +124,7 @@ curl -fL https://github.com/joseph-lozano/flotilla/releases/latest/download/flot
     <p>Or build it from the repo:</p>
     <div class="cmd"><pre><code>cargo build --release -p flotilla-cli
 cp target/release/flotilla ~/.local/bin/</code></pre></div>
-    <p>It works with the Flotilla on the same machine: through the server or the app when one is running, or on its own when neither is. With <code>--server &lt;address&gt;</code>, the thread commands go to another server instead, as an <a href="agent-api.html">agent device</a>.</p>
+    <p>It works with the Flotilla on the same machine: through the server or the app when one is running, or on its own when neither is. With <code>--server &lt;address&gt;</code>, the thread commands go to another server instead, as an <a href="agent-api.html">assistant</a>.</p>
 
     <h2 id="server">Server</h2>
     <p>Run these on the machine that serves Flotilla.</p>
@@ -132,11 +132,11 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
       <thead><tr><th>Command</th><th>What it does</th></tr></thead>
       <tbody>
         <tr><td><code>flotilla serve</code></td><td class="wrap-ok">Run the server. <code>--tailscale-serve</code> reaches it over your tailnet; <code>--url</code> gives its address behind a proxy.</td></tr>
-        <tr><td><code>flotilla setup</code></td><td class="wrap-ok">Set up this machine: the boat.dev key, GitHub, titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link.</td></tr>
+        <tr><td><code>flotilla setup</code></td><td class="wrap-ok">Set up this machine: the boat.dev key, GitHub, Claude Code's sign-in for the agents and for titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link.</td></tr>
         <tr><td><code>flotilla doctor</code></td><td class="wrap-ok">What isn't set up, and what to run to fix it.</td></tr>
         <tr><td><code>flotilla service install</code></td><td class="wrap-ok">Run the server as a systemd user service on Linux. Also <code>status</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>uninstall</code>.</td></tr>
-        <tr><td><code>flotilla pair</code></td><td class="wrap-ok">Make a one-time pairing code, with a link and a QR code. <code>--agent</code> for an assistant, <code>--ttl</code> for longer than 5 minutes, <code>--list</code>, <code>--revoke</code>.</td></tr>
-        <tr><td><code>flotilla devices</code></td><td class="wrap-ok">List paired devices. <code>flotilla devices revoke &lt;id&gt;</code> signs one out.</td></tr>
+        <tr><td><code>flotilla pair</code></td><td class="wrap-ok">Make a one-time pairing code, with a link and a QR code. <code>--assistant</code> for an assistant, <code>--ttl</code> for longer than 5 minutes, <code>--list</code>, <code>--revoke</code>.</td></tr>
+        <tr><td><code>flotilla clients</code></td><td class="wrap-ok">List paired clients. <code>flotilla clients revoke &lt;id&gt;</code> signs one out.</td></tr>
         <tr><td><code>flotilla import &lt;path&gt;</code></td><td class="wrap-ok">Bring a Mac's threads to this server. See <a href="server.html#import">Move your Mac's threads</a>.</td></tr>
       </tbody>
     </table></div>
@@ -160,7 +160,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
         <tr><td><code>flotilla services &lt;thread&gt;</code></td><td class="wrap-ok">Show the thread's services. <code>ensure</code>, <code>restart &lt;name&gt;</code>, <code>stop &lt;name&gt;</code> manage them.</td></tr>
       </tbody>
     </table></div>
-    <p><code>--provider</code> is <code>claude-code</code>, <code>codex</code> or <code>opencode</code>. <code>flotilla models</code> lists the models boat.dev offers for each.</p>
+    <p><code>--provider</code> is <code>claude-code</code>; Codex and OpenCode come back in 0.2.x. <code>flotilla models</code> lists the models boat.dev offers for it.</p>
 
     <h2 id="schedules">Scheduled prompts</h2>
     <p><code>flotilla schedule add</code>, <code>list</code>, <code>pause</code>, <code>resume</code>, <code>run</code> and <code>rm</code>. See <a href="schedules.html#cli">Scheduled prompts</a>.</p>
@@ -171,8 +171,8 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
       <thead><tr><th>Command</th><th>What it does</th></tr></thead>
       <tbody>
         <tr><td><code>flotilla mcp</code></td><td class="wrap-ok">Serve Flotilla's tools to an assistant over MCP, on standard input and output.</td></tr>
-        <tr><td><code>flotilla connect &lt;address&gt;</code></td><td class="wrap-ok">Pair this machine with a server as an agent device.</td></tr>
-        <tr><td><code>flotilla disconnect &lt;address&gt;</code></td><td class="wrap-ok">Sign that agent device out, and forget its token.</td></tr>
+        <tr><td><code>flotilla connect &lt;address&gt;</code></td><td class="wrap-ok">Pair this machine with a server as an assistant.</td></tr>
+        <tr><td><code>flotilla disconnect &lt;address&gt;</code></td><td class="wrap-ok">Sign that assistant out, and forget its token.</td></tr>
       </tbody>
     </table></div>
     <p>See <a href="agent-api.html">The agent API</a>.</p>
@@ -186,7 +186,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
         <tr><td><code>flotilla envs</code></td><td class="wrap-ok">Your boat.dev environments.</td></tr>
         <tr><td><code>flotilla limits</code></td><td class="wrap-ok">Your plan's limits.</td></tr>
         <tr><td><code>flotilla sync</code></td><td class="wrap-ok">Bring everything up to date from boat.dev.</td></tr>
-        <tr><td><code>flotilla rebuild</code></td><td class="wrap-ok">Rebuild the database from boat.dev, keeping the old one as a backup.</td></tr>
+        <tr><td><code>flotilla rebuild</code></td><td class="wrap-ok">Rebuild the database: threads from their VMs on boat.dev, each with its agent's history from <code>server-agents</code>. The old one is kept as a backup, with what doesn't come back (projects, settings, threads whose VM is gone).</td></tr>
       </tbody>
     </table></div>
 
@@ -198,7 +198,7 @@ cp target/release/flotilla ~/.local/bin/</code></pre></div>
         <tr><td><code>--data-dir &lt;dir&gt;</code></td><td class="wrap-ok">Use Flotilla's data in this folder, not the default.</td></tr>
         <tr><td><code>--boat-key-file &lt;file&gt;</code></td><td class="wrap-ok">Read the boat.dev key from this file, which only you may read. <code>BOAT_API_KEY</code> works too.</td></tr>
         <tr><td><code>--secrets-dir &lt;dir&gt;</code></td><td class="wrap-ok">Keep keys in files here, not in the Keychain (on a Mac) or the data folder (elsewhere).</td></tr>
-        <tr><td><code>--server &lt;address&gt;</code></td><td class="wrap-ok">Work with the server at this address, as the agent device <code>flotilla connect</code> paired.</td></tr>
+        <tr><td><code>--server &lt;address&gt;</code></td><td class="wrap-ok">Work with the server at this address, as the assistant <code>flotilla connect</code> paired.</td></tr>
       </tbody>
     </table></div>
 

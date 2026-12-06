@@ -153,7 +153,7 @@ STAND_INS = [
 def scrub(db):
     """The recordings' VM hostnames as stand-ins, in every text a thread keeps (its events, which
     its messages are rebuilt from, and what's kept beside them), and no GitHub repo list, paired
-    devices or pairing codes."""
+    clients or pairing codes."""
     db.create_function("scrub", 1, lambda v: v if not isinstance(v, str) else _scrubbed(v), deterministic=True)
     like = " OR ".join(f"{{c}} LIKE '%{w}%'" for w in ["box-node-", ".ts.net"] + [n.replace("'", "''") for n in SCRUBBED_NAMES])
     n = 0
@@ -161,7 +161,7 @@ def scrub(db):
         for c in [r[1] for r in db.execute(f"PRAGMA table_info({table})") if r[2].upper() in ("TEXT", "")]:
             n += db.execute(f"UPDATE {table} SET {c} = scrub({c}) WHERE {like.format(c=c)}").rowcount
     db.execute("DELETE FROM kv WHERE key LIKE 'repo_cache:%'")
-    for table in ("devices", "pairing_codes"):
+    for table in ("clients", "pairing_codes"):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
             db.execute(f"DELETE FROM {table}")
     db.commit()

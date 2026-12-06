@@ -138,7 +138,7 @@
     <p>Flotilla runs each schedule by these rules:</p>
     <ul>
       <li>Runs are at least a day apart.</li>
-      <li>Times are in the time zone of the device that set the schedule, and stay on the clock across daylight saving changes. A device in another zone sees <em>times in</em> and the zone.</li>
+      <li>Times are in the time zone of the client that set the schedule, and stay on the clock across daylight saving changes. A client in another zone sees <em>times in</em> and the zone.</li>
       <li>If a turn is running in the thread, the run waits until it ends.</li>
       <li>A run never wakes an archived thread or one whose VM is gone. It pauses the schedule instead, and says why.</li>
       <li>A run that needs a VM start (a new thread, or waking a stopped VM) goes only if boat.dev has at least 5 starts left this hour. Otherwise it doesn't run, and a repeating schedule waits for its next time.</li>

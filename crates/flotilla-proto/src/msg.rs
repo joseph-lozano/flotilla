@@ -4,7 +4,7 @@
 //! (`crate::wire`, with revisions and deltas) and the views back into whole ones.
 
 use crate::{
-    AgentUsage, BranchChoices, Catalog, Devices, GhStatus, Mentions, OnBranch, ProjectDetail,
+    AgentUsage, BranchChoices, Catalog, Clients, GhStatus, Mentions, OnBranch, ProjectDetail,
     RawEvent, Reply, RepoInfo, Request, Schedules, Settings, Sidebar, Suggestions, ThreadDetail,
 };
 use serde::de::DeserializeOwned;
@@ -84,8 +84,8 @@ pub enum ViewKey {
     /// A thread's skills and files for the composer's menu, as last read in its VM.
     Mentions(String),
     Project(String),
-    /// The devices paired with the server.
-    Devices,
+    /// The clients paired with the server.
+    Clients,
     /// What the agents spent (`crate::spend`). Subscribing checks the VMs that are up, at most
     /// every five minutes.
     AgentUsage,
@@ -94,10 +94,10 @@ pub enum ViewKey {
 }
 
 impl ViewKey {
-    /// What a connection limited to [`Scope::Agent`](crate::Scope) may subscribe to: the
+    /// What a connection limited to [`Scope::Assistant`](crate::Scope) may subscribe to: the
     /// threads (with the projects and environments the sidebar carries), each thread, and the
-    /// models. Not settings, devices, a project's setup, usage, schedules or a VM's files.
-    pub fn agent_may(&self) -> bool {
+    /// models. Not settings, clients, a project's setup, usage, schedules or a VM's files.
+    pub fn assistant_may(&self) -> bool {
         matches!(
             self,
             ViewKey::Sidebar | ViewKey::Catalog | ViewKey::Thread(_)
@@ -113,7 +113,7 @@ impl ViewKey {
             ViewKey::Thread(_) => "thread",
             ViewKey::Mentions(_) => "mentions",
             ViewKey::Project(_) => "project",
-            ViewKey::Devices => "devices",
+            ViewKey::Clients => "clients",
             ViewKey::AgentUsage => "agent_usage",
             ViewKey::Schedules => "schedules",
         }
@@ -133,7 +133,7 @@ pub enum View {
         mentions: Option<Mentions>,
     },
     Project(ProjectDetail),
-    Devices(Devices),
+    Clients(Clients),
     AgentUsage(AgentUsage),
     Schedules(Schedules),
 }
@@ -170,7 +170,7 @@ impl View {
             View::Thread(t) => ViewKey::Thread(t.id.clone()),
             View::Mentions { thread, .. } => ViewKey::Mentions(thread.clone()),
             View::Project(p) => ViewKey::Project(p.id.clone()),
-            View::Devices(_) => ViewKey::Devices,
+            View::Clients(_) => ViewKey::Clients,
             View::AgentUsage(_) => ViewKey::AgentUsage,
             View::Schedules(_) => ViewKey::Schedules,
         }
@@ -255,7 +255,7 @@ pub enum Note {
         why: String,
     },
     /// Something worth a notification, as the server decided for the note just before it.
-    /// `id` is this alert's alone (the server's run and a count), so a device shows it once.
+    /// `id` is this alert's alone (the server's run and a count), so a client shows it once.
     Alert { id: String, alert: Alert },
 }
 

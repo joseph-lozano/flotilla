@@ -1,5 +1,5 @@
 //! A long thread's older pages and cut strings over HTTP (`flotilla_proto::history`): a
-//! device's token over TCP, none over the Unix socket, and what's refused: no token, a wrong
+//! client's token over TCP, none over the Unix socket, and what's refused: no token, a wrong
 //! or revoked one, a web page, a page that isn't, a string that changed.
 
 use flotilla_client::Target;
@@ -84,10 +84,10 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     let now = flotilla_core::util::now_ms();
     let pair = |name: &str| {
         let code = store
-            .mint_code(flotilla_core::devices::CODE_TTL, "cli", now)
+            .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
             .unwrap();
         store
-            .pair_device(&code.code, name, "ios", None, now)
+            .pair_client(&code.code, name, "ios", None, now)
             .unwrap()
     };
     let phone = pair("phone");
@@ -180,7 +180,7 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     for t in [
         None,
         Some(Secret(
-            "fdt_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            "fct_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         )),
     ] {
         let e = flotilla_client::history(&tcp, t.as_ref(), "t1", 50).unwrap_err();
@@ -229,8 +229,8 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     let e = flotilla_client::history(&tcp, Some(&token), "nope", 50).unwrap_err();
     assert!(e.contains("no page"), "{e}");
 
-    // Revoked: refused at once, and the other device still reads.
-    assert!(store.revoke_device(&phone.device).unwrap());
+    // Revoked: refused at once, and the other client still reads.
+    assert!(store.revoke_client(&phone.client).unwrap());
     let e = flotilla_client::history(&tcp, Some(&token), "t1", 50).unwrap_err();
     assert!(e.contains("isn't paired"), "{e}");
     assert!(flotilla_client::history(&tcp, Some(&Secret(other.token.clone())), "t1", 50).is_ok());

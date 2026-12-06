@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a connection couldn't be made or ended.
 public enum TransportError: Error, Sendable, Hashable, CustomStringConvertible {
-    /// The server doesn't know this device's token (401): pair it again.
+    /// The server doesn't know this client's token (401): pair it again.
     case unauthorized
     /// The server speaks another protocol (426).
     case otherProtocol
@@ -11,7 +11,7 @@ public enum TransportError: Error, Sendable, Hashable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .unauthorized: "This device isn't paired with this server any more. Pair it again."
+        case .unauthorized: "This client isn't paired with this server any more. Pair it again."
         case .otherProtocol: "This server runs a different version of Flotilla. Update the app or the server."
         case .failed(let why): why
         }

@@ -79,7 +79,7 @@ impl From<crate::BoatError> for Stop {
     }
 }
 
-struct Runner<'a> {
+struct Job<'a> {
     boat: &'a BoatClient,
     store: &'a Store,
     run: SetupRun,
@@ -182,7 +182,7 @@ pub fn run(
     let project = store
         .project(&run.project_id)?
         .ok_or_else(|| Error::NotFound(format!("project {}", run.project_id)))?;
-    let mut r = Runner {
+    let mut r = Job {
         boat,
         store,
         run,
@@ -231,7 +231,7 @@ pub fn run(
         .ok_or_else(|| Error::NotFound(format!("setup run {run_id}")))
 }
 
-impl Runner<'_> {
+impl Job<'_> {
     fn step(&self, step: &str) -> Result<(), Stop> {
         self.check_cancel()?;
         self.store.set_run_step(&self.run.id, step)?;

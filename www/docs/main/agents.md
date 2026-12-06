@@ -4,26 +4,26 @@ An agent can hand work to other agents: a review by another model, a second opin
 
 ## Three ways to hand off
 
-The first is built into the agents. The other two come from the `flotilla` command in every VM, which every agent knows about and when to use:
+The first is built into Claude Code. The other two are tools Flotilla gives every agent, which it knows when to use:
 
 | Way | Where it runs | Good for |
 | --- | --- | --- |
-| Subagents | Inside the agent, as Claude Code, Codex and OpenCode do on their own. | Splitting up the agent's own work. |
-| `flotilla agent` | Another agent in the same VM, on the same files. It can be a different agent and model. | A review or second opinion from another model, or parallel work that doesn't need its own ports, database or branch. The agents started in one turn answer together, in one message. |
-| `flotilla delegate` | A new thread with a VM of its own, its own copy of the repo and its own branch. | Work that needs its own ports, database or checkout, or that runs long. Each one answers on its own. |
+| Subagents | Inside the agent, as Claude Code does on its own. | Splitting up the agent's own work. |
+| Another agent | Another agent working in the same VM, on the same files. It can be a different model. | A review or second opinion from another model, or parallel work that doesn't need its own ports, database or branch. The agents started in one turn answer together, in one message. |
+| A delegate | A new thread with a VM of its own, its own copy of the repo and its own branch. | Work that needs its own ports, database or checkout, or that runs long. Each one answers on its own. |
 
 An agent in the same VM costs no extra VM. A delegate is a VM like any thread: a start, and its time.
 
 ## Ask for it
 
-Say what you want in your prompt; the agent runs the command. For example:
+Say what you want in your prompt; the agent does the rest. For example:
 
-- *Write the median function, then get reviews from Codex on GPT-6.1 Sol and from Claude Code on Fable 5.1, and sum up what they found.*
-- *Delegate the database migration to a Codex agent in its own VM, and tell me when it's pushed.*
+- *Write the median function, then get reviews from Fable 5.1 and from Haiku 5.5, and sum up what they found.*
+- *Delegate the database migration to an agent in its own VM, and tell me when it's pushed.*
 
-Unless you name one, the other agent runs the same agent and model as the first. The first agent then ends its turn with a line on what it handed off. When the answers arrive, they come into your thread as a new message, and the agent gets a new turn to tell you what they said.
+Unless you name one, the other agent runs the same model as the first. The first agent then ends its turn with a line on what it handed off. When the answers arrive, they come into your thread as a new message, and the agent gets a new turn to tell you what they said.
 
-An agent can also send a follow-up to an agent it started (`flotilla message`) or stop one (`flotilla cancel`). Ask for those in plain words too, such as *ask the reviewer to look at the tests as well*, or *stop the migration*.
+An agent can also send a follow-up to an agent it started, or stop one. Ask for those in plain words too, such as *ask the reviewer to look at the tests as well*, or *stop the migration*.
 
 ## How it looks
 

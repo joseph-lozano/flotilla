@@ -34,12 +34,12 @@ final class AppModel {
     private(set) var arriving: [String: Int] = [:]
     /// The server's settings (New thread's defaults, its setup checks).
     private(set) var settings: ServerSettings?
-    /// The devices paired with the server, while Settings is open.
     /// Every scheduled prompt, due soonest first.
     private(set) var schedules: [Schedule] = []
     /// Scheduled, open.
     var showSchedules = false
-    private(set) var devices: [DeviceRow]?
+    /// The clients paired with the server, while Settings is open.
+    private(set) var clients: [ClientRow]?
     /// What the agents spent, as last sent: the view is subscribed to while the usage sheet is
     /// open (which checks the VMs, as T3 checks when Usage opens), and kept after.
     private(set) var agentUsage: AgentUsage?
@@ -95,7 +95,7 @@ final class AppModel {
     var startHere: NewThreadStart?
     /// The threads screen's stack: the threads open, in order. A thread put on it is opened: the
     /// server is told (`thread.opened`), with the search it was picked from, if any, so search
-    /// ranks by how often and what for, as on every device.
+    /// ranks by how often and what for, as on every client.
     var path: [String] = [] {
         didSet {
             let query = pickQuery
@@ -168,9 +168,12 @@ final class AppModel {
 
     /// What this phone is called on its server: the name it last paired or was renamed with,
     /// else the phone's own (iOS gives apps only "iPhone").
-    static var deviceName: String {
-        UserDefaults.standard.string(forKey: "deviceName")?.nilIfBlank ?? UIDevice.current.name
+    static var clientName: String {
+        UserDefaults.standard.string(forKey: clientNameKey)?.nilIfBlank ?? UIDevice.current.name
     }
+
+    /// Where `clientName` is kept in the defaults.
+    static let clientNameKey = "clientName"
 
     /// A `flotilla://pair` link: fill in the form (pairing takes a tap, never a link alone).
     func open(url: URL) {
@@ -219,8 +222,8 @@ final class AppModel {
             if d.thread != nil { starting[d.id]?.written = true }
         case .view(.settings(let s)):
             settings = s
-        case .view(.devices(let d)):
-            devices = d
+        case .view(.clients(let c)):
+            clients = c
         case .view(.agentUsage(let u)):
             agentUsage = u
         case .view(.schedules(let all)):
@@ -879,11 +882,11 @@ final class AppModel {
         }
     }
 
-    /// Settings is on screen: the devices view comes and goes with it.
-    func watchDevices(_ on: Bool) {
+    /// Settings is on screen: the clients view comes and goes with it.
+    func watchClients(_ on: Bool) {
         guard let client else { return }
-        if !on { devices = nil }
-        Task { on ? await client.subscribe(.devices) : await client.unsubscribe(.devices) }
+        if !on { clients = nil }
+        Task { on ? await client.subscribe(.clients) : await client.unsubscribe(.clients) }
     }
 
     /// Check the server's setup again; returns when it's done.
@@ -921,7 +924,7 @@ final class AppModel {
         }
     }
 
-    /// A code for another device, or why not.
+    /// A code for another client, or why not.
     func pairingCode() async -> Result<PairingCode, ServerError> {
         guard let client else { return .failure(ServerError("Not connected to a server")) }
         switch await answer(client, .pairCode) {
@@ -931,23 +934,23 @@ final class AppModel {
         }
     }
 
-    /// Name a device on the server in use (this phone, or another).
-    func rename(device id: String, to name: String) {
+    /// Name a client on the server in use (this phone, or another).
+    func rename(client id: String, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !name.isEmpty else { return }
-        let mine = id == server?.device
+        let mine = id == server?.client
         Task {
-            switch await client.request(.renameDevice(id, name: name)) {
-            case .success: if mine { UserDefaults.standard.set(name, forKey: "deviceName") }
-            case .failure(let e): problem = "Couldn't rename the device: \(e.message)"
+            switch await client.request(.renameClient(id, name: name)) {
+            case .success: if mine { UserDefaults.standard.set(name, forKey: Self.clientNameKey) }
+            case .failure(let e): problem = "Couldn't rename the client: \(e.message)"
             }
         }
     }
 
-    func revoke(device id: String) {
+    func revoke(client id: String) {
         guard let client else { return }
         Task {
-            if case .failure(let e) = await client.request(.revokeDevice(id)) { problem = "Couldn't revoke the device: \(e.message)" }
+            if case .failure(let e) = await client.request(.revokeClient(id)) { problem = "Couldn't revoke the client: \(e.message)" }
         }
     }
 

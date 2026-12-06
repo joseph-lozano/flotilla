@@ -8,7 +8,7 @@ public enum Delta {
         case (.thread, "messages"): ["seq"]
         case (.thread, "pages"): ["page"]
         case (.sidebar, "threads"): ["thread", "id"]
-        case (.devices, "devices"): ["id"]
+        case (.clients, "clients"): ["id"]
         case (.schedules, "schedules"): ["id"]
         default: nil
         }

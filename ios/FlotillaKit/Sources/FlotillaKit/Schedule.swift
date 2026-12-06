@@ -150,7 +150,7 @@ public struct Schedule: Sendable, Hashable, Identifiable {
     public var waitingMs: Int64?
     public var last: ScheduleRun?
     public var runs: Int64
-    /// The device that set it up.
+    /// The client that set it up.
     public var from: String
 
     init?(json j: JSON) {
@@ -302,7 +302,7 @@ public enum Schedules {
         }
     }
 
-    /// Its timing and next run in words, the times in `here` (this device's zone): "Daily at
+    /// Its timing and next run in words, the times in `here` (this iPhone's zone): "Daily at
     /// 09:00 · next tomorrow 09:00", "Once · tomorrow 09:00", "Weekdays at 09:00 · paused".
     /// A recurring time names its zone when it isn't `here`.
     public static func summary(_ s: Schedule, now: Int64, here: String, locale: Locale = posix) -> String {

@@ -40,37 +40,37 @@ final class PolishUITests: FlotillaUITestCase {
     // MARK: The phone's name
 
     /// Pairing asks what to call the phone ("iPhone", as iOS tells apps, to start with); the
-    /// server lists it so, and Settings → Devices renames it.
+    /// server lists it so, and Settings → Clients renames it.
     func test40PairWithAName() throws {
         try startPairing()
         let name = app.textFields["pairName"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.value as? String, "iPhone", "named as iOS names it, to start with")
-        shot("70-pair-device-name")
+        shot("70-pair-client-name")
         replace(name, with: "Test iPhone")
         sleep(1)
-        shot("71-pair-device-named")
+        shot("71-pair-client-named")
         name.typeText("\n")
         waitForList()
         allowNotifications(timeout: 3)
 
         app.buttons["openSettings"].tap()
-        let mine = app.buttons["device-Test iPhone"]
+        let mine = app.buttons["client-Test iPhone"]
         XCTAssertTrue(mine.waitForExistence(timeout: 10), "this phone, by the name it paired with")
         sleep(1)
-        shot("72-settings-devices-named")
+        shot("72-settings-clients-named")
         mine.tap()
         sleep(1)
-        shot("73-device-menu")
+        shot("73-client-menu")
         menuItem("Rename…").tap()
-        let field = alertField("Rename device")
+        let field = alertField("Rename client")
         replace(field, with: "Commute phone")
         sleep(1)
-        shot("74-rename-device")
+        shot("74-rename-client")
         app.alerts.buttons["Rename"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["device-Commute phone"].waitForExistence(timeout: 10), "the server's new name for it")
+        XCTAssertTrue(app.buttons["client-Commute phone"].waitForExistence(timeout: 10), "the server's new name for it")
         sleep(1)
-        shot("75-device-renamed")
+        shot("75-client-renamed")
     }
 
     // MARK: Long-press menus

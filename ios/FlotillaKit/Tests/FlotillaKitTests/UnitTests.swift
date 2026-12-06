@@ -115,23 +115,24 @@ import Testing
         #expect(r.rev(th) == 3)
     }
 
-    @Test func `a device paired as an agent reads as one`() throws {
-        let j = try JSON(parsing: #"{"devices":[{"id":"a","name":"Claude Code","platform":"macos","paired_ms":1,"last_seen_ms":2,"connected":true,"scope":"agent"},{"id":"b","name":"iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"full"}]}"#)
-        guard case .devices(let list) = try ServerView(key: .devices, data: j) else { Issue.record("not devices"); return }
-        #expect(list.map { $0.agent } == [true, false])
+    @Test func `a client paired as an assistant reads as one, and only by its scope's name`() throws {
+        // "agent", the assistant scope's name before, isn't read: that client is a full one.
+        let j = try JSON(parsing: #"{"clients":[{"id":"a","name":"Claude Code","platform":"macos","paired_ms":1,"last_seen_ms":2,"connected":true,"scope":"agent"},{"id":"b","name":"iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"full"},{"id":"c","name":"OpenClaw","platform":"linux","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"assistant"}]}"#)
+        guard case .clients(let list) = try ServerView(key: .clients, data: j) else { Issue.record("not clients"); return }
+        #expect(list.map { $0.assistant } == [false, false, true])
     }
 
     @Test func `views come in Rust's order`() {
         var r = Replica()
-        for v in [ViewKey.thread("b"), .devices, .thread("a"), .sidebar, .catalog] { r.subscribe(v) }
-        #expect(r.subscribed == [.sidebar, .catalog, .thread("a"), .thread("b"), .devices])
+        for v in [ViewKey.thread("b"), .clients, .thread("a"), .sidebar, .catalog] { r.subscribe(v) }
+        #expect(r.subscribed == [.sidebar, .catalog, .thread("a"), .thread("b"), .clients])
     }
 }
 
 /// `flotilla_client`'s session rules: what's sent again after a drop, and what's skipped.
 @Suite struct SessionRules {
     func welcome(resumed: Bool, seen: ReqID? = nil, epoch: String = "e1") -> Welcome {
-        Welcome(proto: 1, server: ServerInfo(id: "s", version: "0"), epoch: epoch, resumed: resumed, seen: seen, caps: [], device: "d")
+        Welcome(proto: 1, server: ServerInfo(id: "s", version: "0"), epoch: epoch, resumed: resumed, seen: seen, caps: [], client: "d")
     }
 
     /// The welcome, taken as every frame is.
@@ -358,7 +359,7 @@ import Testing
     }
 
     @Test func `a token never shows in a description`() {
-        let p = Pairing.Paired(device: "d1", token: "fdt_0123456789abcdef_secret", server: ServerInfo(id: "s", version: "1"))
+        let p = Pairing.Paired(client: "d1", token: "fct_0123456789abcdef_secret", server: ServerInfo(id: "s", version: "1"))
         #expect(!String(describing: p).contains("secret"))
         #expect(!String(reflecting: p).contains("secret"))
         #expect(!String(describing: Pairing.Target(server: "https://x", code: "ABCDEFGHJKMN")).contains("ABCD"))

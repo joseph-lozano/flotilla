@@ -16,13 +16,13 @@ def made():
         """
         CREATE TABLE events (thread_id TEXT, data TEXT);
         CREATE TABLE kv (key TEXT, value TEXT);
-        CREATE TABLE devices (id TEXT, name TEXT, last_ip TEXT);
+        CREATE TABLE clients (id TEXT, name TEXT, last_ip TEXT);
         CREATE TABLE pairing_codes (id TEXT, made_by TEXT);
         CREATE TABLE schedules (id TEXT, prompt TEXT);
         """
     )
     db.executemany("INSERT INTO events VALUES ('t', ?)", [("ssh box.my-net.ts.net",), ("on box-node-abcdef12 at Box.Office-Net.ts.net:443",), ("https://box.tail1234.ts.net",)])
-    db.execute("INSERT INTO devices VALUES ('d1', 'Work laptop', '100.101.102.103')")
+    db.execute("INSERT INTO clients VALUES ('d1', 'Work laptop', '100.101.102.103')")
     db.execute("INSERT INTO pairing_codes VALUES ('c1', 'cli')")
     db.commit()
     return db
@@ -35,10 +35,10 @@ class Scrub(unittest.TestCase):
         texts = [r[0] for r in db.execute("SELECT data FROM events ORDER BY rowid")]
         self.assertEqual(texts, ["ssh box.tail1234.ts.net", "on box at Box.tail1234.ts.net:443", "https://box.tail1234.ts.net"])
 
-    def test_paired_devices_and_codes_dont_come_along(self):
+    def test_paired_clients_and_codes_dont_come_along(self):
         db = made()
         dev_db.scrub(db)
-        self.assertEqual(db.execute("SELECT count(*) FROM devices").fetchone()[0], 0)
+        self.assertEqual(db.execute("SELECT count(*) FROM clients").fetchone()[0], 0)
         self.assertEqual(db.execute("SELECT count(*) FROM pairing_codes").fetchone()[0], 0)
 
     def test_a_name_left_anywhere_is_found(self):

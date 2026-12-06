@@ -1,19 +1,19 @@
-//! What the agents spent: every request's tokens, as the harnesses record them in each thread's
-//! VM, read the way T3 Code's Usage reads them on a Mac (its Claude Code, Codex and OpenCode
-//! readers, ported): Claude Code's replies by message and request id (each content block
-//! repeats its reply's usage; advisor calls are their own model's), Codex's `token_count`s
-//! checked against its running totals (a re-sent, resumed, compacted or forked count isn't a
-//! new request), OpenCode's finished replies.
+//! What the agents spent: every request's tokens, as Claude Code records them in each
+//! conversation's sessions on the server, read the way T3 Code's Usage reads them on a Mac (its
+//! Claude Code reader, ported): replies by message and request id (each content block repeats
+//! its reply's usage; advisor calls are their own model's).
 //!
-//! `spend.sh` prints only what's new since the last read of each file (a cursor per thread,
-//! kept by its VM: a recreated VM reads from the start), and rides the exec that reads the
-//! thread's subagents (`meter::read_with_lineage`), so it costs no exec of its own. Each
-//! request is counted once, by its key, however often it's read, in whichever file or VM: a
-//! hash of every key counted is kept as long as the totals ([`KEEP_DAYS`]). The totals are
-//! kept by the quarter hour (UTC: [`BUCKET_MS`]), harness, model, speed and context tier
-//! (decided as each request is counted: a row of requests can't be split again), with the
-//! cache writes kept an hour apart, so each device adds them up into its own days; they're priced when the view is made
-//! (`crate::prices`), as T3 prices them when asked.
+//! [`read`] reads only what's new since the last read of each file of the thread's
+//! conversation (its folder under Claude Code's `projects/`: its sessions and their subagents,
+//! and no other thread's, though every thread's are in the same config dir), with a cursor per
+//! thread, kept for its conversation: another conversation reads from the start. It rides the
+//! read of the thread's subagents (`meter::read_records`). Each request is counted once, by its
+//! key, however often it's read, in whichever file: a hash of every key counted is kept as long
+//! as the totals ([`KEEP_DAYS`]). The totals are kept by the quarter hour (UTC: [`BUCKET_MS`]),
+//! agent, model, speed and context tier (decided as each request is counted: a row of requests
+//! can't be split again), with the cache writes kept an hour apart, so each client adds them up
+//! into its own days; they're priced when the view is made (`crate::prices`), as T3 prices them
+//! when asked.
 
 use crate::error::Result;
 use crate::prices::RateTable;
@@ -24,8 +24,9 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
-const SCRIPT: &str = include_str!("spend.sh");
 const DAY_MS: i64 = 86_400_000;
 /// What a row of the totals covers: a quarter hour, so every time zone's days (some are half
 /// or three quarters of an hour off UTC) begin at one. (The column is still `hour`.)
@@ -35,17 +36,8 @@ pub const KEEP_DAYS: i64 = 92;
 /// The days the view sends: T3's default period (30 days), and one more so every time zone's
 /// 30 days are in it.
 pub const VIEW_DAYS: i64 = 31;
-/// The most of the session files read at once; the rest is read next time.
-const BUDGET: u64 = 8 << 20;
-/// The files a thread's cursor remembers once a read has got to the end of everything (the most
-/// recently grown, and any not read to its end). One forgotten is passed over until it changes
-/// (`SINCE_S`); then it's read from its start, and what was counted already isn't again.
-const MAX_FILES: usize = 300;
-/// A file changed within this of when the last whole read began may have changed after it was
-/// read: it's read again.
-const SINCE_SLACK_S: i64 = 2;
-/// How far before the newest OpenCode reply read each pass through them starts again.
-const OPENCODE_BACK_MS: i64 = 60_000;
+/// The bytes at a file's start that tell it from another made again at its path.
+const ID_BYTES: u64 = 512;
 const READ_KEY: &str = "spend:read_ms";
 
 /// One request: its tokens, model and speed, and what makes it this request and no other.
@@ -63,247 +55,163 @@ pub struct Record {
     pub key: String,
 }
 
-/// Where a thread's last read of its VM's records stopped.
+/// Where a thread's last read of its conversation's records stopped.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Cursor {
-    /// The VM these are for: another VM starts again.
-    pub sandbox: String,
+    /// The conversation these are for: another starts again.
+    #[serde(default)]
+    pub conversation: String,
     /// Each file read, by its path.
     #[serde(default)]
     pub files: BTreeMap<String, FileAt>,
-    /// OpenCode's finished replies after this one (when it last changed, ms; its id) are read
-    /// next; and when the newest of those read last changed. Each pass through them starts a
-    /// minute before that, so a reply that finished late with an earlier time isn't missed.
-    #[serde(default)]
-    pub opencode_ms: i64,
-    #[serde(default)]
-    pub opencode_id: String,
-    #[serde(default)]
-    pub opencode_newest: i64,
-    /// When the last read that got to the end of everything began, less a little (the VM's
-    /// clock, seconds); 0 before one has.
-    #[serde(default)]
-    pub since_s: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FileAt {
-    /// A checksum of its first bytes: another file at the same path starts again.
+    /// A hash of its first bytes: another file at the same path starts again.
     pub id: String,
     /// Bytes read (whole lines).
     pub at: u64,
-    /// Codex's state at that point: its counts depend on lines before them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codex: Option<CodexState>,
-    /// When it last grew (ms), for which to forget first.
-    #[serde(default)]
-    pub grew_ms: i64,
-    /// It was read to its end.
-    #[serde(default)]
-    pub done: bool,
 }
 
 fn cursor_key(thread: &str) -> String {
     format!("spend_cursor:{thread}")
 }
 
-/// A thread's cursor for its VM `sandbox`: empty for another VM, or none yet.
-pub fn cursor(store: &Store, thread: &str, sandbox: &str) -> Cursor {
+/// A thread's cursor for its conversation: empty for another conversation, or none yet.
+pub fn cursor(store: &Store, thread: &str, conversation: &str) -> Cursor {
     let kept: Option<Cursor> = store
         .kv_get(&cursor_key(thread))
         .ok()
         .flatten()
         .and_then(|j| serde_json::from_str(&j).ok());
     match kept {
-        Some(c) if c.sandbox == sandbox => c,
+        Some(c) if c.conversation == conversation => c,
         _ => Cursor {
-            sandbox: sandbox.to_string(),
+            conversation: conversation.to_string(),
             ..Cursor::default()
         },
     }
 }
 
-/// The command that prints what's new in the VM since `cursor`.
-pub fn command(cursor: &Cursor) -> String {
-    use base64::Engine as _;
-    let lines: String = cursor
-        .files
-        .iter()
-        .filter(|(p, _)| !p.contains(['\t', '\n']))
-        .map(|(p, f)| format!("{}\t{}\t{p}\n", f.id, f.at))
-        .collect();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(lines);
-    let id = if cursor
-        .opencode_id
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        cursor.opencode_id.as_str()
-    } else {
-        ""
-    };
-    format!(
-        "CURSOR='{encoded}' SINCE_S={} OC_SINCE={} OC_ID='{id}' BUDGET={BUDGET} bash -c {}",
-        cursor.since_s.max(0),
-        cursor.opencode_ms.max(0),
-        crate::setup::sh_quote(SCRIPT)
-    )
-}
-
-/// What a read printed.
+/// What a read found: every file of the conversation, with what's new in each.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reading {
     pub files: Vec<FileRead>,
-    /// OpenCode's finished replies, as its database has them, in order; `opencode_full`: as many
-    /// as it reads at once, so there may be more; `opencode_read`: its database was read (none
-    /// left ends a pass through them).
-    pub opencode: Vec<Value>,
-    pub opencode_full: bool,
-    pub opencode_read: bool,
-    /// It stopped short: there's more to read.
-    pub more: bool,
-    /// When it began, by the VM's clock (seconds).
-    pub now_s: Option<i64>,
 }
 
+/// One file, read from `from` to `to` (whole lines: one still being written waits for the next
+/// read), and its replies' lines in that.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileRead {
     pub path: String,
     pub id: String,
-    pub harness: String,
-    pub size: u64,
     pub from: u64,
     pub to: u64,
     pub lines: Vec<Value>,
 }
 
-/// What `spend.sh` printed; a line that doesn't parse is passed over.
-pub fn parse(out: &str) -> Reading {
-    let mut r = Reading::default();
-    for line in out.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if v.get("more").and_then(Value::as_bool) == Some(true) {
-            r.more = true;
-        } else if let Some(now) = v.get("now").and_then(Value::as_i64) {
-            r.now_s = Some(now);
-        } else if let Some(rows) = v.get("opencode").and_then(Value::as_array) {
-            r.opencode.extend(rows.iter().cloned());
-            r.opencode_full |= v["full"].as_bool() == Some(true);
-            r.opencode_read = true;
-        } else if let (Some(path), Some(id), Some(harness), Some(from), Some(to)) = (
-            v["file"].as_str(),
-            v["id"].as_str(),
-            v["harness"].as_str(),
-            v["from"].as_u64(),
-            v["to"].as_u64(),
-        ) {
-            let lines = v["lines"].as_array().cloned().unwrap_or_default();
-            let size = v["size"].as_u64().unwrap_or(to);
-            r.files.push(FileRead {
-                path: path.into(),
-                id: id.into(),
-                harness: harness.into(),
-                size,
-                from,
-                to,
-                lines,
-            });
+/// Every transcript under `dir`, sessions and subagents, in order.
+fn transcripts(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let Ok(t) = e.file_type() else { continue };
+        let path = e.path();
+        if t.is_dir() {
+            transcripts(&path, out);
+        } else if t.is_file() && path.extension().is_some_and(|x| x == "jsonl") {
+            out.push(path);
         }
     }
-    r
 }
 
-/// The records in what was read, and the cursor moved on past them. `fast`: the thread runs
-/// at Fast, for a Codex session that doesn't say (as T3 asks its own record of the model it
-/// picked).
-pub fn records(
-    reading: &Reading,
-    cursor: Cursor,
-    fast: bool,
-    now_ms: i64,
-) -> (Vec<Record>, Cursor) {
-    records_keeping(reading, cursor, fast, now_ms, MAX_FILES)
+/// A file's id: a hash of its first bytes.
+fn file_id(f: &mut std::fs::File) -> Option<String> {
+    let mut head = Vec::new();
+    f.by_ref().take(ID_BYTES).read_to_end(&mut head).ok()?;
+    Some(format!("{:016x}", fnv(&head)))
 }
 
-fn records_keeping(
-    reading: &Reading,
-    mut cursor: Cursor,
-    fast: bool,
-    now_ms: i64,
-    max_files: usize,
-) -> (Vec<Record>, Cursor) {
-    let mut out = Vec::new();
-    for f in &reading.files {
-        let kept = cursor
-            .files
-            .get(&f.path)
-            .filter(|k| k.id == f.id && k.at == f.from && f.from > 0);
-        let mut state = kept.and_then(|k| k.codex.clone()).unwrap_or_default();
-        for line in &f.lines {
-            match f.harness.as_str() {
-                "claude" => out.extend(claude(line)),
-                "codex" => out.extend(codex(line, &mut state, fast)),
-                _ => {}
-            }
+/// What's new in a conversation's records since `cursor`: every transcript in its folder
+/// under `projects/` (`project`), each from where the cursor has it (from its start if it's
+/// new, or another file at its path), to its last whole line, and of those lines its replies
+/// that carry their usage.
+pub fn read(project: &Path, cursor: &Cursor) -> Reading {
+    let mut paths = Vec::new();
+    transcripts(project, &mut paths);
+    let files = paths
+        .into_iter()
+        .filter_map(|path| read_file(&path, cursor))
+        .collect();
+    Reading { files }
+}
+
+fn read_file(path: &Path, cursor: &Cursor) -> Option<FileRead> {
+    let name = path.to_string_lossy().into_owned();
+    let mut f = std::fs::File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    let id = file_id(&mut f)?;
+    let from = cursor
+        .files
+        .get(&name)
+        .filter(|k| k.id == id && k.at <= size)
+        .map_or(0, |k| k.at);
+    let mut read = FileRead {
+        path: name,
+        id,
+        from,
+        to: from,
+        lines: Vec::new(),
+    };
+    if from == size {
+        return Some(read);
+    }
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut r = std::io::BufReader::new(f.take(size - from));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match r.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            // Still being written: the next read starts with it.
+            Ok(_) if line.last() != Some(&b'\n') => break,
+            Ok(n) => read.to += n as u64,
         }
-        let codex = (f.harness == "codex").then_some(state);
-        cursor.files.insert(
+        if !line.windows(7).any(|w| w == b"\"usage\"") {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(&line)
+            && v["type"].as_str() == Some("assistant")
+            && v["message"]["usage"].is_object()
+        {
+            read.lines.push(v);
+        }
+    }
+    Some(read)
+}
+
+/// The records in what was read, and the cursor moved on past them: it keeps the files there
+/// are now, and lets go of those gone.
+pub fn records(reading: &Reading, mut cursor: Cursor) -> (Vec<Record>, Cursor) {
+    let mut out = Vec::new();
+    let mut files = BTreeMap::new();
+    for f in &reading.files {
+        for line in &f.lines {
+            out.extend(claude(line));
+        }
+        files.insert(
             f.path.clone(),
             FileAt {
                 id: f.id.clone(),
                 at: f.to,
-                codex,
-                grew_ms: now_ms,
-                done: f.to >= f.size,
             },
         );
     }
-    for row in &reading.opencode {
-        out.extend(opencode(row));
-    }
-    // On from the last reply read while there may be more; once there aren't, the next pass
-    // starts a minute before the newest, so a reply that finished late with an earlier time
-    // (or the same time and a lower id) isn't missed.
-    if reading.opencode_read {
-        let newest = reading
-            .opencode
-            .iter()
-            .filter_map(|r| r["updated"].as_i64())
-            .max();
-        cursor.opencode_newest = cursor.opencode_newest.max(newest.unwrap_or(0));
-        let last = reading
-            .opencode
-            .last()
-            .and_then(|r| Some((r["updated"].as_i64()?, r["id"].as_str()?.to_string())));
-        (cursor.opencode_ms, cursor.opencode_id) = match last {
-            Some(last) if reading.opencode_full => last,
-            _ => (
-                (cursor.opencode_newest - OPENCODE_BACK_MS).max(0),
-                String::new(),
-            ),
-        };
-    }
-    // Everything has been read to its end: a file that hasn't changed since this read began
-    // is passed over, and only files read to their end are forgotten.
-    if !reading.more
-        && let Some(now) = reading.now_s
-    {
-        cursor.since_s = now - SINCE_SLACK_S;
-        if cursor.files.len() > max_files {
-            let mut done: Vec<(i64, String)> = cursor
-                .files
-                .iter()
-                .filter(|(_, f)| f.done)
-                .map(|(p, f)| (f.grew_ms, p.clone()))
-                .collect();
-            done.sort();
-            for (_, p) in done.into_iter().take(cursor.files.len() - max_files) {
-                cursor.files.remove(&p);
-            }
-        }
-    }
+    cursor.files = files;
     (out, cursor)
 }
 
@@ -345,7 +253,7 @@ pub fn claude(v: &Value) -> Vec<Record> {
     let hour = |u: &Value, t: &TokenTotals| {
         count(&u["cache_creation"]["ephemeral_1h_input_tokens"]).min(t.cache_write)
     };
-    let executor = tokens(usage);
+    let counted_tokens = tokens(usage);
     let speed = if usage["speed"].as_str() == Some("fast") {
         Speed::Fast
     } else {
@@ -355,7 +263,7 @@ pub fn claude(v: &Value) -> Vec<Record> {
         (None, None) => format!(
             "claude:{}:{at_ms}:{}",
             v["sessionId"].as_str().unwrap_or(""),
-            signature(&executor)
+            signature(&counted_tokens)
         ),
         (id, request) => format!("claude:{}:{}", id.unwrap_or(""), request.unwrap_or("")),
     };
@@ -364,8 +272,8 @@ pub fn claude(v: &Value) -> Vec<Record> {
         provider: "claude-code",
         at_ms,
         model: model.to_string(),
-        tokens: executor,
-        cache_write_1h: hour(usage, &executor),
+        tokens: counted_tokens,
+        cache_write_1h: hour(usage, &counted_tokens),
         speed,
         reported_usd,
         key: key.clone(),
@@ -405,340 +313,21 @@ fn signature(t: &TokenTotals) -> String {
     )
 }
 
-/// Codex's counts as a rollout gives them: the request's own (`last_token_usage`) and the
-/// session's so far (`total_token_usage`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodexUsage {
-    input: u64,
-    cached: u64,
-    cache_write: u64,
-    output: u64,
-    reasoning: u64,
-    total: u64,
-}
-
-impl CodexUsage {
-    /// T3's reading of them: input and output given; the parts inside them no bigger than them.
-    fn read(v: Option<&Value>) -> Option<CodexUsage> {
-        let v = v.filter(|v| v.is_object())?;
-        let (input, output) = (
-            v.get("input_tokens")?.as_u64()?,
-            v.get("output_tokens")?.as_u64()?,
-        );
-        let or = |k: &str, d: u64| match v.get(k) {
-            None => Some(d),
-            Some(n) => n.as_u64(),
-        };
-        CodexUsage {
-            input,
-            cached: or("cached_input_tokens", 0)?,
-            cache_write: or("cache_write_input_tokens", 0)?,
-            output,
-            reasoning: or("reasoning_output_tokens", 0)?,
-            total: or("total_tokens", input + output)?,
-        }
-        .valid()
-    }
-
-    fn valid(self) -> Option<CodexUsage> {
-        (self.cached + self.cache_write <= self.input
-            && self.reasoning <= self.output
-            && self.total >= self.input + self.output)
-            .then_some(self)
-    }
-
-    fn fields(&self) -> [u64; 6] {
-        [
-            self.input,
-            self.cached,
-            self.cache_write,
-            self.output,
-            self.reasoning,
-            self.total,
-        ]
-    }
-
-    fn from_fields(f: [u64; 6]) -> CodexUsage {
-        CodexUsage {
-            input: f[0],
-            cached: f[1],
-            cache_write: f[2],
-            output: f[3],
-            reasoning: f[4],
-            total: f[5],
-        }
-    }
-
-    fn plus(prev: Option<CodexUsage>, last: CodexUsage) -> Option<CodexUsage> {
-        let p = prev.map(|p| p.fields()).unwrap_or_default();
-        let l = last.fields();
-        let mut sum = [0u64; 6];
-        for i in 0..6 {
-            sum[i] = p[i].checked_add(l[i])?;
-        }
-        CodexUsage::from_fields(sum).valid()
-    }
-
-    fn minus(self, o: CodexUsage) -> Option<CodexUsage> {
-        let (a, b) = (self.fields(), o.fields());
-        let mut d = [0u64; 6];
-        for i in 0..6 {
-            d[i] = a[i].checked_sub(b[i])?;
-        }
-        CodexUsage::from_fields(d).valid()
-    }
-
-    fn signature(&self) -> String {
-        self.fields().map(|n| n.to_string()).join("/")
-    }
-}
-
-/// What reading a Codex rollout needs from the lines before: its counts carry no model, tier
-/// or session, so they come from the latest `turn_context`, `thread_settings_applied` and the
-/// first `session_meta`; and its running totals, to tell a new request from one sent again.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodexState {
-    model: String,
-    speed: Speed,
-    session: String,
-    model_provider: String,
-    saw_meta: bool,
-    saw_settings: bool,
-    last_signature: Option<String>,
-    last_total: Option<CodexUsage>,
-    sequence_start: Option<String>,
-    /// A fork copies its parent's counts, restamped, in a burst: they're the parent's, not
-    /// spent again.
-    fork_copies: bool,
-    fork_anchor_ms: i64,
-    pub malformed: u64,
-}
-
-/// A fork's copied counts come within this of each other; its own follow a model turn.
-const FORK_GAP_MS: i64 = 1000;
-
-fn codex_speed(tier: Option<&Value>) -> Speed {
-    match tier.and_then(Value::as_str) {
-        Some("priority" | "fast") => Speed::Fast,
-        Some("ultrafast") => Speed::Ultrafast,
-        _ => Speed::Standard,
-    }
-}
-
-fn forked(payload: &Value) -> bool {
-    payload["forked_from_id"].is_string()
-        || payload["source"]["subagent"]["thread_spawn"]["parent_thread_id"].is_string()
-}
-
-/// One line of a Codex rollout: a request's tokens when it's a new one (T3's `parseCodexRecord`).
-pub fn codex(v: &Value, st: &mut CodexState, fast: bool) -> Option<Record> {
-    let payload = v.get("payload").filter(|p| p.is_object())?;
-    let at = v["timestamp"].as_str().and_then(iso_to_ms);
-    match v["type"].as_str() {
-        Some("session_meta") => {
-            // Only the first: an ancestor's copied after it would misname what follows.
-            if st.saw_meta {
-                return None;
-            }
-            st.saw_meta = true;
-            if let Some(id) = payload["id"].as_str().or(payload["session_id"].as_str()) {
-                st.session = id.to_string();
-            }
-            if let Some(p) = payload["model_provider"].as_str() {
-                st.model_provider = p.to_string();
-            }
-            if let Some(at) = at.filter(|_| forked(payload)) {
-                st.fork_copies = true;
-                st.fork_anchor_ms = at;
-            }
-            return None;
-        }
-        Some("turn_context") => {
-            if let Some(m) = payload["model"].as_str() {
-                st.model = m.to_string();
-            }
-            return None;
-        }
-        _ => {}
-    }
-    match payload["type"].as_str() {
-        Some("thread_settings_applied") => {
-            st.saw_settings = true;
-            if payload["thread_settings"].is_object() {
-                st.speed = codex_speed(payload["thread_settings"].get("service_tier"));
-            }
-            return None;
-        }
-        Some("token_count") => {}
-        _ => return None,
-    }
-    let info = payload.get("info").filter(|i| i.is_object())?;
-    let at = at?;
-    if st.model.is_empty() {
-        return None;
-    }
-    let last = CodexUsage::read(info.get("last_token_usage"));
-    let has_total = info.get("total_token_usage").is_some_and(|t| !t.is_null());
-    let total = if has_total {
-        CodexUsage::read(info.get("total_token_usage"))
-    } else {
-        None
-    };
-    let rebase = |st: &mut CodexState, t: CodexUsage| {
-        st.last_total = Some(t);
-        // Counters at zero start again: where the sequence began no longer matters.
-        if t.input + t.output == 0 {
-            st.sequence_start = None;
-        }
-    };
-    if st.fork_copies {
-        if at - st.fork_anchor_ms < FORK_GAP_MS {
-            st.fork_anchor_ms = at;
-            // The parent's, already counted there, but the child's totals start from them.
-            let sig = last.map(|l| l.signature());
-            if let Some(t) = total {
-                rebase(st, t);
-            } else if let Some(l) = last.filter(|_| !has_total && sig != st.last_signature) {
-                st.last_total = CodexUsage::plus(st.last_total, l);
-            }
-            st.last_signature = sig;
-            return None;
-        }
-        st.fork_copies = false;
-        st.last_signature = None;
-    }
-    let previous = st.last_total;
-    if let Some(t) = total {
-        rebase(st, t);
-    }
-    let Some(last) = last.filter(|_| !has_total || total.is_some()) else {
-        st.malformed += 1;
-        return None;
-    };
-    // Counts with no input or output give the context's size, not a request.
-    if last.input + last.output == 0 {
-        st.last_signature = None;
-        return None;
-    }
-    if let (Some(t), Some(p)) = (total, previous)
-        && t == p
-    {
-        return None;
-    }
-    if last.total != last.input + last.output {
-        st.malformed += 1;
-        return None;
-    }
-    let sig = last.signature();
-    if let Some(t) = total {
-        // A session resumed in a new process starts its totals again at this request.
-        let restarted = t == last;
-        let start = format!("{at}:{sig}");
-        if restarted && st.sequence_start.as_deref() == Some(start.as_str()) {
-            st.last_total = previous;
-            return None;
-        }
-        let reconciled = match previous {
-            None => t.minus(last).is_some(),
-            Some(p) => t.minus(p) == Some(last),
-        };
-        if !restarted && !reconciled {
-            st.malformed += 1;
-            return None;
-        }
-        if restarted {
-            st.sequence_start = Some(start);
-        }
-    } else {
-        if st.last_signature.as_deref() == Some(sig.as_str()) {
-            return None;
-        }
-        match CodexUsage::plus(previous, last) {
-            Some(t) => st.last_total = Some(t),
-            None => {
-                st.malformed += 1;
-                return None;
-            }
-        }
-    }
-    st.last_signature = Some(sig.clone());
-    let tokens = TokenTotals {
-        // Codex's input includes what came from the cache.
-        input: last.input - last.cached - last.cache_write,
-        cache_read: last.cached,
-        cache_write: last.cache_write,
-        output: last.output,
-        reasoning: last.reasoning,
-    };
-    if tokens.total() == 0 {
-        return None;
-    }
-    // A session that doesn't say its tier ran at the thread's.
-    let speed = if !st.saw_settings && st.model_provider == "openai" && fast {
-        Speed::Fast
-    } else {
-        st.speed
-    };
-    Some(Record {
-        provider: "codex",
-        at_ms: at,
-        model: st.model.clone(),
-        tokens,
-        cache_write_1h: 0,
-        speed,
-        reported_usd: None,
-        key: format!("codex:{}:{at}:{sig}", st.session),
-    })
-}
-
-/// One of OpenCode's finished replies (T3's `parseOpenCodeMessage`). OpenCode gives reasoning
-/// apart from output; its cost is 0 for a subscription, so only a cost above 0 is taken.
-pub fn opencode(row: &Value) -> Option<Record> {
-    let d = &row["data"];
-    let s = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
-    let model = s(&d["model"]["id"])
-        .or_else(|| s(&d["model"]["modelID"]))
-        .or_else(|| s(&d["modelID"]))?;
-    let at_ms = d["time"]["created"]
-        .as_i64()
-        .or_else(|| row["updated"].as_i64())?;
-    let t = &d["tokens"];
-    let reasoning = count(&t["reasoning"]);
-    let tokens = TokenTotals {
-        input: count(&t["input"]),
-        cache_read: count(&t["cache"]["read"]),
-        cache_write: count(&t["cache"]["write"]),
-        output: count(&t["output"]) + reasoning,
-        reasoning,
-    };
-    if tokens.total() == 0 {
-        return None;
-    }
-    let id = s(&row["id"])?;
-    let reported_usd = d["cost"].as_f64().filter(|c| c.is_finite() && *c > 0.);
-    Some(Record {
-        provider: "opencode",
-        at_ms,
-        model,
-        tokens,
-        cache_write_1h: 0,
-        speed: Speed::Standard,
-        reported_usd,
-        key: format!("opencode:{id}"),
-    })
-}
-
 /// A key's hash, as kept: FNV-1a, the same on every machine and version.
 fn hash(key: &str) -> i64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in key.bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h as i64
+    fnv(key.as_bytes()) as i64
 }
 
-/// Count what a read of thread `thread`'s VM found and keep its cursor, in one transaction: a
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Count what a read of thread `thread`'s records found and keep its cursor, in one transaction: a
 /// request already counted isn't counted again, and one older than [`KEEP_DAYS`] isn't
 /// counted. Each request is kept at its context tier by `rates` (the prices as they are). How
 /// many requests were new.
@@ -807,7 +396,7 @@ pub fn keep(
     Ok(new)
 }
 
-/// When a VM's records were last read.
+/// When an agent's records were last read.
 pub fn read_ms(store: &Store) -> Option<i64> {
     store
         .kv_get(READ_KEY)
@@ -866,150 +455,90 @@ mod tests {
     use crate::prices::RateTable;
     use flotilla_proto::UsageCost;
     use serde_json::json;
-    use std::path::PathBuf;
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata");
     const NOW: i64 = 1_793_540_000_000;
-    const CLAUDE: &str = ".claude/projects/-home-user/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl";
-    const ROLLOUT: &str = ".codex/sessions/2026/11/01/rollout-2026-11-01T13-05-17-01a19736-dc1a-7c02-9912-459349b8ba1f.jsonl";
+    /// A session recorded in a VM on 2026-11-01: four replies, and one being written as it
+    /// was copied.
+    const CLAUDE: &str = "meter/claude/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl";
+    const SESSION: &str = "2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl";
 
-    fn have(tools: &[&str]) -> bool {
-        let missing: Vec<&&str> = tools
-            .iter()
-            .filter(|t| {
-                !std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(format!("command -v {t}"))
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-            })
-            .collect();
-        if !missing.is_empty() {
-            eprintln!("skipped: {missing:?} not here");
-        }
-        missing.is_empty()
-    }
-
-    /// A VM's home with the harnesses' records (recorded in real VMs on 2026-11-01), and a
-    /// thread whose reads of it are kept in a store.
-    struct Vm {
+    /// Claude Code's config dir on the server, which every thread's agent shares, each
+    /// conversation in its own folder under `projects/`; and thread t1's reads of its own
+    /// conversation, kept in a store.
+    struct Server {
         root: PathBuf,
         store: Store,
-        sandbox: String,
-        max_files: usize,
+        conversation: String,
         rates: RateTable,
     }
 
-    impl Vm {
-        fn new(name: &str) -> Vm {
+    impl Server {
+        fn new(name: &str) -> Server {
             let root = std::env::temp_dir().join(format!(
                 "flotilla-spend-{name}-{}-{}",
                 std::process::id(),
                 crate::util::now_ms()
             ));
-            std::fs::create_dir_all(root.join("home")).unwrap();
-            Vm {
+            std::fs::create_dir_all(root.join("claude/projects")).unwrap();
+            Server {
                 root,
                 store: Store::open_in_memory().unwrap(),
-                sandbox: "sb1".into(),
-                max_files: MAX_FILES,
+                conversation: "server-1".into(),
                 rates: prices(),
             }
         }
 
-        fn home(&self) -> PathBuf {
-            self.root.join("home")
+        /// A conversation's folder, as Claude Code names it for its working folder.
+        fn project(&self, conversation: &str) -> PathBuf {
+            let work = self
+                .root
+                .join("server-agents")
+                .join(conversation)
+                .join("work");
+            self.root
+                .join("claude/projects")
+                .join(crate::server_agents::sessions::project_name(&work))
         }
 
-        fn put(&self, at: &str, from: &str) {
-            let to = self.home().join(at);
+        fn at(&self, conversation: &str, file: &str) -> PathBuf {
+            let to = self.project(conversation).join(file);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(format!("{DATA}/{from}"), to).unwrap();
+            to
         }
 
-        fn write(&self, at: &str, text: &str) {
-            let to = self.home().join(at);
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::write(to, text).unwrap();
+        fn put(&self, conversation: &str, file: &str, from: &str) {
+            std::fs::copy(format!("{DATA}/{from}"), self.at(conversation, file)).unwrap();
         }
 
-        fn append(&self, at: &str, text: &str) {
+        fn write(&self, conversation: &str, file: &str, text: &str) {
+            std::fs::write(self.at(conversation, file), text).unwrap();
+        }
+
+        fn append(&self, conversation: &str, file: &str, text: &str) {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new()
                 .append(true)
-                .open(self.home().join(at))
+                .open(self.at(conversation, file))
                 .unwrap();
             f.write_all(text.as_bytes()).unwrap();
         }
 
-        fn opencode(&self) {
-            let db = self.home().join(".local/share/opencode/opencode.db");
-            std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-            let sql =
-                std::fs::read_to_string(format!("{DATA}/meter/opencode/opencode.sql")).unwrap();
-            assert!(
-                std::process::Command::new("sqlite3")
-                    .arg(&db)
-                    .arg(sql)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-
-        fn sql(&self, sql: &str) {
-            let db = self.home().join(".local/share/opencode/opencode.db");
-            assert!(
-                std::process::Command::new("sqlite3")
-                    .arg(&db)
-                    .arg(sql)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-
-        /// Run the read as the exec would, with `budget` bytes, and keep what it found: how many
-        /// requests were new, and whether there's more.
-        fn read_with(&self, budget: Option<u64>) -> (usize, bool) {
-            self.read_env(budget, &[]).0
-        }
-
-        /// The read, with these in its environment too; and the files it read.
-        fn read_env(&self, budget: Option<u64>, env: &[(&str, &str)]) -> ((usize, bool), usize) {
-            let c = cursor(&self.store, "t1", &self.sandbox);
-            let mut cmd = command(&c);
-            if let Some(b) = budget {
-                cmd = cmd.replace(&format!("BUDGET={BUDGET}"), &format!("BUDGET={b}"));
-            }
-            let out = std::process::Command::new("bash")
-                .arg("-c")
-                .arg(cmd)
-                .env("HOME", self.home())
-                .envs(env.iter().copied())
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let reading = parse(&String::from_utf8_lossy(&out.stdout));
-            let (records, c) = records_keeping(&reading, c, false, NOW, self.max_files);
-            (
-                (
-                    keep(&self.store, "t1", &records, &c, &self.rates, NOW).unwrap(),
-                    reading.more,
-                ),
-                reading.files.len(),
-            )
+        /// Thread t1's read of its conversation, as the engine reads it: what it read, and
+        /// how many requests were new.
+        fn read_all(&self) -> (Reading, usize) {
+            let c = cursor(&self.store, "t1", &self.conversation);
+            let reading = read(&self.project(&self.conversation), &c);
+            let (records, c) = records(&reading, c);
+            let new = keep(&self.store, "t1", &records, &c, &self.rates, NOW).unwrap();
+            (reading, new)
         }
 
         fn read(&self) -> usize {
-            self.read_with(None).0
+            self.read_all().1
         }
 
-        /// Each harness's totals kept: (requests, tokens).
+        /// The totals kept, by agent and model: (requests, tokens).
         fn totals(&self) -> Vec<(String, String, u64, TokenTotals)> {
             let v = view(&self.store, &RateTable::default(), None, NOW).unwrap();
             let mut by: BTreeMap<(String, String), (u64, TokenTotals)> = BTreeMap::new();
@@ -1023,114 +552,120 @@ mod tests {
                 .collect()
         }
 
-        /// What a harness's requests cost, at the recorded prices.
-        fn cost(&self, provider: &str) -> f64 {
+        /// What the requests cost, at the recorded prices.
+        fn cost(&self) -> f64 {
             view(&self.store, &self.rates, None, NOW)
                 .unwrap()
                 .hours
                 .iter()
-                .filter(|h| h.provider == provider)
                 .map(|h| h.cost.unwrap().total())
                 .sum()
         }
     }
 
-    impl Drop for Vm {
+    impl Drop for Server {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
 
-    /// Recorded in two live VMs on 2026-11-01 (long strings cut to 160 characters): Claude Code
+    fn haiku(requests: u64, tokens: TokenTotals) -> Vec<(String, String, u64, TokenTotals)> {
+        vec![(
+            "claude-code".into(),
+            "claude-haiku-5-5".into(),
+            requests,
+            tokens,
+        )]
+    }
+
+    /// Recorded in a live VM on 2026-11-01 (long strings cut to 160 characters): Claude Code
     /// on Haiku 5.5, a turn with a subagent then another with another subagent (its own
-    /// files), and Codex on GPT-6 Luna, two turns. Read as the server read them: once each
-    /// turn ended (its first half, then the rest), then again with nothing new, and once more
-    /// a few kilobytes at a time. Both match what the server kept, and Codex's own total
-    /// (52,952 tokens).
+    /// files). Read as the server reads them: once each turn ended (the session's first half,
+    /// then the rest), then again with nothing new. It matches what the server kept.
     #[test]
     fn replays_a_live_run_turn_by_turn() {
-        if !have(&["bash", "jq", "base64"]) {
-            return;
-        }
-        const MAIN: &str = "claude/-home-user/325da5b9-e855-4d34-8eda-abafe637b1a2.jsonl";
-        const SUB1: &str = "claude/-home-user/325da5b9-e855-4d34-8eda-abafe637b1a2/subagents/agent-a0e55082b7c440057.jsonl";
-        const SUB2: &str = "claude/-home-user/325da5b9-e855-4d34-8eda-abafe637b1a2/subagents/agent-a40088612877b828d.jsonl";
-        const CODEX: &str =
-            "codex/rollout-2026-11-01T20-21-07-01a198c5-dcb2-7d42-8e21-baedbe8754ba.jsonl";
-        let at = |f: &str| match f.strip_prefix("claude/") {
-            Some(rest) => format!(".claude/projects/{rest}"),
-            None => format!(
-                ".codex/sessions/2026/11/01/{}",
-                f.trim_start_matches("codex/")
-            ),
-        };
-        let want = [
-            (
-                "claude-code".to_string(),
-                "claude-haiku-5-5".to_string(),
-                8,
-                t(16, 107_961, 30_589, 788, 0),
-            ),
-            (
-                "codex".into(),
-                "gpt-6-luna".into(),
-                4,
-                t(7_022, 45_824, 0, 106, 0),
-            ),
-        ];
-        let vm = Vm::new("live");
-        let whole = |f: &str| std::fs::read_to_string(format!("{DATA}/spend/{f}")).unwrap();
-        // The first turn: half of the session and the rollout, the first subagent.
-        let halves = |f: &str| {
-            let text = whole(f);
-            let lines: Vec<&str> = text.lines().collect();
-            let half = lines.len() / 2;
-            (
-                lines[..half].join("\n") + "\n",
-                lines[half..].join("\n") + "\n",
-            )
-        };
-        for f in [MAIN, CODEX] {
-            let to = vm.home().join(at(f));
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::write(to, halves(f).0).unwrap();
-        }
-        vm.put(&at(SUB1), &format!("spend/{SUB1}"));
-        let first = vm.read();
+        const MAIN: &str = "325da5b9-e855-4d34-8eda-abafe637b1a2.jsonl";
+        const SUB1: &str =
+            "325da5b9-e855-4d34-8eda-abafe637b1a2/subagents/agent-a0e55082b7c440057.jsonl";
+        const SUB2: &str =
+            "325da5b9-e855-4d34-8eda-abafe637b1a2/subagents/agent-a40088612877b828d.jsonl";
+        let from = |f: &str| format!("spend/claude/-home-user/{f}");
+        let server = Server::new("live");
+        let conv = server.conversation.clone();
+        let text = std::fs::read_to_string(format!("{DATA}/{}", from(MAIN))).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let half = lines.len() / 2;
+        // The first turn: half of the session, the first subagent.
+        server.write(&conv, MAIN, &(lines[..half].join("\n") + "\n"));
+        server.put(&conv, SUB1, &from(SUB1));
+        let first = server.read();
         assert!(first > 0);
         // The second turn: the rest, and the second subagent.
-        for f in [MAIN, CODEX] {
-            vm.append(&at(f), &halves(f).1);
-        }
-        vm.put(&at(SUB2), &format!("spend/{SUB2}"));
-        assert_eq!(first + vm.read(), 12);
-        assert_eq!(vm.read(), 0);
-        assert_eq!(vm.totals(), want);
-        // Of Claude Code's 30,589 cache writes, 11,756 were kept an hour ($0.20 a million, not
-        // five minutes' $0.125): $0.006181, not the $0.005299 all at five minutes' rate.
+        server.append(&conv, MAIN, &(lines[half..].join("\n") + "\n"));
+        server.put(&conv, SUB2, &from(SUB2));
+        assert_eq!(first + server.read(), 8);
+        assert_eq!(server.read(), 0);
+        assert_eq!(server.totals(), haiku(8, t(16, 107_961, 30_589, 788, 0)));
+        // Of the 30,589 cache writes, 11,756 were kept an hour ($0.20 a million, not five
+        // minutes' $0.125): $0.006181, not the $0.005299 all at five minutes' rate.
         let claude: f64 = 16. * 0.1e-6
             + 107_961. * 0.01e-6
             + (30_589. - 11_756.) * 0.125e-6
             + 11_756. * 0.2e-6
             + 788. * 0.5e-6;
-        assert!(
-            (vm.cost("claude-code") - claude).abs() < 1e-12,
-            "{}",
-            vm.cost("claude-code")
+        assert!((server.cost() - claude).abs() < 1e-12, "{}", server.cost());
+    }
+
+    /// Every thread's sessions are in the one config dir: a thread's read counts its own
+    /// conversation's (its session and its subagents'), and no other thread's.
+    #[test]
+    fn counts_only_the_threads_own_sessions() {
+        const RUN: &str = "a1ba490d-5359-4bfc-a174-265fd7496167";
+        let server = Server::new("own");
+        let conv = server.conversation.clone();
+        // Recorded on the server on 2026-12-04: three replies of its own, one of a subagent's.
+        server.put(
+            &conv,
+            &format!("{RUN}.jsonl"),
+            &format!("server/{RUN}.jsonl"),
         );
-        // The same files, whole, read a few kilobytes at a time: the same totals.
-        let again = Vm::new("live-again");
-        for f in [MAIN, SUB1, SUB2, CODEX] {
-            again.put(&at(f), &format!("spend/{f}"));
-        }
-        let mut reads = 0;
-        while again.read_with(Some(24_000)).1 {
-            reads += 1;
-            assert!(reads < 60);
-        }
-        assert!(reads > 5);
-        assert_eq!(again.totals(), want);
-        assert!((again.cost("claude-code") - claude).abs() < 1e-12);
+        let sub = format!("{RUN}/subagents/agent-a685e604dab9a82d4.jsonl");
+        server.put(&conv, &sub, &format!("server/{sub}"));
+        // Another thread's conversation.
+        server.put("server-2", SESSION, CLAUDE);
+        let (reading, new) = server.read_all();
+        assert_eq!(new, 4);
+        let own = server.project(&conv);
+        assert_eq!(reading.files.len(), 2);
+        assert!(
+            reading
+                .files
+                .iter()
+                .all(|f| Path::new(&f.path).starts_with(&own))
+        );
+        // 2 + 2 + 2 in (and the subagent's 2), 5,993 + 6,329 read from the cache, 5,993 + 336 +
+        // 3,883 (an hour) + 3,207 (five minutes, the subagent's) written to it, 138 out.
+        assert_eq!(server.totals(), haiku(4, t(8, 12_322, 13_419, 138, 0)));
+        let hour_writes = 5_993. + 336. + 3_883.;
+        let want = 8. * 0.1e-6
+            + 12_322. * 0.01e-6
+            + (13_419. - hour_writes) * 0.125e-6
+            + hour_writes * 0.2e-6
+            + 138. * 0.5e-6;
+        assert!((server.cost() - want).abs() < 1e-12, "{}", server.cost());
+        // The other thread's read counts its own: four replies (each line a content block,
+        // its usage repeated).
+        let c = cursor(&server.store, "t2", "server-2");
+        let (records, c) = records(&read(&server.project("server-2"), &c), c);
+        assert_eq!(
+            keep(&server.store, "t2", &records, &c, &server.rates, NOW).unwrap(),
+            4
+        );
+        // A conversation with no records yet: nothing.
+        assert_eq!(
+            read(&server.project("server-3"), &Cursor::default()),
+            Reading::default()
+        );
     }
 
     fn t(
@@ -1160,62 +695,24 @@ mod tests {
     }
 
     #[test]
-    fn reads_each_harnesses_records_once() {
-        if !have(&["bash", "jq", "sqlite3", "base64"]) {
-            return;
-        }
-        let vm = Vm::new("each");
-        vm.put(
-            CLAUDE,
-            "meter/claude/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl",
-        );
-        vm.put(
-            ROLLOUT,
-            "meter/codex/rollout-2026-11-01T13-05-17-01a19736-dc1a-7c02-9912-459349b8ba1f.jsonl",
-        );
-        vm.opencode();
-        // Claude Code: four replies, each written once per content block (its usage repeated),
-        // and the reply being written as it was copied is left for the next read. Codex: four
-        // requests; its input includes the cache. OpenCode: five finished replies.
-        assert_eq!(vm.read(), 13);
-        let want = [
-            (
-                "claude-code".to_string(),
-                "claude-haiku-5-5".to_string(),
-                4,
-                t(8, 80_006, 7_855, 1_254, 0),
-            ),
-            (
-                "codex".into(),
-                "gpt-6-luna".into(),
-                4,
-                t(53_979 - 39_680, 39_680, 0, 298, 0),
-            ),
-            (
-                "opencode".into(),
-                "gpt-6-luna".into(),
-                5,
-                t(21_240, 81_152, 0, 279, 0),
-            ),
-        ];
-        assert_eq!(vm.totals(), want);
+    fn reads_each_request_once() {
+        let server = Server::new("each");
+        let conv = server.conversation.clone();
+        server.put(&conv, SESSION, CLAUDE);
+        // Four replies, each written once per content block (its usage repeated), and the
+        // reply being written as it was copied is left for the next read.
+        assert_eq!(server.read(), 4);
+        let want = haiku(4, t(8, 80_006, 7_855, 1_254, 0));
+        assert_eq!(server.totals(), want);
         // Read again: nothing has grown, so nothing's read or counted.
-        assert_eq!(vm.read(), 0);
-        assert_eq!(vm.totals(), want);
+        assert_eq!(server.read(), 0);
+        assert_eq!(server.totals(), want);
         // The line being written is finished, and another reply follows half written: the
         // finished one counts, once.
-        vm.append(CLAUDE, r#"ens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4},"id":"msg_mid"},"timestamp":"2026-11-01T13:25:21.000Z"}"#);
-        vm.append(CLAUDE, "\n{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_next\",\"usa");
-        assert_eq!(vm.read(), 1);
-        assert_eq!(
-            vm.totals()[0],
-            (
-                "claude-code".into(),
-                "claude-haiku-5-5".into(),
-                5,
-                t(9, 80_008, 7_858, 1_258, 0)
-            )
-        );
+        server.append(&conv, SESSION, r#"ens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4},"id":"msg_mid"},"timestamp":"2026-11-01T13:25:21.000Z"}"#);
+        server.append(&conv, SESSION, "\n{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_next\",\"usa");
+        assert_eq!(server.read(), 1);
+        assert_eq!(server.totals(), haiku(5, t(9, 80_008, 7_858, 1_258, 0)));
     }
 
     /// The recorded Claude Code session (Haiku 5.5, four replies, every cache write kept an
@@ -1224,16 +721,11 @@ mod tests {
     /// (not five minutes' $0.125), 1,254 out at $0.50.
     #[test]
     fn prices_a_recorded_session_as_billed() {
-        if !have(&["bash", "jq", "base64"]) {
-            return;
-        }
-        let vm = Vm::new("billed");
-        vm.put(
-            CLAUDE,
-            "meter/claude/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl",
-        );
-        assert_eq!(vm.read(), 4);
-        let v = view(&vm.store, &vm.rates, None, NOW).unwrap();
+        let server = Server::new("billed");
+        let conv = server.conversation.clone();
+        server.put(&conv, SESSION, CLAUDE);
+        assert_eq!(server.read(), 4);
+        let v = view(&server.store, &server.rates, None, NOW).unwrap();
         let mut cost = UsageCost {
             premium: Some(0.),
             ..UsageCost::default()
@@ -1248,6 +740,74 @@ mod tests {
                 && (cost.cache_write - 7_855. * 0.2e-6).abs() < 1e-12,
             "{cost:?}"
         );
+    }
+
+    #[test]
+    fn nothing_is_counted_before_there_are_prices() {
+        let server = Server::new("no-prices");
+        let conv = server.conversation.clone();
+        server.write(
+            &conv,
+            "long.jsonl",
+            "{\"type\":\"assistant\",\"timestamp\":\"2026-11-01T10:00:00Z\",\"requestId\":\"req_l\",\"message\":{\"id\":\"msg_l\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":200000,\"output_tokens\":1000}}}\n",
+        );
+        let prices = crate::prices::for_db(&server.root.join("flotilla.db"));
+        let doc: Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{DATA}/prices/litellm.json")).unwrap(),
+        )
+        .unwrap();
+        // A read with the first fetch failing: read, but nothing counted or moved on.
+        let c = cursor(&server.store, "t1", &conv);
+        assert_eq!(records(&read(&server.project(&conv), &c), c).0.len(), 1);
+        assert!(prices.for_counting_with(NOW, || None).is_none());
+        assert_eq!(
+            cursor(&server.store, "t1", &conv),
+            Cursor {
+                conversation: conv.clone(),
+                ..Cursor::default()
+            }
+        );
+        // The next read, a minute on, with the prices fetched: counted, at Haiku 5.5's 100k tier.
+        let rates = prices
+            .for_counting_with(NOW + 60_000, || Some(doc.clone()))
+            .unwrap();
+        let mut server = server;
+        server.rates = (*rates).clone();
+        assert_eq!(server.read(), 1);
+        assert!((server.cost() - 0.1025).abs() < 1e-12, "{}", server.cost());
+        // Fetched, the table is used as it is.
+        assert!(
+            prices
+                .for_counting_with(NOW + 120_000, || panic!("fetched again"))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_conversation_started_again_counts_nothing_twice() {
+        let mut server = Server::new("again");
+        server.put("server-1", SESSION, CLAUDE);
+        assert_eq!(server.read(), 4);
+        let before = server.totals();
+        // The thread's next conversation, with a session resumed from the last one (its
+        // replies copied): read from the start, and none of it is new.
+        server.conversation = "server-2".into();
+        server.put("server-2", SESSION, CLAUDE);
+        server.put("server-2", "resumed.jsonl", CLAUDE);
+        assert_eq!(server.read(), 0);
+        assert_eq!(
+            cursor(&server.store, "t1", "server-2").files.len(),
+            2,
+            "the last conversation's files are let go"
+        );
+        // A file made again at the same path, with other replies, is read from its start.
+        server.write("server-2", SESSION, "{\"type\":\"assistant\",\"timestamp\":\"2026-11-01T13:30:00Z\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_new\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}\n");
+        assert_eq!(server.read(), 1);
+        assert_eq!(server.totals()[0].2, before[0].2 + 1);
+        // A file gone is let go.
+        std::fs::remove_file(server.project("server-2").join("resumed.jsonl")).unwrap();
+        assert_eq!(server.read(), 0);
+        assert_eq!(cursor(&server.store, "t1", "server-2").files.len(), 1);
     }
 
     /// Each request's context tier is decided as it's counted: two requests below Haiku 5.5's
@@ -1306,423 +866,6 @@ mod tests {
     /// Before there are prices (the first fetch failed), nothing is counted and the cursor
     /// stays: once they're fetched, the same records are read again and a long prompt is at
     /// its tier, not kept for good at the base rates.
-    #[test]
-    fn nothing_is_counted_before_there_are_prices() {
-        if !have(&["bash", "jq", "base64"]) {
-            return;
-        }
-        let vm = Vm::new("no-prices");
-        vm.write(
-            ".claude/projects/p/long.jsonl",
-            "{\"type\":\"assistant\",\"timestamp\":\"2026-11-01T10:00:00Z\",\"requestId\":\"req_l\",\"message\":{\"id\":\"msg_l\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":200000,\"output_tokens\":1000}}}\n",
-        );
-        let prices = crate::prices::for_db(&vm.root.join("flotilla.db"));
-        let doc: Value = serde_json::from_str(
-            &std::fs::read_to_string(format!("{DATA}/prices/litellm.json")).unwrap(),
-        )
-        .unwrap();
-        // A read with the first fetch failing: read, but nothing counted or moved on.
-        let c = cursor(&vm.store, "t1", &vm.sandbox);
-        let out = std::process::Command::new("bash")
-            .arg("-c")
-            .arg(command(&c))
-            .env("HOME", vm.home())
-            .output()
-            .unwrap();
-        assert_eq!(
-            records(&parse(&String::from_utf8_lossy(&out.stdout)), c, false, NOW)
-                .0
-                .len(),
-            1
-        );
-        assert!(prices.for_counting_with(NOW, || None).is_none());
-        assert_eq!(
-            cursor(&vm.store, "t1", &vm.sandbox),
-            Cursor {
-                sandbox: vm.sandbox.clone(),
-                ..Cursor::default()
-            }
-        );
-        // The next read, a minute on, with the prices fetched: counted, at Haiku 5.5's 100k tier.
-        let rates = prices
-            .for_counting_with(NOW + 60_000, || Some(doc.clone()))
-            .unwrap();
-        let mut vm = vm;
-        vm.rates = (*rates).clone();
-        assert_eq!(vm.read(), 1);
-        assert!(
-            (vm.cost("claude-code") - 0.1025).abs() < 1e-12,
-            "{}",
-            vm.cost("claude-code")
-        );
-        // Fetched, the table is used as it is.
-        assert!(
-            prices
-                .for_counting_with(NOW + 120_000, || panic!("fetched again"))
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn a_vm_made_again_counts_nothing_twice() {
-        if !have(&["bash", "jq", "sqlite3", "base64"]) {
-            return;
-        }
-        let mut vm = Vm::new("again");
-        vm.put(
-            CLAUDE,
-            "meter/claude/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl",
-        );
-        vm.put(
-            ROLLOUT,
-            "meter/codex/rollout-2026-11-01T13-05-17-01a19736-dc1a-7c02-9912-459349b8ba1f.jsonl",
-        );
-        vm.opencode();
-        assert_eq!(vm.read(), 13);
-        let before = vm.totals();
-        // The thread's VM is made again from a copy of its disk: everything is read from the
-        // start, and none of it is new.
-        vm.sandbox = "sb2".into();
-        assert_eq!(vm.read(), 0);
-        // A Claude Code session resumed into another file copies the replies before it.
-        let copy = std::fs::read_to_string(vm.home().join(CLAUDE)).unwrap();
-        std::fs::write(
-            vm.home().join(".claude/projects/-home-user/resumed.jsonl"),
-            copy,
-        )
-        .unwrap();
-        assert_eq!(vm.read(), 0);
-        // A file made again at the same path, with other replies, is read from its start.
-        std::fs::write(vm.home().join(CLAUDE), "{\"type\":\"assistant\",\"timestamp\":\"2026-11-01T13:30:00Z\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_new\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}\n").unwrap();
-        assert_eq!(vm.read(), 1);
-        assert_eq!(vm.totals()[0].2, before[0].2 + 1);
-        // OpenCode: a reply still being written waits until it's finished, then counts once.
-        vm.sql("insert into message values ('msg_streaming', 'ses_e68c52bd8ffeBR4g6hLadecv9x', 1793539600000, 1793539600000, '{\"role\":\"assistant\",\"modelID\":\"gpt-6-luna\",\"tokens\":{\"input\":10,\"output\":0,\"reasoning\":0,\"cache\":{\"write\":0,\"read\":0}},\"time\":{\"created\":1793539600000}}')");
-        assert_eq!(vm.read(), 0);
-        vm.sql("update message set time_updated = 1793539605000, data = '{\"role\":\"assistant\",\"modelID\":\"gpt-6-luna\",\"tokens\":{\"input\":10,\"output\":20,\"reasoning\":5,\"cache\":{\"write\":0,\"read\":0}},\"time\":{\"created\":1793539600000,\"completed\":1793539605000}}' where id = 'msg_streaming'");
-        assert_eq!(vm.read(), 1);
-        assert_eq!(vm.read(), 0);
-        let oc = vm.totals().into_iter().find(|r| r.0 == "opencode").unwrap();
-        // Its reasoning is output too.
-        assert_eq!((oc.2, oc.3.output, oc.3.reasoning), (6, 279 + 25, 5));
-    }
-
-    #[test]
-    fn a_small_budget_reads_on_where_it_stopped() {
-        if !have(&["bash", "jq", "base64"]) {
-            return;
-        }
-        let vm = Vm::new("budget");
-        vm.put(
-            CLAUDE,
-            "meter/claude/2b36a76d-03f9-4adb-aa05-4433cafe85c8.jsonl",
-        );
-        vm.put(
-            ROLLOUT,
-            "meter/codex/rollout-2026-11-01T13-05-17-01a19736-dc1a-7c02-9912-459349b8ba1f.jsonl",
-        );
-        // 1.5 KB at a time: a few lines a read, the Codex state carried between them.
-        let mut reads = 0;
-        loop {
-            reads += 1;
-            let (_, more) = vm.read_with(Some(1500));
-            if !more {
-                break;
-            }
-            assert!(reads < 40);
-        }
-        assert!(reads > 5);
-        let totals = vm.totals();
-        assert_eq!(totals[0].2, 4);
-        assert_eq!(
-            totals[1],
-            (
-                "codex".into(),
-                "gpt-6-luna".into(),
-                4,
-                t(53_979 - 39_680, 39_680, 0, 298, 0)
-            )
-        );
-    }
-
-    /// A Claude Code reply about `size` bytes long, as its own line.
-    fn reply(id: &str, size: usize) -> String {
-        let line = |pad: usize| {
-            format!(
-                r#"{{"type":"assistant","timestamp":"2026-11-01T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","usage":{{"input_tokens":1,"output_tokens":2}},"content":"{}"}}}}"#,
-                "x".repeat(pad)
-            )
-        };
-        let bare = line(0).len();
-        line(size.saturating_sub(bare + 1)) + "\n"
-    }
-
-    /// A line that doesn't fit in what's left of a read's budget waits for the next read,
-    /// whole; one longer than the whole budget is passed over, and what follows it counts.
-    #[test]
-    fn a_line_that_doesnt_fit_waits_and_one_too_long_is_passed_over() {
-        if !have(&["bash", "jq", "base64"]) {
-            return;
-        }
-        let vm = Vm::new("fit");
-        vm.write(".claude/projects/p/a.jsonl", &reply("a1", 800));
-        vm.write(".claude/projects/p/b.jsonl", &reply("b1", 800));
-        let mut reads = 0;
-        while vm.read_with(Some(1_000)).1 {
-            reads += 1;
-            assert!(reads < 10);
-        }
-        assert_eq!(vm.totals()[0].2, 2, "both, a read each");
-        // A line longer than the whole budget, then a reply.
-        vm.append(
-            ".claude/projects/p/a.jsonl",
-            &(reply("a2", 3_000) + &reply("a3", 400)),
-        );
-        let mut reads = 0;
-        while vm.read_with(Some(1_000)).1 {
-            reads += 1;
-            assert!(reads < 10);
-        }
-        assert_eq!(
-            vm.totals()[0].2,
-            3,
-            "the long one passed over, the next counted"
-        );
-    }
-
-    /// With more files than the cursor keeps, the ones read to their end are forgotten only once
-    /// everything has been read, and a file forgotten is passed over until it changes: every
-    /// file is reached, and a read with nothing new reads nothing.
-    #[test]
-    fn forgetting_files_never_keeps_others_from_being_read() {
-        if !have(&["bash", "jq", "base64"]) {
-            return;
-        }
-        let mut vm = Vm::new("forget");
-        vm.max_files = 2;
-        for i in 0..6 {
-            vm.write(
-                &format!(".claude/projects/p/s{i}.jsonl"),
-                &reply(&format!("m{i}"), 900),
-            );
-        }
-        let mut reads = 0;
-        while vm.read_with(Some(1_000)).1 {
-            reads += 1;
-            assert!(reads < 20, "every file is reached");
-        }
-        assert_eq!(vm.totals()[0].2, 6);
-        let c = cursor(&vm.store, "t1", "sb1");
-        assert_eq!(c.files.len(), 2);
-        assert!(c.since_s > 0);
-        // Later: nothing has changed since that read, so nothing's read, forgotten or not.
-        let later = Cursor {
-            since_s: c.since_s + 10,
-            ..c
-        };
-        keep(&vm.store, "t1", &[], &later, &vm.rates, NOW).unwrap();
-        assert_eq!(vm.read_env(Some(1_000), &[]), ((0, false), 0));
-        // A forgotten file that changes is read again (from its start: nothing counted twice).
-        vm.append(".claude/projects/p/s0.jsonl", &reply("m6", 300));
-        let c = cursor(&vm.store, "t1", "sb1");
-        keep(
-            &vm.store,
-            "t1",
-            &[],
-            &Cursor { since_s: 0, ..c },
-            &vm.rates,
-            NOW,
-        )
-        .unwrap();
-        let mut reads = 0;
-        while vm.read_with(Some(4_000)).1 {
-            reads += 1;
-            assert!(reads < 20);
-        }
-        assert_eq!(vm.totals()[0].2, 7);
-    }
-
-    /// OpenCode's replies that changed at the same moment are read on in order of id, however
-    /// many there are.
-    #[test]
-    fn opencode_replies_at_the_same_moment_are_all_read() {
-        if !have(&["bash", "jq", "sqlite3", "base64"]) {
-            return;
-        }
-        let vm = Vm::new("oc-ties");
-        vm.opencode();
-        for i in 0..5 {
-            vm.sql(&format!("insert into message values ('msg_tie{i}', 'ses_e68c52bd8ffeBR4g6hLadecv9x', 1793539600000, 1793539700000, '{{\"role\":\"assistant\",\"modelID\":\"gpt-6-luna\",\"tokens\":{{\"input\":1,\"output\":1,\"reasoning\":0,\"cache\":{{\"write\":0,\"read\":0}}}},\"time\":{{\"created\":1793539600000,\"completed\":1793539700000}}}}')"));
-        }
-        let mut reads = 0;
-        while vm.read_env(None, &[("OC_LIMIT", "2")]).0.1 {
-            reads += 1;
-            assert!(reads < 10);
-        }
-        assert_eq!(
-            vm.totals()
-                .into_iter()
-                .find(|r| r.0 == "opencode")
-                .unwrap()
-                .2,
-            10
-        );
-        // A page that ends a pass right after a full one, then a reply that finished late at the
-        // same moment with a lower id: the next pass starts a minute back and finds it.
-        let late = |id: &str, at: i64| {
-            format!(
-                "insert into message values ('{id}', 'ses_e68c52bd8ffeBR4g6hLadecv9x', {at}, {at}, '{{\"role\":\"assistant\",\"modelID\":\"gpt-6-luna\",\"tokens\":{{\"input\":1,\"output\":1,\"reasoning\":0,\"cache\":{{\"write\":0,\"read\":0}}}},\"time\":{{\"created\":{at},\"completed\":{at}}}}}')"
-            )
-        };
-        // A pass, two at a time: how many replies were new.
-        let pass = || {
-            let mut new = 0;
-            for _ in 0..10 {
-                let ((n, more), _) = vm.read_env(None, &[("OC_LIMIT", "2")]);
-                new += n;
-                if !more {
-                    return new;
-                }
-            }
-            panic!("the pass didn't end");
-        };
-        vm.sql(&late("msg_tie0a", 1793539700000));
-        assert_eq!(pass(), 1);
-        // And one a little older than the newest, after a short page.
-        vm.sql(&late("msg_late", 1793539690000));
-        assert_eq!(pass(), 1);
-        assert_eq!(pass(), 0);
-    }
-
-    fn count(ts: &str, last: [u64; 3], total: Option<[u64; 3]>) -> Value {
-        let u = |[i, c, o]: [u64; 3]| json!({"input_tokens": i, "cached_input_tokens": c, "output_tokens": o, "reasoning_output_tokens": 0, "total_tokens": i + o});
-        let mut info = json!({"last_token_usage": u(last)});
-        if let Some(t) = total {
-            info["total_token_usage"] = u(t);
-        }
-        json!({"timestamp": ts, "type": "event_msg", "payload": {"type": "token_count", "info": info}})
-    }
-
-    fn run(lines: &[Value], fast: bool) -> Vec<Record> {
-        let mut st = CodexState::default();
-        lines
-            .iter()
-            .filter_map(|l| codex(l, &mut st, fast))
-            .collect()
-    }
-
-    /// Codex's counts, as its rollouts write them: one sent again, a resumed session's totals
-    /// starting over, the counts after a compaction, a fork's copied history, the service tier.
-    #[test]
-    fn codex_counts_each_request_once() {
-        let meta = |extra: Value| {
-            let mut p = json!({"id": "s1", "model_provider": "openai"});
-            p.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            json!({"timestamp": "2026-11-01T10:00:00.000Z", "type": "session_meta", "payload": p})
-        };
-        let model = json!({"timestamp": "2026-11-01T10:00:00.100Z", "type": "turn_context", "payload": {"model": "gpt-6-luna"}});
-        let a = count(
-            "2026-11-01T10:00:01.000Z",
-            [100, 50, 10],
-            Some([100, 50, 10]),
-        );
-        let b = count(
-            "2026-11-01T10:00:02.000Z",
-            [200, 150, 20],
-            Some([300, 200, 30]),
-        );
-        // The same count sent again; a count of the context's size after compacting.
-        let again = count(
-            "2026-11-01T10:00:02.500Z",
-            [200, 150, 20],
-            Some([300, 200, 30]),
-        );
-        let compacted = count("2026-11-01T10:00:03.000Z", [0, 0, 0], Some([0, 0, 0]));
-        // Resumed in a new process: its totals start again at this request.
-        let resumed = count(
-            "2026-11-01T11:00:00.000Z",
-            [400, 300, 40],
-            Some([400, 300, 40]),
-        );
-        let r = run(
-            &[
-                meta(json!({})),
-                model.clone(),
-                a.clone(),
-                b.clone(),
-                again,
-                compacted,
-                resumed.clone(),
-                resumed,
-            ],
-            false,
-        );
-        let tokens: Vec<(u64, u64, u64)> = r
-            .iter()
-            .map(|r| (r.tokens.input, r.tokens.cache_read, r.tokens.output))
-            .collect();
-        assert_eq!(tokens, [(50, 50, 10), (50, 150, 20), (100, 300, 40)]);
-        assert!(r.iter().all(|r| r.model == "gpt-6-luna"
-            && r.speed == Speed::Standard
-            && r.key.starts_with("codex:s1:")));
-        // Older Codex: no totals, so the same count twice in a row is one request.
-        let old = |ts: &str| count(ts, [10, 0, 1], None);
-        assert_eq!(
-            run(
-                &[
-                    meta(json!({})),
-                    model.clone(),
-                    old("2026-11-01T10:00:01Z"),
-                    old("2026-11-01T10:00:02Z")
-                ],
-                false
-            )
-            .len(),
-            1
-        );
-        // A fork copies its parent's counts in a burst: only what it does after them counts.
-        let fork = run(
-            &[
-                meta(json!({"forked_from_id": "s0"})),
-                model.clone(),
-                count(
-                    "2026-11-01T10:00:00.010Z",
-                    [100, 50, 10],
-                    Some([100, 50, 10]),
-                ),
-                count(
-                    "2026-11-01T10:00:00.030Z",
-                    [200, 150, 20],
-                    Some([300, 200, 30]),
-                ),
-                count(
-                    "2026-11-01T10:00:09.000Z",
-                    [500, 0, 5],
-                    Some([800, 200, 35]),
-                ),
-            ],
-            false,
-        );
-        assert_eq!(
-            fork.iter().map(|r| r.tokens.input).collect::<Vec<_>>(),
-            [500]
-        );
-        // The tier from the thread's settings, else the thread's own (it ran Fast).
-        let tier = json!({"timestamp": "2026-11-01T10:00:00.200Z", "type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": {"service_tier": "priority"}}});
-        assert_eq!(
-            run(&[meta(json!({})), model.clone(), tier, a.clone()], false)[0].speed,
-            Speed::Fast
-        );
-        assert_eq!(
-            run(&[meta(json!({})), model.clone(), a.clone()], true)[0].speed,
-            Speed::Fast
-        );
-        // No model yet: not a request it can say anything about.
-        assert!(run(&[meta(json!({})), a], false).is_empty());
-    }
-
     #[test]
     fn claude_counts_advisors_at_their_model_and_skips_placeholders() {
         let v = json!({"timestamp": "2026-11-01T10:00:00Z", "requestId": "req_1", "sessionId": "s", "message": {"id": "msg_1", "model": "claude-opus-5-5", "usage": {
@@ -1812,9 +955,9 @@ mod tests {
         store.delete_thread("t1").unwrap();
         assert_eq!(view(&store, &rates, None, NOW).unwrap().hours.len(), 2);
         assert_eq!(
-            cursor(&store, "t1", "sb1"),
+            cursor(&store, "t1", "server-1"),
             Cursor {
-                sandbox: "sb1".into(),
+                conversation: "server-1".into(),
                 ..Cursor::default()
             }
         );
@@ -1822,14 +965,14 @@ mod tests {
 
     /// Where a time zone is half or three quarters of an hour off UTC (India, Nepal, Chatham),
     /// a request just after local midnight is that day's, and one just before is the day
-    /// before's, however close: as each device adds them up into its own days.
+    /// before's, however close: as each client adds them up into its own days.
     #[test]
     fn a_request_counts_on_its_own_local_day_in_every_time_zone() {
         let rates = prices();
         let rec = |key: &str, at_ms: i64| Record {
-            provider: "codex",
+            provider: "claude-code",
             at_ms,
-            model: "gpt-x".into(),
+            model: "claude-x".into(),
             tokens: t(1, 0, 0, 0, 0),
             cache_write_1h: 0,
             speed: Speed::Standard,

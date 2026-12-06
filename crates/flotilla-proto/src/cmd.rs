@@ -176,11 +176,15 @@ pub enum Request {
     /// Save the boat key (it's never sent back) and restart the engine with it.
     #[serde(rename = "settings.set_boat_key")]
     SetBoatKey(Secret),
+    /// Keep the Claude token agents on the server sign in with (`claude setup-token`'s; it's
+    /// never sent back), or remove the one kept (None). Only the server's own connection may.
+    #[serde(rename = "settings.set_claude_token")]
+    SetClaudeToken(Option<Secret>),
     /// Your instructions for every agent, from each thread's next prompt.
     #[serde(rename = "instructions.set")]
     SetInstructions(String),
     /// Give every agent this skill, its folder packed and uploaded as `blob`, in place of any
-    /// of its name (Update). The server notes which device added it, and when.
+    /// of its name (Update). The server notes which client added it, and when.
     #[serde(rename = "skills.put")]
     PutSkill { skill: Skill, blob: String },
     #[serde(rename = "skills.remove")]
@@ -197,22 +201,22 @@ pub enum Request {
     /// model prices, now. Answers once it's done (the `agent_usage` view has it).
     #[serde(rename = "agent_usage.read")]
     ReadAgentUsage,
-    /// A one-time code (and its link) that pairs another device with this server, valid for
+    /// A one-time code (and its link) that pairs another client with this server, valid for
     /// `ttl_secs` (default 5 minutes). Answers `Code`.
-    #[serde(rename = "devices.pair")]
+    #[serde(rename = "clients.pair")]
     PairCode { ttl_secs: Option<u64> },
-    /// Forget a paired device: its token stops working and its connections close.
-    #[serde(rename = "devices.revoke")]
-    RevokeDevice(String),
-    /// Name a paired device: what Devices lists it as. (A phone can't tell the server its own
+    /// Forget a paired client: its token stops working and its connections close.
+    #[serde(rename = "clients.revoke")]
+    RevokeClient(String),
+    /// Name a paired client: what Clients lists it as. (A phone can't tell the server its own
     /// name, so it pairs as "iPhone" unless it's named.)
-    #[serde(rename = "devices.rename")]
-    RenameDevice { device: String, name: String },
-    /// Send this device notifications through Apple's push service, in place of any token it
-    /// registered before. Only a paired device (a phone) registers.
+    #[serde(rename = "clients.rename")]
+    RenameClient { client: String, name: String },
+    /// Send this client notifications through Apple's push service, in place of any token it
+    /// registered before. Only a paired client (a phone) registers.
     #[serde(rename = "push.register")]
     RegisterPush(PushToken),
-    /// Stop sending this device notifications.
+    /// Stop sending this client notifications.
     #[serde(rename = "push.unregister")]
     UnregisterPush,
     /// Threads for `query` (`crate::search`): by title (or PR, branch, project) first, then by
@@ -283,21 +287,21 @@ impl Request {
         }
     }
 
-    /// Why a connection limited to [`Scope::Agent`](crate::Scope) may not send this; None if
-    /// it may. `device`: the paired device asking, if one, which may sign itself out. The
+    /// Why a connection limited to [`Scope::Assistant`](crate::Scope) may not send this; None if
+    /// it may. `client`: the paired client asking, if one, which may sign itself out. The
     /// server checks it on every request (`flotilla_engine::host`), whatever the client.
-    pub fn agent_refusal(&self, device: Option<&str>) -> Option<String> {
-        let files = "Agents can't send files".to_string();
+    pub fn assistant_refusal(&self, client: Option<&str>) -> Option<String> {
+        let files = "Assistants can't send files".to_string();
         match self {
             Request::NewThread(n) if n.parent.is_some() => {
-                Some("Agents can't start a hand-off for another thread".into())
+                Some("Assistants can't start a hand-off for another thread".into())
             }
             Request::NewThread(n) if !n.attachments.is_empty() => Some(files),
             Request::Send { files: f, .. } if !f.is_empty() => Some(files),
-            // Named, not left to the rest: nothing an agent asks makes a link public, or
+            // Named, not left to the rest: nothing an assistant asks makes a link public, or
             // changes how long one stays public.
             Request::MakePublic { .. } | Request::MakePrivate { .. } => {
-                Some(format!("Agents can't {}", self.verb()))
+                Some(format!("Assistants can't {}", self.verb()))
             }
             Request::NewThread(_)
             | Request::Send { .. }
@@ -306,9 +310,9 @@ impl Request {
             | Request::Archive(_)
             | Request::Preview { .. }
             | Request::Search { .. } => None,
-            Request::RevokeDevice(d) if device.is_some_and(|me| me == d.trim()) => None,
-            Request::RevokeDevice(_) => Some("Agents can't revoke other devices".into()),
-            other => Some(format!("Agents can't {}", other.verb())),
+            Request::RevokeClient(d) if client.is_some_and(|me| me == d.trim()) => None,
+            Request::RevokeClient(_) => Some("Assistants can't revoke other clients".into()),
+            other => Some(format!("Assistants can't {}", other.verb())),
         }
     }
 
@@ -364,9 +368,11 @@ impl Request {
             Request::ReadUsage => "read the usage",
             Request::ReadAgentUsage => "read the agents' usage",
             Request::SetBoatKey(_) => "save the key",
+            Request::SetClaudeToken(Some(_)) => "save the Claude token",
+            Request::SetClaudeToken(None) => "remove the Claude token",
             Request::PairCode { .. } => "make a pairing code",
-            Request::RevokeDevice(_) => "revoke the device",
-            Request::RenameDevice { .. } => "rename the device",
+            Request::RevokeClient(_) => "revoke the client",
+            Request::RenameClient { .. } => "rename the client",
             Request::RegisterPush(_) => "turn on notifications",
             Request::UnregisterPush => "turn off notifications",
             Request::Search { .. } => "search",
@@ -415,7 +421,7 @@ pub struct PushMode {
     pub relay: Option<String>,
 }
 
-/// A one-time pairing code: shown on one device, typed or scanned on another.
+/// A one-time pairing code: shown on one client, typed or scanned on another.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingCode {
     /// The 12 characters (`crate::pair::display` groups them).
@@ -436,7 +442,7 @@ impl std::fmt::Debug for PairingCode {
 /// A phone's address with Apple's push service (APNs), for `push.register`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushToken {
-    /// The device token iOS gave the app, in hex. Never logged.
+    /// The APNs device token iOS gave the app, in hex. Never logged.
     pub token: Secret,
     /// Which APNs it's from: `sandbox` (a development build) or `production`.
     pub env: String,

@@ -163,7 +163,7 @@ public enum RelayAddress {
 }
 
 /// The relay's state in the Keychain, in the access group the app and its extension share:
-/// this device only, readable after the first unlock (a notification can come while locked).
+/// this iPhone only, readable after the first unlock (a notification can come while locked).
 public enum RelayKeychain {
     private static let service = "com.useflotilla.flotilla.push-relay"
     private static let account = "state"

@@ -166,7 +166,7 @@ pub struct ProjectDetail {
     pub github_error: Option<String>,
 }
 
-/// Your settings, kept where the engine runs and the same on every device.
+/// Your settings, kept where the engine runs and the same on every client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Defaults for new threads, once chosen.
@@ -194,6 +194,11 @@ pub struct Settings {
     pub database: String,
     /// The saved boat key's last four characters (never the key), if one is saved.
     pub boat_key: Option<String>,
+    /// Whether a Claude token (`claude setup-token`'s, for agents) is kept where the server
+    /// keeps secrets, so it can be replaced or removed there (never the token). One from the
+    /// server's environment or a file isn't: the setup checks say where it comes from.
+    #[serde(default)]
+    pub claude_token: bool,
     /// What isn't set up where the engine runs, and what to run there; none until it's checked.
     pub doctor: Option<Doctor>,
 }
@@ -251,6 +256,10 @@ pub struct Diagnosis {
 pub enum CheckOf {
     BoatKey,
     GitHub,
+    /// Agents on the server: the claude CLI, and the Claude token (`claude setup-token`) it
+    /// signs in with. Every turn fails without them.
+    Agents,
+    /// Titles and previews (summaries): optional, off when no model is chosen.
     Claude,
     Tailscale,
     Database,
@@ -266,17 +275,19 @@ pub enum CheckOf {
 }
 
 impl CheckOf {
-    /// Threads can't run while it fails: their VMs need the boat key, and everything they do
-    /// is written to the database. The rest leave threads running (GitHub only matters to a
-    /// project's, titles, Tailscale, push and remote MCP to none).
+    /// Threads can't run while it fails: their VMs need the boat key, their agents the claude
+    /// CLI and a Claude token, and everything they do is written to the database. The rest
+    /// leave threads running (GitHub only matters to a project's, titles, Tailscale, push and
+    /// remote MCP to none).
     pub fn threads_need(self) -> bool {
-        matches!(self, CheckOf::BoatKey | CheckOf::Database)
+        matches!(self, CheckOf::BoatKey | CheckOf::Agents | CheckOf::Database)
     }
 
     pub fn label(self) -> &'static str {
         match self {
             CheckOf::BoatKey => "boat API key",
             CheckOf::GitHub => "GitHub",
+            CheckOf::Agents => "Agents",
             CheckOf::Claude => "Titles and previews",
             CheckOf::Tailscale => "Tailscale",
             CheckOf::Database => "Database",
@@ -316,16 +327,16 @@ pub enum SummaryStatus {
     Failed(String),
 }
 
-/// The devices paired with the server, for Settings → Devices. Which of them is this one, a
-/// client knows from its own pairing (and `welcome.device`).
+/// The clients paired with the server, for Settings → Clients. Which of them is this one, a
+/// client knows from its own pairing (and `welcome.client`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Devices {
+pub struct Clients {
     /// Most recently seen first.
-    pub devices: Vec<DeviceRow>,
+    pub clients: Vec<ClientRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeviceRow {
+pub struct ClientRow {
     pub id: String,
     pub name: String,
     /// `macos`, `linux`, `ios`…
@@ -334,7 +345,7 @@ pub struct DeviceRow {
     pub last_seen_ms: i64,
     /// It has a connection open now.
     pub connected: bool,
-    /// What it may do: an agent's (an assistant through `flotilla mcp`) shows as one.
+    /// What it may do: an assistant's (through `flotilla mcp`) shows as one.
     #[serde(default)]
     pub scope: crate::Scope,
 }
