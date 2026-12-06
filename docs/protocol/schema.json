@@ -312,10 +312,19 @@
           "enum": [
             "boat_key",
             "git_hub",
-            "claude",
             "tailscale",
             "database"
           ],
+          "type": "string"
+        },
+        {
+          "const": "agents",
+          "description": "Agents on the server: the claude CLI, and the Claude token (`claude setup-token`) it\nsigns in with. Every turn fails without them.",
+          "type": "string"
+        },
+        {
+          "const": "claude",
+          "description": "Titles and previews (summaries): optional, off when no model is chosen.",
           "type": "string"
         },
         {
@@ -3648,7 +3657,7 @@
           "type": "object"
         },
         {
-          "description": "Let go of a message boat never got (`id`: its `local-` or `unsent-` id).",
+          "description": "Let go of a message boat never got (`id`: its `local-` or `unsent-` id), or one boat\nfailed before running anything (`id`: its prompt id), with that failed turn.",
           "properties": {
             "m": {
               "const": "thread.discard_unsent",
@@ -4510,6 +4519,30 @@
             },
             "p": {
               "$ref": "#/definitions/Secret"
+            }
+          },
+          "required": [
+            "m",
+            "p"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Keep the Claude token agents on the server sign in with (`claude setup-token`'s; it's\nnever sent back), or remove the one kept (None). Only the server's own connection may.",
+          "properties": {
+            "m": {
+              "const": "settings.set_claude_token",
+              "type": "string"
+            },
+            "p": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Secret"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -5676,6 +5709,11 @@
         "branch_prefix": {
           "description": "New branches' names start with this (\"\" for none).",
           "type": "string"
+        },
+        "claude_token": {
+          "default": false,
+          "description": "Whether a Claude token (`claude setup-token`'s, for agents) is kept where the server\nkeeps secrets, so it can be replaced or removed there (never the token). One from the\nserver's environment or a file isn't: the setup checks say where it comes from.",
+          "type": "boolean"
         },
         "database": {
           "description": "The database, on the machine that runs the engine.",
@@ -6855,7 +6893,7 @@
               "type": "object"
             },
             {
-              "description": "Let go of a message boat never got (`id`: its `local-` or `unsent-` id).",
+              "description": "Let go of a message boat never got (`id`: its `local-` or `unsent-` id), or one boat\nfailed before running anything (`id`: its prompt id), with that failed turn.",
               "properties": {
                 "m": {
                   "const": "thread.discard_unsent",
@@ -7717,6 +7755,30 @@
                 },
                 "p": {
                   "$ref": "#/definitions/Secret"
+                }
+              },
+              "required": [
+                "m",
+                "p"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Keep the Claude token agents on the server sign in with (`claude setup-token`'s; it's\nnever sent back), or remove the one kept (None). Only the server's own connection may.",
+              "properties": {
+                "m": {
+                  "const": "settings.set_claude_token",
+                  "type": "string"
+                },
+                "p": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/Secret"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
