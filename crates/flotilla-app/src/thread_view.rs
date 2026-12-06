@@ -53,7 +53,8 @@ pub enum ThreadViewEvent {
     OnBranch { thread: String, prompt: String },
     /// Start, restart or stop one of the thread's services.
     Services(ServiceCmd),
-    /// Send the prompt `id` (boat got it, and failed it) again as it was.
+    /// Send the prompt `id` (boat failed it before running anything) again as it was, in place
+    /// of the failed one.
     Retry { thread: String, id: String },
     /// A message a quit cut short that boat never got (`id`): send it again, or let it go.
     Unsent {

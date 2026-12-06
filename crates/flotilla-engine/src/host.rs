@@ -1756,8 +1756,11 @@ impl State {
             Request::DiscardUnsent { thread, id: prompt } => {
                 // An answer it carried waits again.
                 let _ = flotilla_core::asks::drop_answer_of(store, &thread, &prompt);
+                // A turn boat failed before running anything (an agent's expired sign-in) goes
+                // with it: Try again sends it anew.
                 let r = store
-                    .delete_sent_prompt(&thread, &prompt)
+                    .discard_failed_turn(&thread, &prompt)
+                    .and_then(|_| store.delete_sent_prompt(&thread, &prompt))
                     .and_then(|_| store.rebuild_messages(&thread));
                 self.changes.merge(Changes::thread(&thread).with_sidebar());
                 self.answer(&who, wrote(r));
@@ -5086,6 +5089,51 @@ mod tests {
                 .iter()
                 .all(|t| t.thread.id != "t2")
         );
+    }
+
+    #[test]
+    fn trying_a_sign_in_failure_again_lets_go_of_the_failed_one() {
+        let mut f = fixture("signin");
+        f.store().insert_thread(&thread("t1", None)).unwrap();
+        // Sent here; boat failed it at once and said why in another conversation.
+        f.store()
+            .insert_sent_prompt("t1", "p1", "prompt", "hello?")
+            .unwrap();
+        f.store().insert_turn("t1", "p1", "failed").unwrap();
+        let mut t = f.store().turns("t1").unwrap().remove(0);
+        (t.done, t.settled) = (true, true);
+        f.store().update_turn(&t).unwrap();
+        let reply = flotilla_core::event::RawEvent::from_value(serde_json::json!({
+            "id": "r1", "type": "response", "timestamp": 1, "taskId": "p1",
+            "conversationId": "elsewhere", flotilla_core::sync::STRAY: true,
+            "data": {"content": "Your Claude subscription session has expired. Please re-authenticate Claude Code in Ascii settings and try again.", "model": null},
+        }));
+        f.store().apply_events("t1", &[reply], false).unwrap();
+        f.store().rebuild_messages("t1").unwrap();
+        f.sub(ViewKey::Thread(s("t1")));
+        let kinds = |out: &[ServerMsg]| -> Vec<String> {
+            detail(out, "t1")
+                .unwrap()
+                .messages
+                .iter()
+                .map(|m| m.kind.clone())
+                .collect()
+        };
+        assert_eq!(kinds(&f.flush()), ["prompt", "notice"]);
+        f.ask(
+            1,
+            Request::DiscardUnsent {
+                thread: s("t1"),
+                id: s("p1"),
+            },
+        );
+        let out = f.flush();
+        assert_eq!(answer(&out, 1), Some(&Ok(Reply::Done)));
+        // Nothing of it is left: the message, why it failed, or its turn.
+        assert!(kinds(&out).is_empty());
+        assert!(detail(&out, "t1").unwrap().sent.is_empty());
+        assert!(f.store().turns("t1").unwrap().is_empty());
+        assert!(f.store().events("t1").unwrap().is_empty());
     }
 
     #[test]

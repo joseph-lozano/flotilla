@@ -38,7 +38,8 @@ pub enum Request {
         answers: Vec<Vec<String>>,
         local: String,
     },
-    /// Let go of a message boat never got (`id`: its `local-` or `unsent-` id).
+    /// Let go of a message boat never got (`id`: its `local-` or `unsent-` id), or one boat
+    /// failed before running anything (`id`: its prompt id), with that failed turn.
     #[serde(rename = "thread.discard_unsent")]
     DiscardUnsent { thread: String, id: String },
     #[serde(rename = "thread.interrupt")]
