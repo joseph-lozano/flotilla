@@ -1,8 +1,9 @@
-# Flotilla's server: `flotilla serve`, with its data (the database, uploads, and the secrets
-# `flotilla setup` keeps) in the /data volume. See docs/server.md.
+# Flotilla's server: `flotilla serve`, with the claude CLI that runs every thread's agent, and
+# its data in the /data volume: the database, the agents' conversations (server-agents/, kept
+# and backed up with the database), uploads, and the secrets `flotilla setup` keeps. See
+# docs/server.md.
 #
 #   docker build -t flotilla .
-#   docker build -t flotilla --build-arg CLAUDE=1 .   # with the claude CLI, for titles and previews
 #
 # Nothing secret is in any layer: set up in a running container (`flotilla setup`), and the
 # boat key, gh's sign-in and the Claude token are kept in /data.
@@ -18,21 +19,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && strip /flotilla
 
 FROM alpine:3
-ARG CLAUDE=0
-RUN apk add --no-cache ca-certificates tini github-cli \
+RUN apk add --no-cache ca-certificates tini github-cli bash curl libgcc libstdc++ ripgrep \
     && adduser -D -h /home/flotilla -u 10001 flotilla \
     && mkdir -p /data \
     && chown flotilla:flotilla /data \
     && chmod 700 /data
-RUN if [ "$CLAUDE" = 1 ]; then \
-        apk add --no-cache bash curl libgcc libstdc++ ripgrep \
-        && su flotilla -c 'curl -fsSL https://claude.ai/install.sh | bash'; \
-    fi
+# The agents run Claude Code on the server: no agent runs without it.
+RUN su flotilla -c 'curl -fsSL https://claude.ai/install.sh | bash' \
+    && /home/flotilla/.local/bin/claude --version
 COPY --from=build /flotilla /usr/local/bin/flotilla
 USER flotilla
-# Flotilla's data is /data/Flotilla, where every `flotilla` command looks by default; gh keeps
-# its sign-in in the volume too. claude (with CLAUDE=1) is on PATH; its own ripgrep doesn't
-# run on Alpine.
+# Flotilla's data is /data/Flotilla, where every `flotilla` command looks by default, the
+# agents' conversations in /data/Flotilla/server-agents; gh keeps its sign-in in the volume too.
+# claude is on PATH; its own ripgrep doesn't run on Alpine.
 ENV XDG_DATA_HOME=/data \
     GH_CONFIG_DIR=/data/gh \
     PATH=/home/flotilla/.local/bin:$PATH \

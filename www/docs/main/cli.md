@@ -32,7 +32,7 @@ Run these on the machine that serves Flotilla.
 | Command | What it does |
 | --- | --- |
 | `flotilla serve` | Run the server. `--tailscale-serve` reaches it over your tailnet; `--url` gives its address behind a proxy. |
-| `flotilla setup` | Set up this machine: the boat.dev key, GitHub, titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link. |
+| `flotilla setup` | Set up this machine: the boat.dev key, GitHub, Claude Code's sign-in for the agents and for titles and summaries, Tailscale, remote MCP, iPhone notifications. Then print a pairing link. |
 | `flotilla doctor` | What isn't set up, and what to run to fix it. |
 | `flotilla service install` | Run the server as a systemd user service on Linux. Also `status`, `start`, `stop`, `restart`, `uninstall`. |
 | `flotilla pair` | Make a one-time pairing code, with a link and a QR code. `--assistant` for an assistant, `--ttl` for longer than 5 minutes, `--list`, `--revoke`. |
@@ -58,7 +58,7 @@ Commands that take a thread take its id, or the first few characters of it.
 | `flotilla preview <thread> <port>` | Print a private link to a port in the VM. |
 | `flotilla services <thread>` | Show the thread's services. `ensure`, `restart <name>`, `stop <name>` manage them. |
 
-`--provider` is `claude-code`, `codex` or `opencode`. `flotilla models` lists the models boat.dev offers for each.
+`--provider` is `claude-code`; Codex and OpenCode come back in 0.2.x. `flotilla models` lists the models boat.dev offers for it.
 
 ## Scheduled prompts
 
@@ -86,7 +86,7 @@ These read from boat.dev, or rebuild from it.
 | `flotilla envs` | Your boat.dev environments. |
 | `flotilla limits` | Your plan's limits. |
 | `flotilla sync` | Bring everything up to date from boat.dev. |
-| `flotilla rebuild` | Rebuild the database from boat.dev, keeping the old one as a backup. |
+| `flotilla rebuild` | Rebuild the database: threads from their VMs on boat.dev, each with its agent's history from `server-agents`. The old one is kept as a backup, with what doesn't come back (projects, settings, threads whose VM is gone). |
 
 ## Options for every command
 

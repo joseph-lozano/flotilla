@@ -7,9 +7,9 @@
 //!   the read-back at the end, with no partials and no ghosts.
 //! - `rest-turn.jsonl`: `done` arrives before the prompt event goes terminal.
 
-use flotilla_core::boat::{EventsPage, PromptRun};
 use flotilla_core::event::{RawEvent, decode_cursor, encode_cursor, is_terminal_status};
 use flotilla_core::normalize::{self, Message, PROMPT_NOT_KEPT};
+use flotilla_core::server_agents::{EventsPage, PromptRun};
 use flotilla_core::store::{SentPrompt, Store, Thread, ThreadState};
 use flotilla_core::sync::{LiveState, PollApi, poll_thread};
 use flotilla_core::{ApiError, BoatError};
@@ -1486,4 +1486,24 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
             .iter()
             .any(|m| m.kind == "notice")
     );
+}
+
+#[test]
+fn a_failed_turn_boat_recorded_anything_for_isnt_discarded() {
+    let store = store_with_thread();
+    store.insert_turn(THREAD, "t1", "failed").unwrap();
+    let mut t = store.turns(THREAD).unwrap().remove(0);
+    (t.done, t.settled) = (true, true);
+    store.update_turn(&t).unwrap();
+    // A reply in the thread's own conversation: the agent ran, so its turn is history.
+    let e = RawEvent::from_value(
+        json!({"id": "r", "type": "response", "timestamp": 1, "taskId": "t1", "conversationId": "conv", "data": {"content": "partway", "model": "m"}}),
+    );
+    store.apply_events(THREAD, &[e], false).unwrap();
+    assert!(!store.discard_failed_turn(THREAD, "t1").unwrap());
+    assert_eq!(store.turns(THREAD).unwrap().len(), 1);
+    assert_eq!(store.events(THREAD).unwrap().len(), 1);
+    // Nor one that didn't fail.
+    store.insert_turn(THREAD, "t2", "finished").unwrap();
+    assert!(!store.discard_failed_turn(THREAD, "t2").unwrap());
 }

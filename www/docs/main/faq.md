@@ -7,24 +7,27 @@ Short answers to common questions, and what to do about the messages you're most
 Flotilla itself is free and open source, under the MIT License. You pay for what runs:
 
 - **boat.dev** bills VM time, on a paid plan. Each thread is a VM, and so is each delegate an agent starts. Your plan includes a number of VM starts (waking a stopped VM is one); starts beyond them are *extra starts*, if you've turned those on in boat.dev.
-- **Your model providers** bill the agents' tokens, as they would anyway. The **Agents** tab in [Usage](threads.md#usage-and-limits) shows what the last 30 days would cost at API prices.
+- **Your Claude account**, the one the server signs in with, pays for the agents' tokens, as it would anyway. The **Agents** tab in [Usage](threads.md#usage-and-limits) shows what the last 30 days would cost at API prices.
 
 Idle VMs stop on their own, so a quiet thread uses no VM time. **Keep running** keeps a VM up, and billing, until you turn it off.
 
 ## Where does my data live?
 
-With the server you use. On **This Mac**, that's your Mac: threads in `~/Library/Application Support/Flotilla`, and your boat.dev key in the Keychain. On Linux, threads are in `~/.local/share/Flotilla` and the key is in a file there only you can read. On a server, both live on the server, with the files you attach and the skills you add. Each client keeps only its own sign-in token.
+With the server you use. On **This Mac**, that's your Mac: threads in `~/Library/Application Support/Flotilla`, and your boat.dev key and Claude token in the Keychain. On Linux, threads are in `~/.local/share/Flotilla` and the keys are in files there only you can read. On a server, all of it lives on the server, with the files you attach and the skills you add. Each client keeps only its own sign-in token.
 
-Your code lives in each thread's VM on boat.dev, and on GitHub once an agent pushes it.
+That folder holds the database, `flotilla.db`, and beside it `server-agents`: each thread's agent's conversation, which it carries on in, and Claude Code's records of it (usage, spend, subagents). Back them up, and move them, together. See [Where the server keeps its data](server.md#where-the-server-keeps-its-data).
+
+Your code lives in each thread's VM on boat.dev, and on GitHub once an agent pushes it. The agents run on the server, and your Claude sign-in never goes into a VM.
 
 ## Which agents can I use?
 
-Claude Code, Codex and OpenCode, with the models boat.dev offers for them. New models show up on their own.
+Claude Code, with the models boat.dev offers for it. New models show up on their own. Codex and OpenCode come back in 0.2.x, running on the server too.
 
 ## What happens when I shut my laptop?
 
-Running turns carry on in their VMs, and idle VMs still stop on time. Without a server, the rest of Flotilla is in the app, so it stops until you open the app again:
+Idle VMs still stop on time. Without a server, the agents and the rest of Flotilla run in the app, so they stop until you open the app again:
 
+- a running turn stops: one still running when the app quits is cut off;
 - answers from agents that were handed work wait, and arrive when the app opens;
 - setup waits;
 - a repeating scheduled prompt whose time passes is skipped, and a one-off runs late;

@@ -39,7 +39,8 @@ pub enum Request {
         answers: Vec<Vec<String>>,
         local: String,
     },
-    /// Let go of a message boat never got (`id`: its `local-` or `unsent-` id).
+    /// Let go of a message boat never got (`id`: its `local-` or `unsent-` id), or one boat
+    /// failed before running anything (`id`: its prompt id), with that failed turn.
     #[serde(rename = "thread.discard_unsent")]
     DiscardUnsent { thread: String, id: String },
     #[serde(rename = "thread.interrupt")]
@@ -176,6 +177,10 @@ pub enum Request {
     /// Save the boat key (it's never sent back) and restart the engine with it.
     #[serde(rename = "settings.set_boat_key")]
     SetBoatKey(Secret),
+    /// Keep the Claude token agents on the server sign in with (`claude setup-token`'s; it's
+    /// never sent back), or remove the one kept (None). Only the server's own connection may.
+    #[serde(rename = "settings.set_claude_token")]
+    SetClaudeToken(Option<Secret>),
     /// Your instructions for every agent, from each thread's next prompt.
     #[serde(rename = "instructions.set")]
     SetInstructions(String),
@@ -364,6 +369,8 @@ impl Request {
             Request::ReadUsage => "read the usage",
             Request::ReadAgentUsage => "read the agents' usage",
             Request::SetBoatKey(_) => "save the key",
+            Request::SetClaudeToken(Some(_)) => "save the Claude token",
+            Request::SetClaudeToken(None) => "remove the Claude token",
             Request::PairCode { .. } => "make a pairing code",
             Request::RevokeClient(_) => "revoke the client",
             Request::RenameClient { .. } => "rename the client",

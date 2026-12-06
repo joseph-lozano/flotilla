@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flotilla: coding agents, each in its own VM</title>
-<meta name="description" content="Run Claude Code, Codex and OpenCode side by side, each alone in its own cloud VM. A native app for the Mac, with an iPhone app coming soon. Free and open source, MIT licensed.">
+<meta name="description" content="Run Claude Code side by side, each thread in its own cloud VM, with Codex and OpenCode back soon. A native app for the Mac, with an iPhone app coming soon. Free and open source, MIT licensed.">
 <link rel="canonical" href="https://useflotilla.com/">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#FCFAFD" media="(prefers-color-scheme: light)">
@@ -16,14 +16,14 @@
 <meta property="og:site_name" content="Flotilla">
 <meta property="og:url" content="https://useflotilla.com/">
 <meta property="og:title" content="Flotilla: coding agents, each in its own VM">
-<meta property="og:description" content="Run Claude Code, Codex and OpenCode side by side, each alone in its own cloud VM. Free and open source, MIT licensed.">
+<meta property="og:description" content="Run Claude Code side by side, each thread in its own cloud VM, with Codex and OpenCode back soon. Free and open source, MIT licensed.">
 <meta property="og:image" content="https://useflotilla.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Flotilla: a fleet of coding agents, each in its own boat. Three pixel sails, for Claude Code, Codex and OpenCode, each in its own VM.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Flotilla: coding agents, each in its own VM">
-<meta name="twitter:description" content="Run Claude Code, Codex and OpenCode side by side, each alone in its own cloud VM. Free and open source, MIT licensed.">
+<meta name="twitter:description" content="Run Claude Code side by side, each thread in its own cloud VM, with Codex and OpenCode back soon. Free and open source, MIT licensed.">
 <meta name="twitter:image" content="https://useflotilla.com/og.png">
 <meta name="twitter:image:alt" content="Flotilla: a fleet of coding agents, each in its own boat. Three pixel sails, for Claude Code, Codex and OpenCode, each in its own VM.">
 
@@ -1285,7 +1285,7 @@ a {
 
 <section class="wrap hero" aria-labelledby="hero-title">
   <h1 id="hero-title">A fleet of coding agents, each in its own boat.</h1>
-  <p class="sub">Run Claude Code, Codex and OpenCode side by side. Every thread gets a whole VM on boat.dev, with its own files, processes and ports, so agents can't trip over each other or over your laptop.</p>
+  <p class="sub">Run Claude Code side by side, with Codex and OpenCode back soon. Every thread gets a whole VM on boat.dev, with its own files, processes and ports, so agents can't trip over each other or over your laptop.</p>
   <div class="actions">
     <a class="button" href="https://github.com/joseph-lozano/flotilla">
       <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -1691,11 +1691,11 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
   <div class="split">
     <div>
       <h2 id="server-title">One server, every client.</h2>
-      <p class="lede">Your agents work in their VMs, so they keep going with the laptop shut. Flotilla's server keeps the rest going: hand-offs, schedules, notifications. It can live inside the Mac app, or on a Linux box that's always on and that your clients reach over Tailscale. Your Mac, your iPhone and a Linux desktop all show the same threads, live.</p>
+      <p class="lede">Your agents run on Flotilla's server, and every tool they use runs in the thread's VM. The server keeps them going, and the rest: hand-offs, schedules, notifications. It can live inside the Mac app, or on a Linux box that's always on and that your clients reach over Tailscale. Your Mac, your iPhone and a Linux desktop all show the same threads, live.</p>
       <ul class="points">
         <li>Pair a client with a QR code or a link.</li>
         <li>Each client gets its own token, and you can revoke one at any time.</li>
-        <li>Your boat.dev key and GitHub sign-in stay on the server.</li>
+        <li>Your boat.dev key, GitHub sign-in and Claude sign-in stay on the server. The agents can't run anything there.</li>
       </ul>
     </div>
     <div class="commands">
@@ -1761,7 +1761,7 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
       <dl class="bill">
         <div><dt>Flotilla</dt><dd>Nothing</dd></div>
         <div><dt><a href="https://boat.dev">boat.dev</a></dt><dd>VM time, on a paid plan</dd></div>
-        <div><dt>Your model providers</dt><dd>Tokens, as they do now</dd></div>
+        <div><dt>Your Claude account</dt><dd>Tokens, as it does now</dd></div>
       </dl>
       <p class="cost">Idle VMs stop on their own, so a quiet thread costs nothing.</p>
     </div>
@@ -1770,8 +1770,9 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
       <p class="cost">For Macs with Apple silicon or Intel, and Linux. You'll need:</p>
       <ul class="needs">
         <li>A <a href="https://boat.dev">boat.dev</a> account on a paid plan</li>
+        <li>The <a href="https://docs.claude.com/en/docs/claude-code">Claude Code CLI</a> and a Claude account, where the agents run</li>
         <li>For projects, the <a href="https://cli.github.com">GitHub CLI</a>, signed in</li>
-        <li>Optional: a Linux box that stays on, for hand-offs, schedules and your iPhone while the laptop is shut</li>
+        <li>Optional: a Linux box that stays on, for your agents, hand-offs, schedules and your iPhone while the laptop is shut</li>
       </ul>
       <p class="downloads">
         <a class="button" href="https://github.com/joseph-lozano/flotilla/releases/latest/download/Flotilla.dmg">

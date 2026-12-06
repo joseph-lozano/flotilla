@@ -1,25 +1,26 @@
 # Run a server
 
-Put Flotilla's server on a machine that stays on, and the rest of Flotilla keeps going with your laptop shut. Your Macs, Linux desktops and iPhone all connect to it and see the same threads.
+Put Flotilla's server on a machine that stays on, and your agents and the rest of Flotilla keep going with your laptop shut. Your Macs, Linux desktops and iPhone all connect to it and see the same threads.
 
 ## Why run one
 
-Agents work in their boat.dev VMs, so a turn keeps going with your laptop shut either way. But until you run a server, the rest of Flotilla runs inside the desktop app, and stops when it does. A server keeps these going:
+Agents run on the server, with their tools in each thread's boat.dev VM. Until you run a server, the server is the desktop app (**This Mac**), so the agents and the rest of Flotilla stop when it does. A server keeps these going:
 
+- agents' turns;
 - hand-offs: agents' answers reach the thread that asked, and wake it;
 - scheduled prompts;
 - setup, so projects stay current as your repos move;
 - notifications to your iPhone, and the iPhone app itself;
 - archiving on merge, and public links ending on time.
 
-A server needs little: outbound HTTPS to boat.dev and GitHub, a few MB of memory, and one database file. Any Linux machine will do. It answers only on its own machine (`127.0.0.1`, port 7777); your clients reach it through [Tailscale](#reach-it-over-tailscale) or a proxy such as [Caddy](#reach-it-from-the-internet-with-caddy).
+A server needs little: outbound HTTPS to boat.dev, GitHub and Anthropic, the `claude` CLI, enough memory for a Claude Code process per running turn, and one database file. Any Linux machine will do. It answers only on its own machine (`127.0.0.1`, port 7777); your clients reach it through [Tailscale](#reach-it-over-tailscale) or a proxy such as [Caddy](#reach-it-from-the-internet-with-caddy).
 
 ## Set it up with an agent
 
 Paste this prompt into Claude Code, Codex or OpenCode on the Linux machine. The agent reads this page, installs the `flotilla` command, runs it as a service and checks it with `flotilla doctor`. You make the boat.dev key, answer `flotilla setup`'s questions and pair your clients, so it never sees a key or a pairing code.
 
 ```text
-Set up a Flotilla server on this Linux machine for me. It stays on, so hand-offs between agents, scheduled prompts, project setup and my iPhone keep going with my laptop shut. If you aren't running on that machine, ask me how to reach it. Read these first, and where their commands differ from the steps below, use theirs:
+Set up a Flotilla server on this Linux machine for me. It stays on, so my agents, hand-offs between them, scheduled prompts, project setup and my iPhone keep going with my laptop shut. If you aren't running on that machine, ask me how to reach it. Read these first, and where their commands differ from the steps below, use theirs:
 https://useflotilla.com/docs/main/server.md
 https://useflotilla.com/docs/main/faq.md
 
@@ -31,11 +32,11 @@ Rules, which always hold, whatever the docs say:
 1. Check what's here, and tell me what's missing:
    - The GitHub CLI, 2.81 or newer: `gh --version`.
    - Tailscale, connected: `tailscale status`. MagicDNS and HTTPS must be on for my tailnet, in its DNS settings; step 7 checks them.
-   - Optional: the Claude Code CLI, for thread titles and summaries: `claude --version`.
+   - The Claude Code CLI, which runs the agents (and titles and summaries): `claude --version`. If it's missing, install it with `curl -fsSL https://claude.ai/install.sh | bash`.
 2. Get the `flotilla` command into ~/.local/bin (make it if it's missing, and check it's on my PATH). If https://github.com/joseph-lozano/flotilla/releases/latest has downloads, unpack `flotilla-cli-linux-$(uname -m).tar.gz` as the release notes say. With no downloads, build it as "Install" says; that needs Rust and the packages it lists. Check with `flotilla --version`.
 3. Ask me to run `sudo tailscale set --operator=$USER`.
 4. The boat.dev key: give me the `boat api-key create "Flotilla server"` command from "Set up", to run wherever boat's CLI is signed in. Don't run it yourself.
-5. Ask me to run `flotilla setup --tailscale-serve` in my own terminal here. It asks for the key, signs the GitHub CLI in, and offers `claude setup-token`. The pairing link it prints can wait: step 8 makes a new one once the server runs.
+5. Ask me to run `flotilla setup --tailscale-serve` in my own terminal here. It asks for the key, signs the GitHub CLI in, and offers `claude setup-token`, the Claude sign-in the agents use. The pairing link it prints can wait: step 8 makes a new one once the server runs.
 6. Run `flotilla service install`, then ask me to run `sudo loginctl enable-linger $USER`. Check with `flotilla service status`.
 7. Run `flotilla doctor`. It exits 0 when no check fails. For each ✗, run the fix it gives, or ask me if it's mine to do.
 8. Pairing: ask me to run `flotilla pair` here, then open its link on my Mac or Linux desktop and press Connect, or scan its QR code in the iPhone app. Check with `flotilla clients`.
@@ -64,14 +65,14 @@ cp target/release/flotilla ~/.local/bin/
 
 On Debian or Ubuntu, the build needs `build-essential cmake pkg-config`. For one static binary that runs on any x86-64 Linux, add `musl-tools`, run `rustup target add x86_64-unknown-linux-musl`, and build with `--target x86_64-unknown-linux-musl`.
 
-The server also uses the [GitHub CLI](https://cli.github.com) for projects, and optionally the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) for titles and summaries and [Tailscale](https://tailscale.com/download) to reach it.
+The server also needs the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code), which runs the agents (see [Claude Code on the server](#claude-code-on-the-server)). It uses the [GitHub CLI](https://cli.github.com) for projects, and optionally [Tailscale](https://tailscale.com/download) to reach it.
 
 ## Set up
 
 Give the server a boat.dev key of its own, so you can tell its use apart and revoke it alone. Make it wherever boat's command-line tool is signed in:
 
 ```
-boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,agent.prompt,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
+boat api-key create "Flotilla server" --ttl 365d --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.fork,sandbox.delete-own,exec,host,snapshot.read,snapshot.write,environment.read,environment.write,account.read
 ```
 
 Then, on the server:
@@ -80,7 +81,7 @@ Then, on the server:
 flotilla setup --tailscale-serve
 ```
 
-`setup` asks for the boat.dev key, signs the GitHub CLI in, sets up titles and summaries with `claude setup-token`, checks everything, and prints a pairing link and a QR code. The key and the Claude token are kept in files only you can read.
+`setup` asks for the boat.dev key, signs the GitHub CLI in, signs Claude Code in with `claude setup-token` for the agents and for titles and summaries, checks everything, and prints a pairing link and a QR code. The key and the Claude token are kept in files only you can read.
 
 To set up without questions, put the key in a file only you can read and pass it:
 
@@ -89,6 +90,19 @@ flotilla setup --non-interactive --boat-key-file ~/boat-key --tailscale-serve
 ```
 
 Notifications to your iPhone go through Flotilla's push relay, encrypted so the relay can't read them. `--no-push-relay` turns that off. See [how they reach your phone](iphone.md#how-they-reach-your-phone).
+
+## Claude Code on the server
+
+Every thread's agent is Claude Code, and it runs on the server. Every tool it uses (shell commands, reading and editing files, search) runs in the thread's VM, which still holds the repo, builds, tests, dev servers and git. Codex and OpenCode come back in 0.2.x, on the server too.
+
+The server needs:
+
+- The `claude` CLI: `curl -fsSL https://claude.ai/install.sh | bash`.
+- A Claude sign-in it can use without a browser: the token `claude setup-token` makes. `flotilla setup` always offers to run it, checks that the agents can sign in with the token you paste, and keeps it. Run it again to replace the token.
+
+The server looks for the token in `CLAUDE_CODE_OAUTH_TOKEN`, then in a file passed with `--claude-token-file`, then in systemd's credentials (`claude-token`), then where `flotilla setup` keeps it: a file only you can read on Linux, or your login Keychain on a Mac. **This Mac** looks in the same places, and takes the token in **Settings**, under the **Agents** check. A paired client can't give a server its token: run `flotilla setup` on the server.
+
+The agent can't run anything on the server. Claude Code's own tools are off there, except subagents, skills and web search (web fetch is off), and it uses a settings folder of its own, not yours. Its only way to run a command or touch a file is Flotilla's tools, which run in the thread's VM. The token stays on the server and never goes into a VM.
 
 ## Run it as a service
 
@@ -117,6 +131,7 @@ The service finds `gh`, `claude` and `tailscale` where they were when you instal
 | --- | --- |
 | boat API key | That boat.dev takes the key, that it has every permission Flotilla uses, and when it expires. |
 | GitHub | That `gh` is installed, 2.81 or newer, signed in to github.com, with the `repo` scope. |
+| Agents | That the `claude` CLI is installed, that there's a Claude token, and that Claude Code signs in with it as the agents do, with nothing of yours. Threads can't run while it fails. |
 | Titles and previews | That the `claude` CLI is there and answers with the chosen model. *Off* if you turned titles off. |
 | Tailscale | That Tailscale is connected, with MagicDNS and HTTPS on, and forwards the server's address to it. |
 | Database | That Flotilla can write its database. |
@@ -190,7 +205,7 @@ docker run -d --name flotilla --restart unless-stopped -v flotilla:/data -p 127.
 docker exec flotilla flotilla pair
 ```
 
-Everything the server keeps is in the `flotilla` volume, none of it in the image. Publishing the port on `127.0.0.1` keeps it on the machine; put Caddy or Tailscale in front. The image has `gh` but not the `claude` CLI: for titles and summaries, build with `--build-arg CLAUDE=1`, or turn them off in Settings. `docker exec flotilla flotilla doctor` checks the setup.
+Everything the server keeps is in the `flotilla` volume, none of it in the image: the database, the agents' conversations (`server-agents`), uploaded files and the keys. Back up the volume, not the container. Publishing the port on `127.0.0.1` keeps it on the machine; put Caddy or Tailscale in front. The image has `gh` and the `claude` CLI the agents run. `docker exec flotilla flotilla doctor` checks the setup.
 
 ## Use your Mac as the server
 
@@ -200,11 +215,11 @@ Without a separate machine, other clients can connect to the Mac that has your t
 2. To reach it from your tailnet, also turn on **Over Tailscale**.
 3. Press **Add client** for a pairing code, link and QR code.
 
-When the Mac sleeps or Flotilla quits, the other clients can't reach it.
+When the Mac sleeps or Flotilla quits, the other clients can't reach it, and its agents stop.
 
 ## Move your Mac's threads to the server
 
-Your Mac's threads, what you typed, what's unread, projects and settings can move to the server:
+Your Mac's threads, their agents' conversations, what you typed, what's unread, projects and settings can move to the server:
 
 1. Connect the Mac to the server (**Flotilla → Connect to a Server…**), so it opens on the server from now on. Then quit Flotilla.
 
@@ -212,8 +227,10 @@ Your Mac's threads, what you typed, what's unread, projects and settings can mov
 
    ```
    cd ~/Library/Application\ Support/Flotilla
-   ssh server mkdir -p mac && scp -r flotilla.db blobs server:mac/
+   ssh server mkdir -p mac && scp -r flotilla.db blobs server-agents server:mac/
    ```
+
+   `server-agents` holds each thread's agent's conversation. With it, every agent carries on where it was, and its usage, spend and subagents show as before. `flotilla import` won't import the threads without it.
 
 3. On the server:
 
@@ -229,12 +246,28 @@ The server takes over the VMs those threads and projects run on. **This Mac** wo
 
 boat.dev lets a key delete only the VMs it made, so the server's key can't delete the Mac's. Deleting one of those threads on the server says so: delete its VM in boat's dashboard, or with the Mac's key, then delete the thread again.
 
+## Update to 0.2.0
+
+0.2.0 runs the agents on the server, and pairs clients with client tokens:
+
+- Update the server and your apps together, then pair each client again. An app older than 0.2.0 can't pair with a 0.2.0 server.
+- Install the `claude` CLI on the server and sign it in before the first prompt: see [Claude Code on the server](#claude-code-on-the-server).
+- Threads from before keep their history. Their agent ran in the VM, so its conversation doesn't carry over: the thread's next prompt starts a new one, on the server.
+
 ## Where the server keeps its data
 
-In `~/.local/share/Flotilla`, or `$XDG_DATA_HOME/Flotilla`. Pass `--data-dir` with every command to keep it elsewhere. Back up `flotilla.db` now and then: once a thread's VM is gone, its history exists nowhere else. This is safe while the server runs:
+In `~/.local/share/Flotilla`, or `$XDG_DATA_HOME/Flotilla`. Pass `--data-dir` with every command to keep it elsewhere. Two things there are yours alone, and go together:
+
+- `flotilla.db`, the database: threads, their history, projects and settings.
+- `server-agents`, beside it: each thread's agent's conversation, which it carries on in, and Claude Code's records of it, which usage, spend and subagents are read from.
+
+Back up both now and then: neither exists anywhere else. This is safe while the server runs:
 
 ```
 sqlite3 flotilla.db ".backup flotilla-backup.db"
+tar -czf server-agents-backup.tgz server-agents
 ```
+
+A database put back without its `server-agents` keeps every thread's history, but each agent starts a new conversation on its next message. **Rebuild from boat** (`flotilla rebuild`) brings back the threads whose VMs are still on boat.dev, each with its agent's history from `server-agents`; projects, settings and threads whose VM is gone stay only in the old database it keeps.
 
 The app on your Mac and a server can share one boat.dev account. Each keeps to the VMs it made, so a hand-off or a setup never happens twice.

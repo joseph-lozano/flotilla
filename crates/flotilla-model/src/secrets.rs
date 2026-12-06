@@ -145,6 +145,22 @@ pub mod keychain {
         Ok(())
     }
 
+    /// Remove the item, if there is one.
+    pub fn delete(service: &str, account: &str, what: &str) -> Result<(), Error> {
+        let out = Command::new("/usr/bin/security")
+            .args(["delete-generic-password", "-s", service, "-a", account])
+            .output()?;
+        // 44: there was no such item, which is what's wanted.
+        if out.status.success() || out.status.code() == Some(44) {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        Err(Error::Invalid(format!(
+            "couldn't remove {what} from the keychain: {}",
+            crate::util::redact(stderr.trim())
+        )))
+    }
+
     /// `Missing` when there's no such item.
     pub fn password(service: &str, account: &str) -> Result<String, Error> {
         let out = Command::new("/usr/bin/security")

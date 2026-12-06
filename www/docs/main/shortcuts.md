@@ -30,7 +30,7 @@ In the message box, and on New thread.
 | ⌘Enter | On New thread, start the thread and stay, to start another. |
 | ⇧Enter | A new line. |
 | ↑, ↓ | In an empty message box, bring back earlier prompts, and go forward again. |
-| /, $, @ | Open the menu of skills and commands, Codex's skills, or files. See [Slash commands, skills and @-mentions](threads.md#slash-commands-skills-and--mentions). |
+| /, @ | Open the menu of skills and commands, or files. See [Slash commands, skills and @-mentions](threads.md#slash-commands-skills-and--mentions). |
 | ↑, ↓, Enter or Tab, Esc | In those menus: move, pick, close. |
 
 ## In search

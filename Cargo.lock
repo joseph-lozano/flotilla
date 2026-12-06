@@ -1907,7 +1907,7 @@ checksum = "8bf7cc16383c4b8d58b9905a8509f02926ce3058053c056376248d958c9df1e8"
 
 [[package]]
 name = "flotilla-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "clap",
@@ -1958,7 +1958,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs 7.0.0",
  "flotilla-model",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "flotilla-core",
@@ -2014,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "flotilla-client",
@@ -2032,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "flotilla-proto",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "flotilla-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",

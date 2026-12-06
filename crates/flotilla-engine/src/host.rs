@@ -24,8 +24,8 @@
 //!   the first is still running, its answer goes to the one that asked last.
 //! - **Setup** (`flotilla_core::doctor`): the checks run as the engine starts (and are
 //!   logged), every few hours, and when a client asks; Settings shows them. Only this machine
-//!   (the app's own host, or the server's Unix socket) may set the boat key: a paired client
-//!   is told to run `flotilla setup` on the server.
+//!   (the app's own host, or the server's Unix socket) may set the boat key or the Claude token
+//!   agents sign in with: a paired client is told to run `flotilla setup` on the server.
 //! - **Uploads** (`flotilla_core::blobs`): a prompt's files and skills come as blob ids, which
 //!   must be uploaded already; the host notes which client sent each, and sweeps what's no
 //!   longer needed every few minutes.
@@ -563,6 +563,9 @@ struct State {
     engine_error: Option<String>,
     /// The saved boat key's last four characters.
     boat_key: Option<String>,
+    /// Whether a Claude token is kept where secrets are kept (Settings can replace or remove
+    /// it): read as the host starts, after each run of the checks, and when it's set.
+    claude_token: bool,
     status: SyncStatus,
     github: GhStatus,
     usage: Option<Usage>,
@@ -674,6 +677,7 @@ impl State {
             engine: None,
             engine_error: None,
             boat_key: None,
+            claude_token: false,
             status: SyncStatus::default(),
             github: GhStatus::Unknown,
             usage: None,
@@ -730,6 +734,7 @@ impl State {
         match self.mode.clone() {
             Mode::Engine => {
                 self.start_engine();
+                self.read_claude_token();
                 self.run_doctor();
                 self.start_push();
             }
@@ -966,6 +971,13 @@ impl State {
         }
     }
 
+    /// Whether a Claude token is kept where secrets are kept (never the token).
+    fn read_claude_token(&mut self) {
+        self.claude_token = flotilla_core::secrets::store()
+            .kept(flotilla_core::secrets::Name::ClaudeToken)
+            .is_ok_and(|t| t.is_some());
+    }
+
     /// Run the checks afresh, even if some are under way: what they find is dropped.
     fn rerun_doctor(&mut self) {
         self.doctoring = false;
@@ -981,6 +993,10 @@ impl State {
             eprintln!("[doctor] {line}");
         }
         self.doctor = Some(doctor);
+        // `flotilla setup` may have kept or replaced it meanwhile.
+        if matches!(self.mode, Mode::Engine) {
+            self.read_claude_token();
+        }
         self.dirty.insert(ViewKey::Settings);
         for who in std::mem::take(&mut self.doctor_waiters) {
             self.answer(&who, Ok(Reply::Done));
@@ -1740,8 +1756,11 @@ impl State {
             Request::DiscardUnsent { thread, id: prompt } => {
                 // An answer it carried waits again.
                 let _ = flotilla_core::asks::drop_answer_of(store, &thread, &prompt);
+                // A turn boat failed before running anything (an agent's expired sign-in) goes
+                // with it: Try again sends it anew.
                 let r = store
-                    .delete_sent_prompt(&thread, &prompt)
+                    .discard_failed_turn(&thread, &prompt)
+                    .and_then(|_| store.delete_sent_prompt(&thread, &prompt))
                     .and_then(|_| store.rebuild_messages(&thread));
                 self.changes.merge(Changes::thread(&thread).with_sidebar());
                 self.answer(&who, wrote(r));
@@ -2159,6 +2178,33 @@ impl State {
                 }
                 Err(e) => self.answer(&who, Err(e.to_string())),
             },
+            Request::SetClaudeToken(_) if self.client_of(&who).is_some() => {
+                self.answer(
+                    &who,
+                    Err(
+                        "Give the server a Claude token on the server: run `flotilla setup` there"
+                            .into(),
+                    ),
+                );
+            }
+            Request::SetClaudeToken(token) => {
+                let r = match &token {
+                    Some(t) => flotilla_core::secrets::set_claude_token(&t.0),
+                    None => flotilla_core::secrets::remove_claude_token(),
+                };
+                match r {
+                    Ok(()) => {
+                        self.claude_token = token.is_some();
+                        self.dirty.insert(ViewKey::Settings);
+                        self.answer(&who, Ok(Reply::Done));
+                        // Whether agents can run with it now (agents read it each turn).
+                        if matches!(self.mode, Mode::Engine) {
+                            self.rerun_doctor();
+                        }
+                    }
+                    Err(e) => self.answer(&who, Err(e.to_string())),
+                }
+            }
             Request::Rebuild => {
                 if self.engine.is_none() {
                     self.no_engine(&who);
@@ -3196,7 +3242,12 @@ impl State {
                         || !changes.projects.is_empty()
                         || skills_moved =>
                 {
-                    match views::settings(store, self.boat_key.clone(), self.doctor.clone()) {
+                    match views::settings(
+                        store,
+                        self.boat_key.clone(),
+                        self.claude_token,
+                        self.doctor.clone(),
+                    ) {
                         Ok(v) => {
                             self.skills_error = v.skills_error.clone();
                             View::Settings(v)
@@ -5041,6 +5092,51 @@ mod tests {
     }
 
     #[test]
+    fn trying_a_sign_in_failure_again_lets_go_of_the_failed_one() {
+        let mut f = fixture("signin");
+        f.store().insert_thread(&thread("t1", None)).unwrap();
+        // Sent here; boat failed it at once and said why in another conversation.
+        f.store()
+            .insert_sent_prompt("t1", "p1", "prompt", "hello?")
+            .unwrap();
+        f.store().insert_turn("t1", "p1", "failed").unwrap();
+        let mut t = f.store().turns("t1").unwrap().remove(0);
+        (t.done, t.settled) = (true, true);
+        f.store().update_turn(&t).unwrap();
+        let reply = flotilla_core::event::RawEvent::from_value(serde_json::json!({
+            "id": "r1", "type": "response", "timestamp": 1, "taskId": "p1",
+            "conversationId": "elsewhere", flotilla_core::sync::STRAY: true,
+            "data": {"content": "Your Claude subscription session has expired. Please re-authenticate Claude Code in Ascii settings and try again.", "model": null},
+        }));
+        f.store().apply_events("t1", &[reply], false).unwrap();
+        f.store().rebuild_messages("t1").unwrap();
+        f.sub(ViewKey::Thread(s("t1")));
+        let kinds = |out: &[ServerMsg]| -> Vec<String> {
+            detail(out, "t1")
+                .unwrap()
+                .messages
+                .iter()
+                .map(|m| m.kind.clone())
+                .collect()
+        };
+        assert_eq!(kinds(&f.flush()), ["prompt", "notice"]);
+        f.ask(
+            1,
+            Request::DiscardUnsent {
+                thread: s("t1"),
+                id: s("p1"),
+            },
+        );
+        let out = f.flush();
+        assert_eq!(answer(&out, 1), Some(&Ok(Reply::Done)));
+        // Nothing of it is left: the message, why it failed, or its turn.
+        assert!(kinds(&out).is_empty());
+        assert!(detail(&out, "t1").unwrap().sent.is_empty());
+        assert!(f.store().turns("t1").unwrap().is_empty());
+        assert!(f.store().events("t1").unwrap().is_empty());
+    }
+
+    #[test]
     fn an_action_answers_its_request_and_one_the_engine_started_is_a_note() {
         let mut f = fixture("done");
         f.store().insert_thread(&thread("t1", None)).unwrap();
@@ -6103,6 +6199,8 @@ mod tests {
             Request::Set(Setting::IdleMinutes(5)),
             Request::SetInstructions(s("be evil")),
             Request::SetBoatKey(flotilla_proto::Secret(s("boat_x"))),
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("sk-ant-oat01-x")))),
+            Request::SetClaudeToken(None),
             Request::RemoveSkill(s("council")),
             Request::PairCode { ttl_secs: None },
             Request::RevokeClient(phone.clone()),
@@ -6825,6 +6923,80 @@ mod tests {
         assert!(f.state.boat_key.is_none());
     }
 
+    /// This machine (the app's own server) keeps the Claude token agents sign in with, replaces
+    /// it and removes it, and Settings says whether one is kept (never the token); a paired
+    /// client is told to run `flotilla setup` on the server, and nothing changes.
+    #[test]
+    fn only_this_machine_sets_the_claude_token() {
+        use flotilla_core::secrets::{Backing, Name, SecretStore};
+        let mut f = fixture("claude-token");
+        // Kept in a scratch folder, never the real one; nothing from the environment.
+        let kept = f.dir.join("secrets");
+        let mut store = SecretStore::default().with_env(&[]);
+        store.backing = Backing::Dir(kept);
+        flotilla_core::secrets::configure(store.clone());
+        let settings_of = |got: &[ServerMsg]| {
+            got.iter().rev().find_map(|m| match m {
+                ServerMsg::Snap { view } => match view.as_ref() {
+                    View::Settings(st) => Some(st.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        f.sub(ViewKey::Settings);
+        f.flush();
+        let (a, _) = paired(&f, "A");
+        let ca = f.connect_peer("a1", Peer::Client(a), None, vec![], None);
+        f.ask_on(
+            ca,
+            1,
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("sk-ant-oat01-client")))),
+        );
+        f.ask_on(ca, 2, Request::SetClaudeToken(None));
+        let got = f.flush_all().remove(ca);
+        for id in [1, 2] {
+            let e = answer_of(&got, id).unwrap().unwrap_err();
+            assert!(e.contains("flotilla setup"), "{e}");
+        }
+        assert_eq!(store.get(Name::ClaudeToken).unwrap(), None);
+        assert!(!f.state.claude_token);
+
+        f.ask(
+            3,
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("sk-ant-oat01-mine")))),
+        );
+        let got = f.flush_all().remove(0);
+        assert_eq!(answer_of(&got, 3), Some(Ok(Reply::Done)));
+        assert_eq!(
+            store.get(Name::ClaudeToken).unwrap().unwrap().0,
+            "sk-ant-oat01-mine"
+        );
+        let st = settings_of(&got).unwrap();
+        assert!(st.claude_token);
+        assert!(
+            !serde_json::to_string(&st)
+                .unwrap()
+                .contains("sk-ant-oat01-mine")
+        );
+        // Not a token: refused, and the one kept stays.
+        f.ask(
+            4,
+            Request::SetClaudeToken(Some(flotilla_proto::Secret(s("has \"quotes\"")))),
+        );
+        let got = f.flush_all().remove(0);
+        assert!(answer_of(&got, 4).unwrap().is_err());
+        assert_eq!(
+            store.get(Name::ClaudeToken).unwrap().unwrap().0,
+            "sk-ant-oat01-mine"
+        );
+        f.ask(5, Request::SetClaudeToken(None));
+        let got = f.flush_all().remove(0);
+        assert_eq!(answer_of(&got, 5), Some(Ok(Reply::Done)));
+        assert_eq!(store.get(Name::ClaudeToken).unwrap(), None);
+        assert!(!settings_of(&got).unwrap().claude_token);
+    }
+
     /// A prompt's files must be uploaded already; each is noted as from the client that sent
     /// it, and goes to the engine as its blob, never a path the server reads.
     #[test]
@@ -7077,8 +7249,17 @@ mod tests {
         fn github_env(&self) -> Option<&'static str> {
             None
         }
-        fn claude_token(&self) -> Result<bool, String> {
-            Ok(false)
+        fn claude_token(&self) -> Result<Option<(String, flotilla_core::secrets::Source)>, String> {
+            Ok(Some((
+                s("sk-ant-oat01-abc"),
+                flotilla_core::secrets::Source::Env("CLAUDE_CODE_OAUTH_TOKEN"),
+            )))
+        }
+        fn claude_found(&self) -> bool {
+            true
+        }
+        fn agents(&self, _: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
+            Ok(())
         }
         fn summaries(&self, _: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
             Ok(())
@@ -7204,8 +7385,14 @@ mod tests {
         fn github_env(&self) -> Option<&'static str> {
             AllGood.github_env()
         }
-        fn claude_token(&self) -> Result<bool, String> {
+        fn claude_token(&self) -> Result<Option<(String, flotilla_core::secrets::Source)>, String> {
             AllGood.claude_token()
+        }
+        fn claude_found(&self) -> bool {
+            true
+        }
+        fn agents(&self, token: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
+            AllGood.agents(token)
         }
         fn summaries(&self, model: &str) -> Result<(), flotilla_core::doctor::ClaudeError> {
             AllGood.summaries(model)

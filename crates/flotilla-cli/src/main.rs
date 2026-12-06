@@ -55,7 +55,8 @@ struct Cli {
     /// The boat API key is in this file, which only you may read
     #[arg(long, global = true, value_name = "FILE")]
     boat_key_file: Option<PathBuf>,
-    /// The token `claude setup-token` made is in this file, which only you may read
+    /// The token `claude setup-token` made, which agents sign in to Claude with, is in this
+    /// file, which only you may read
     #[arg(long, global = true, value_name = "FILE")]
     claude_token_file: Option<PathBuf>,
     /// The APNs key (Apple's .p8, for notifications to phones) is in this file, which only you
@@ -158,9 +159,10 @@ enum Admin {
         #[arg(long, conflicts_with_all = ["offline", "mcp_port", "tailscale_serve"])]
         demo: bool,
     },
-    /// Set up this machine to serve Flotilla: the boat key, gh, claude for summaries and
-    /// Tailscale, then a pairing link. Asks on a terminal; otherwise takes what it's given
-    /// (--boat-key-file, BOAT_API_KEY, --claude-token-file…) and checks the rest
+    /// Set up this machine to serve Flotilla: the boat key, gh, the Claude token agents sign in
+    /// with (it offers `claude setup-token`; titles and previews use it too) and Tailscale, then
+    /// a pairing link. Asks on a terminal; otherwise takes what it's given (--boat-key-file,
+    /// BOAT_API_KEY, --claude-token-file, CLAUDE_CODE_OAUTH_TOKEN…) and checks the rest
     Setup {
         /// Reach the server from your tailnet over HTTPS (`flotilla serve` forwards to it)
         #[arg(long, conflicts_with = "no_tailscale_serve")]
@@ -170,6 +172,7 @@ enum Admin {
         no_tailscale_serve: bool,
         #[arg(long)]
         skip_github: bool,
+        /// Leave the Claude token as it is (agents can't run without one), and titles
         #[arg(long)]
         skip_claude: bool,
         /// Ask nothing, even on a terminal
@@ -261,10 +264,11 @@ enum Admin {
         #[command(subcommand)]
         cmd: ServiceCmd,
     },
-    /// Copy another Flotilla's database (a Mac's flotilla.db, with the blobs/ folder beside it)
-    /// into this server's data directory: threads, what you typed, unread, projects and
-    /// settings. This server takes over the VMs those threads and projects run on, so connect
-    /// the app on the Mac to this server and quit it first; it won't run them again.
+    /// Copy another Flotilla's database (a Mac's flotilla.db, with the blobs/ and server-agents/
+    /// folders beside it) into this server's data directory: threads, their agents'
+    /// conversations, what you typed, unread, projects and settings. This server takes over the
+    /// VMs those threads and projects run on, so connect the app on the Mac to this server and
+    /// quit it first; it won't run them again.
     Import {
         /// The database to import
         path: PathBuf,
@@ -358,7 +362,9 @@ pub(crate) enum Cmd {
     KeepRunning { thread: String, state: OnOff },
     /// Open a private preview URL for a port in the VM
     Preview { thread: String, port: u16 },
-    /// Rename the DB to .bak, then rebuild everything from boat
+    /// Rename the DB to .bak, then rebuild it: threads from their VMs on boat, each with its
+    /// agent's history from server-agents/. What's in neither (projects, settings, threads whose
+    /// VM is gone, history from before 0.2.0) stays only in the .bak
     Rebuild {
         #[arg(long)]
         yes: bool,
@@ -1299,22 +1305,57 @@ fn import(source: &Path, paths: &Paths, replace: bool) -> std::result::Result<()
             }
             e => e.to_string(),
         })?;
+    // The threads' agents' conversations are in the folder beside it: without it, every one of
+    // them would start over. Copied too (`scp -r … server-agents`), or the import waits.
+    let agents_dir = flotilla_core::server_agents::dir_beside(source);
+    let missing = flotilla_core::server_agents::import::missing(source).unwrap_or_default();
+    if !missing.is_empty() && !agents_dir.is_dir() {
+        return Err(format!(
+            "{} thread(s) in {} have their agent's conversation in {}, which isn't there: copy that folder beside the database too, then import again",
+            missing.len(),
+            source.display(),
+            agents_dir.display()
+        ));
+    }
     let moved_before = flotilla_core::owner::moved(source);
     let got = Store::import(source, db, replace).map_err(|e| e.to_string())?;
     // Skills and attachments waiting to be sent are files beside the database.
     let from = flotilla_core::blobs::Blobs::beside(source);
     let (blobs, skipped) = flotilla_core::blobs::Blobs::beside(db).copy_from(&from);
+    let agents = flotilla_core::server_agents::import::import(source, db);
     println!(
-        "Imported {} into {}: {} thread(s), {} project(s), {blobs} file(s).",
+        "Imported {} into {}: {} thread(s), {} project(s), {blobs} file(s), {} agent conversation(s).",
         source.display(),
         db.display(),
         got.threads,
-        got.projects
+        got.projects,
+        agents.conversations
     );
     if skipped > 0 {
         println!(
             "  {skipped} file(s) in {} didn't read whole, and weren't copied.",
             from.dir().display()
+        );
+    }
+    if agents.kept > 0 {
+        println!(
+            "  {} conversation(s) were here already, from an earlier import: kept as they are.",
+            agents.kept
+        );
+    }
+    if !agents.failed.is_empty() {
+        println!(
+            "  {} conversation(s) in {} didn't copy whole (their threads' agents start over): {}",
+            agents.failed.len(),
+            agents_dir.display(),
+            agents.failed.join(", ")
+        );
+    }
+    if !missing.is_empty() {
+        println!(
+            "  {} thread(s) had no conversation in {}: their agents start over on their next message.",
+            missing.len(),
+            agents_dir.display()
         );
     }
     if let Some(aside) = &got.replaced
@@ -1926,8 +1967,22 @@ fn run(cmd: Cmd, paths: &Paths, open: fn(&Path) -> Result<Store>) -> Result<()> 
             for e in r.errors {
                 eprintln!("warning: {e}");
             }
-            for t in core.store.threads()? {
-                println!("{}", thread_line(&t));
+            let threads = core.store.threads()?;
+            for t in &threads {
+                println!("{}", thread_line(t));
+            }
+            // Their VMs are gone: the conversations stay in their folders, the threads in the .bak.
+            let server = core.server_agents();
+            let left = server
+                .by_thread()
+                .into_keys()
+                .filter(|id| !threads.iter().any(|t| &t.id == id))
+                .count();
+            if left > 0 {
+                println!(
+                    "{left} thread(s) whose VM is gone didn't come back: their agents' conversations stay in {}, and the threads in the old database",
+                    flotilla_core::server_agents::dir_beside(db).display()
+                );
             }
         }
         Cmd::Delete { thread, yes } => {

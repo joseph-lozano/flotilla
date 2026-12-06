@@ -1,17 +1,15 @@
 //! Questions an agent asked you, and your answers.
 //!
-//! Under boat only Codex's own ask tool, `request_user_input_async`, gets through (boat turns
-//! Claude Code's `AskUserQuestion` off, and OpenCode's `question` tool isn't there in the mode
-//! boat runs it in). Codex takes the question at once and the turn goes on, usually to its end;
-//! boat's events show the question only as text in the reply. Codex's own record ("rollout")
-//! keeps it whole, so `lineage.sh` reads it there with the thread's subagents ([`parse`]), and
-//! [`crate::normalize`] puts it in the thread as an ask message in place of that text.
+//! Under boat only Codex's own ask tool, `request_user_input_async`, got through (boat turned
+//! Claude Code's `AskUserQuestion` off, and OpenCode's `question` tool wasn't there in the mode
+//! boat ran it in); boat's events showed the question only as text in the reply, and Flotilla
+//! read it whole from Codex's own record in the VM. Questions read so are still kept, and
+//! [`crate::normalize`] puts them in their threads as ask messages in place of that text.
 //!
-//! So every agent is told to ask with `flotilla ask`, the `flotilla` command in the VM (Codex
-//! too: it seldom uses its own tool unasked, and that question shows only once its record is
-//! read; it's still read when Codex does): a request line its VM signed, like a hand-off's
-//! (`crate::orchestrate`), checked here ([`checked`]) and kept with Codex's. Its ask message
-//! stands in for the call that asked.
+//! So every agent is told to ask with Flotilla's own: the `ask` tool of the `flotilla` MCP
+//! server the agents on the server use (`crate::server_agents`). It makes a request, like a
+//! hand-off's (`crate::orchestrate`), checked here ([`checked`]). Its ask message stands in for
+//! the call that asked.
 //!
 //! An answer goes to the agent as your next message (a steer while a turn runs), which is how
 //! the tool expects it back. What was read is kept per thread ([`store`]); answers are kept
@@ -22,17 +20,17 @@ use crate::error::Result;
 use crate::store::Store;
 use flotilla_proto::ask::{Choice, Question};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub use flotilla_proto::ask::{ANSWERED, KIND, PASSED, WAITING, reply_text, tidy};
 
 /// Codex's tool, as the thread names it.
 pub const CODEX_TOOL: &str = "request_user_input_async";
-/// The `flotilla` command's, as the thread names it.
+/// Flotilla's own (the `ask` tool, or the `flotilla ask` command before it), as the thread
+/// names it.
 pub const FLOTILLA_TOOL: &str = "flotilla ask";
 
-// What one `flotilla ask` may hold (`flotilla.sh` checks the same, to say so at once).
+// What one ask may hold (the `ask` tool checks as it's called).
 pub const MAX_QUESTIONS: usize = 3;
 pub const MIN_OPTIONS: usize = 2;
 pub const MAX_OPTIONS: usize = 4;
@@ -85,84 +83,6 @@ pub struct Answer {
 pub struct Ask {
     pub asked: Asked,
     pub answer: Option<Answer>,
-}
-
-/// The questions in what `lineage.sh` printed (`asks`, beside the subagents): Codex's
-/// `{id, at, text, questions: [{title, options}]}`. Ones that don't read are left out.
-pub fn parse(out: &str) -> Vec<Asked> {
-    let Ok(v) = serde_json::from_str::<Value>(out.trim()) else {
-        return Vec::new();
-    };
-    let Some(list) = v.get("asks").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    list.iter().filter_map(codex_ask).collect()
-}
-
-fn codex_ask(a: &Value) -> Option<Asked> {
-    let id = a
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?
-        .to_string();
-    let at_ms = a.get("at").and_then(Value::as_i64)?;
-    let questions: Vec<Question> = a
-        .get("questions")?
-        .as_array()?
-        .iter()
-        .filter_map(|q| {
-            let question = q
-                .get("title")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|t| !t.is_empty())?
-                .to_string();
-            let options = q
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|o| {
-                    o.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(|l| Choice {
-                            label: l.to_string(),
-                            description: None,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            Some(Question {
-                header: None,
-                question,
-                options,
-                multi: false,
-            })
-        })
-        .collect();
-    if questions.is_empty() {
-        return None;
-    }
-    Some(Asked {
-        id,
-        at_ms,
-        text: a
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        tool: CODEX_TOOL.into(),
-        questions,
-        prompt: a
-            .get("prompt")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(str::to_string),
-        followed: a.get("followed").and_then(Value::as_bool).unwrap_or(false),
-        call: None,
-        turn: None,
-    })
 }
 
 /// A short line: trimmed, each run of white space (a newline too) one space.
@@ -451,48 +371,35 @@ pub fn of_thread(store: &Store, thread: &str) -> Vec<Ask> {
 mod tests {
     use super::*;
 
-    /// As `lineage.sh` printed it for a live Codex turn (2026-11-01), the subagents left out.
-    const READ: &str = r#"{"subagents":[],"asks":[{"id":"call_4e640a800d854e80a3eff9c38bdbf4bc","turn":"01a1992b-b765-7fe0-b521-ac6a48610d5d","at":1793571145443,"text":"Which file name should I create?\n- alpha.txt (recommended)\n- beta.txt","questions":[{"title":"Which file name should I create?","options":["alpha.txt (recommended)","beta.txt"]}],"prompt":"Ask me which file name, then make it.","followed":false}]}"#;
-
-    #[test]
-    fn reads_codex_questions() {
-        let a = parse(READ);
-        assert_eq!(a.len(), 1);
-        assert_eq!(a[0].id, "call_4e640a800d854e80a3eff9c38bdbf4bc");
-        assert_eq!(a[0].at_ms, 1793571145443);
-        assert_eq!(
-            a[0].questions[0].question,
-            "Which file name should I create?"
-        );
-        assert_eq!(
-            a[0].questions[0]
-                .options
-                .iter()
-                .map(|o| o.label.as_str())
-                .collect::<Vec<_>>(),
-            ["alpha.txt (recommended)", "beta.txt"]
-        );
-        assert!(!a[0].questions[0].multi);
-        assert_eq!(
-            (a[0].prompt.as_deref(), a[0].followed),
-            (Some("Ask me which file name, then make it."), false)
-        );
-        // No asks, an old script's answer, or one without a question: nothing.
-        assert!(parse(r#"{"subagents":[]}"#).is_empty());
-        assert!(parse("not json").is_empty());
-        assert!(parse(r#"{"asks":[{"id":"x","at":1,"questions":[{"title":" "}]}]}"#).is_empty());
-        // A question with no options is answered by typing.
-        assert_eq!(
-            parse(r#"{"asks":[{"id":"x","at":1,"questions":[{"title":"Why?"}]}]}"#)[0].questions[0]
-                .options,
-            []
-        );
+    /// A question as Codex's record had it for a live turn (2026-11-01).
+    fn read() -> Vec<Asked> {
+        vec![Asked {
+            id: "call_4e640a800d854e80a3eff9c38bdbf4bc".into(),
+            at_ms: 1793571145443,
+            text: "Which file name should I create?\n- alpha.txt (recommended)\n- beta.txt".into(),
+            tool: CODEX_TOOL.into(),
+            questions: vec![Question {
+                header: None,
+                question: "Which file name should I create?".into(),
+                options: ["alpha.txt (recommended)", "beta.txt"]
+                    .map(|l| Choice {
+                        label: l.into(),
+                        description: None,
+                    })
+                    .into(),
+                multi: false,
+            }],
+            prompt: Some("Ask me which file name, then make it.".into()),
+            followed: false,
+            call: None,
+            turn: None,
+        }]
     }
 
     #[test]
     fn keeps_what_was_read_and_says_what_is_new() {
         let store = Store::open_in_memory().unwrap();
-        let a = parse(READ);
+        let a = read();
         assert_eq!(store_new(&store, &a), Some(vec![a[0].id.clone()]));
         assert_eq!(store_new(&store, &a), None);
         // Read again without it (a forked VM): kept.

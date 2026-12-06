@@ -340,6 +340,9 @@ pub struct FlotillaApp {
     /// The open Settings view, to keep its summary status live.
     settings_view: Option<WeakEntity<SettingsView>>,
     key_input: Entity<InputState>,
+    /// This Mac's Claude token field, under Agents in the setup shown where New thread would be
+    /// (Settings has its own).
+    claude_token: Entity<crate::claude_token::ClaudeTokenField>,
     rebuilding: bool,
     focus: FocusHandle,
     /// Dev: where a scripted demo's pointer is, and when it last clicked, drawn over
@@ -426,6 +429,16 @@ impl FlotillaApp {
             if let InputEvent::PressEnter { .. } = event {
                 this.save_key(window, cx);
             }
+        });
+        let claude_token =
+            cx.new(|cx| crate::claude_token::ClaudeTokenField::new(false, window, cx));
+        let token_sub = cx.subscribe(&claude_token, |this, _, event, cx| {
+            use crate::claude_token::TokenEvent;
+            this.save_claude_token(match event {
+                TokenEvent::Save(t) => Some(t.clone()),
+                TokenEvent::Remove => None,
+            });
+            cx.notify();
         });
         // Any keystroke but ⌘Z (Ctrl+Z off a Mac) ends its claim on undoing an archive. An
         // interceptor sees keys before their actions run, which key-down listeners don't when
@@ -615,6 +628,7 @@ impl FlotillaApp {
             appearance,
             settings_view: None,
             key_input,
+            claude_token,
             rebuilding: false,
             focus,
             #[cfg(feature = "snapshot")]
@@ -627,6 +641,7 @@ impl FlotillaApp {
             toasts_mark: HashSet::new(),
             _subscriptions: vec![
                 key_sub,
+                token_sub,
                 appearance_sub,
                 activation_sub,
                 permission_sub,
@@ -1835,6 +1850,88 @@ impl FlotillaApp {
             "run-doctor" => {
                 self.ask(Request::RunDoctor);
             }
+            // The checks as a server's would be (offline has only the database's), with agents
+            // unable to run for want of a Claude token (`doctor-sample:no-token`), or ready with
+            // one kept (`doctor-sample:kept`).
+            s if s.starts_with("doctor-sample:") => {
+                use flotilla_proto::{CheckOf, Diagnosis, Health};
+                let kept = &s["doctor-sample:".len()..] == "kept";
+                let check = |check, health, says: &str, fix: &[&str]| Diagnosis {
+                    check,
+                    health,
+                    says: says.into(),
+                    fix: fix.iter().map(|f| f.to_string()).collect(),
+                };
+                let agents = if kept {
+                    check(
+                        CheckOf::Agents,
+                        Health::Ok,
+                        "Ready · Claude token from the Keychain",
+                        &[],
+                    )
+                } else {
+                    check(
+                        CheckOf::Agents,
+                        Health::Fail,
+                        "No Claude token: agents can't run",
+                        &[flotilla_core::doctor::CLAUDE_SETUP_TOKEN],
+                    )
+                };
+                let doctor = flotilla_proto::Doctor {
+                    checks: vec![
+                        check(
+                            CheckOf::BoatKey,
+                            Health::Ok,
+                            "Works · ends …mlrf · from the Keychain",
+                            &[],
+                        ),
+                        check(
+                            CheckOf::GitHub,
+                            Health::Ok,
+                            "Signed in as acme (gh 2.81.0)",
+                            &[],
+                        ),
+                        agents,
+                        check(
+                            CheckOf::Claude,
+                            Health::Ok,
+                            if kept {
+                                "Work with claude-haiku-5-5 · the Claude token"
+                            } else {
+                                "Work with claude-haiku-5-5 · claude's own sign-in"
+                            },
+                            &[],
+                        ),
+                        check(
+                            CheckOf::Database,
+                            Health::Ok,
+                            "Writable · ~/Library/Application Support/Flotilla/flotilla.db",
+                            &[],
+                        ),
+                    ],
+                    at_ms: flotilla_core::util::now_ms(),
+                };
+                if let Some(mut settings) = self.settings.clone() {
+                    settings.doctor = Some(doctor);
+                    settings.claude_token = kept;
+                    self.on_view(View::Settings(settings), window, cx);
+                }
+                if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
+                    view.update(cx, |v, cx| v.snapshot_open_setup(cx));
+                }
+                cx.notify();
+            }
+            // Type into This Mac's Claude token field: Settings', if it's open.
+            s if s.starts_with("token-type:") => {
+                let text = &s["token-type:".len()..];
+                let field = self
+                    .settings_view
+                    .as_ref()
+                    .and_then(|v| v.upgrade())
+                    .map(|v| v.read(cx).snapshot_token())
+                    .unwrap_or_else(|| self.claude_token.clone());
+                field.update(cx, |f, cx| f.snapshot_type(text, window, cx));
+            }
             "add-project" => {
                 window.close_all_dialogs(cx);
                 self.open_settings(window, cx);
@@ -2870,10 +2967,16 @@ impl FlotillaApp {
             }
             View::Project(p) => self.on_project(p, window, cx),
             View::Settings(s) => {
+                let kept = s.claude_token;
                 if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
                     let s = s.clone();
-                    view.update(cx, |v, cx| v.set_settings(s, cx));
+                    view.update(cx, |v, cx| {
+                        v.set_token_kept(kept, window, cx);
+                        v.set_settings(s, cx)
+                    });
                 }
+                self.claude_token
+                    .update(cx, |t, cx| t.set_kept(kept, window, cx));
                 if !matches!(self.summary_state, SummaryState::Testing) {
                     self.summary_state = summary_state(&s);
                 }
@@ -3765,6 +3868,12 @@ impl FlotillaApp {
                             f.path = PathBuf::new();
                         }
                     }
+                    // In its place, not beside it: the failed one (and why) goes, as Send again
+                    // lets go of a message boat never got. The new one fails or not on its own.
+                    this.ask(Request::DiscardUnsent {
+                        thread: thread.clone(),
+                        id: id.clone(),
+                    });
                     this.send_message(thread.clone(), sent.text, files, window, cx);
                 }
                 ThreadViewEvent::Unsent {
@@ -4299,9 +4408,16 @@ impl FlotillaApp {
         {
             view.update(cx, |v, cx| v.skill_failed(&skill.name, cx));
         }
-        // A key that wasn't saved starts no new checks.
-        if matches!(req, Request::SetBoatKey(_)) && result.is_err() {
+        // A key or token that wasn't saved starts no new checks.
+        if matches!(req, Request::SetBoatKey(_) | Request::SetClaudeToken(_)) && result.is_err() {
             self.setup_checking = None;
+        }
+        if matches!(req, Request::SetClaudeToken(_)) {
+            let ok = result.is_ok();
+            self.claude_token.update(cx, |t, cx| t.done(ok, window, cx));
+            if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
+                view.update(cx, |v, cx| v.token_done(ok, window, cx));
+            }
         }
         if matches!(req, Request::RunDoctor) {
             self.setup_checking = None;
@@ -4524,6 +4640,14 @@ impl FlotillaApp {
                 Request::SetScripts { run: false, .. } => {
                     window.push_notification(Notification::success("Scripts saved"), cx)
                 }
+                Request::SetClaudeToken(token) => window.push_notification(
+                    Notification::success(if token.is_some() {
+                        "Claude token saved"
+                    } else {
+                        "Claude token removed"
+                    }),
+                    cx,
+                ),
                 Request::SetBoatKey(_) => {
                     self.key_input
                         .update(cx, |i, cx| i.set_value("", window, cx));
@@ -5334,6 +5458,7 @@ impl FlotillaApp {
                 SettingsEvent::SaveKey(key) => {
                     this.ask(Request::SetBoatKey(Secret(key.clone())));
                 }
+                SettingsEvent::ClaudeToken(token) => this.save_claude_token(token.clone()),
                 SettingsEvent::DefaultsChanged(s) => {
                     this.ask(Request::Set(Setting::Defaults(s.clone())));
                 }
@@ -5948,6 +6073,17 @@ impl FlotillaApp {
         cx.notify();
     }
 
+    /// Keep This Mac's Claude token (None: remove it). Check again shows busy until the
+    /// checks it starts are in.
+    fn save_claude_token(&mut self, token: Option<String>) {
+        self.setup_checking = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.doctor.as_ref())
+            .map(|d| d.at_ms);
+        self.ask(Request::SetClaudeToken(token.map(Secret)));
+    }
+
     fn save_key(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let key = self.key_input.read(cx).value().to_string();
         self.ask(Request::SetBoatKey(Secret(key)));
@@ -5988,6 +6124,8 @@ impl FlotillaApp {
                 .into_any_element()
         };
         let key_field: &dyn Fn() -> AnyElement = &key_field;
+        let token_field = || self.claude_token.clone().into_any_element();
+        let token_field: &dyn Fn() -> AnyElement = &token_field;
         div()
             .id("setup-page")
             .size_full()
@@ -6040,7 +6178,10 @@ impl FlotillaApp {
                     )
                     .children(crate::settings::check_rows(
                         doctor,
-                        (!remote).then_some(key_field),
+                        (!remote).then_some(crate::settings::Fields {
+                            key: key_field,
+                            token: token_field,
+                        }),
                         &theme,
                     )),
             )

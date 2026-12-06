@@ -548,6 +548,7 @@ fn an_assistant_is_held_to_its_scope_by_the_server() {
         Request::MergePr("t1".into()),
         Request::Set(flotilla_proto::Setting::IdleMinutes(1)),
         Request::SetBoatKey(Secret("boat_x".into())),
+        Request::SetClaudeToken(Some(Secret("sk-ant-oat01-x".into()))),
         Request::PairCode { ttl_secs: None },
         Request::RevokeClient(phone.clone()),
         Request::RemoveProject("p1".into()),
@@ -591,7 +592,16 @@ fn an_assistant_is_held_to_its_scope_by_the_server() {
         matches!(answers.get(&50), Some(Ok(flotilla_proto::Reply::Hits(_)))),
         "{answers:?}"
     );
-    // A moment more for any view that was going to come.
+    // Its two views can come late on a busy machine: wait for them, then a moment more for any
+    // view it shouldn't get (a leak shows as an extra view, never as a late one).
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !(views.contains("catalog") && views.contains("sidebar"))
+        && std::time::Instant::now() < deadline
+    {
+        if let Ok(ServerMsg::Snap { view }) = rx.recv_timeout(Duration::from_millis(200)) {
+            views.insert(view.key().name());
+        }
+    }
     while let Ok(m) = rx.recv_timeout(Duration::from_millis(500)) {
         if let ServerMsg::Snap { view } = m {
             views.insert(view.key().name());

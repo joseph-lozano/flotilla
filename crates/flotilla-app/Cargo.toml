@@ -48,6 +48,11 @@ x11rb = { version = "0.13", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 anyhow = { version = "1", optional = true }
 
+[dev-dependencies]
+# Tests never run Claude Code: agents on the server run a stand-in
+# (`flotilla_core::server_agents`'s `testing` seam).
+flotilla-core = { workspace = true, features = ["testing"] }
+
 [features]
 # Dev only: walk the UI through its screens and save PNGs (FLOTILLA_SNAPSHOT_DIR).
 snapshot = ["dep:gpui-pre", "dep:gpui-pre-macos", "dep:x11rb", "dep:raw-window-handle", "dep:anyhow", "dep:image", "flotilla-engine/snapshot"]
