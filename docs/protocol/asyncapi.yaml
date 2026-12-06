@@ -1,0 +1,117 @@
+# Flotilla's client protocol, for tools that read AsyncAPI (docs, code generators). The
+# messages' shapes are schema.json, generated from flotilla-proto's types; this file says where
+# they travel. The overview is README.md beside it.
+asyncapi: 3.1.0
+info:
+  title: Flotilla client protocol
+  version: "1"
+  description: |
+    Every Flotilla client (the desktop and iPhone apps, the CLI, assistants through `flotilla mcp`) talks to a
+    Flotilla server over one WebSocket. A frame is one JSON object, tagged by `t`: an Up from
+    the client, a Down from the server. The client says `hello`, subscribes to views and sends
+    requests; the server answers `welcome`, sends each view whole (`snap`) and then as it
+    changes (`delta`), answers requests (`progress`, `res`), and sends notes and live text.
+
+    The protocol's version is `info.version`. A client says it in the `flotilla-protocol`
+    header (or `?proto=`); a server that speaks another answers the upgrade with 426. What a
+    server can do beyond the version is in its capabilities (`GET /.well-known/flotilla`).
+  license:
+    name: MIT
+defaultContentType: application/json
+
+servers:
+  local:
+    host: "127.0.0.1:{port}"
+    protocol: ws
+    description: |
+      A Flotilla server's TCP listener (`flotilla serve`, or the desktop app with "Let other
+      clients connect" on). It listens on this machine only; reach it from elsewhere through
+      Tailscale or a TLS proxy. A paired client's token goes in the Authorization header.
+    variables:
+      port:
+        default: "7777"
+        description: The port the server was started on.
+    security:
+      - $ref: "#/components/securitySchemes/clientToken"
+
+channels:
+  socket:
+    address: /v1/ws
+    title: The client's WebSocket
+    description: One per client. Frames are text, one JSON object each.
+    servers:
+      - $ref: "#/servers/local"
+    messages:
+      up:
+        $ref: "#/components/messages/up"
+      down:
+        $ref: "#/components/messages/down"
+    bindings:
+      ws:
+        headers:
+          type: object
+          properties:
+            flotilla-protocol:
+              type: string
+              description: The protocol version the client speaks ("1").
+            Authorization:
+              type: string
+              description: "Bearer fct_… (a paired client's token)."
+
+operations:
+  sendUp:
+    action: send
+    title: Client to server
+    summary: hello, req, sub, unsub, resync.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/up"
+  receiveDown:
+    action: receive
+    title: Server to client
+    summary: welcome, snap, delta, res, progress, note, live, synced, error.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/down"
+
+components:
+  securitySchemes:
+    clientToken:
+      type: http
+      scheme: bearer
+      description: |
+        A client's token, from `POST /v1/pair` (a one-time pairing code from a client already
+        paired). The server's Unix socket takes this machine's own user without one.
+  messages:
+    up:
+      name: Up
+      title: A frame from the client
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: "./schema.json#/definitions/Up"
+      examples:
+        - name: hello
+          payload: {"t": "hello", "proto": 1, "app": "my-client", "version": "0.1.0", "platform": "linux", "session": "s-1", "epoch": null, "subs": [], "got": null}
+        - name: sub
+          payload: {"t": "sub", "view": "thread", "key": "t1"}
+        - name: req
+          payload: {"t": "req", "id": 17, "m": "thread.send", "p": {"thread": "t1", "text": "Ship it", "files": [], "local": "local-13"}}
+    down:
+      name: Down
+      title: A frame from the server
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: "./schema.json#/definitions/Down"
+      examples:
+        - name: snap
+          payload: {"t": "snap", "view": "schedules", "rev": 14, "data": {"schedules": []}}
+        - name: delta
+          payload: {"t": "delta", "view": "sidebar", "base": 11, "rev": 12, "ops": [{"op": "del", "field": "threads", "keys": ["t2"]}]}
+        - name: res
+          payload: {"t": "res", "id": 1, "result": {"Ok": "done"}, "n": 1}
+        - name: synced
+          payload: {"t": "synced"}

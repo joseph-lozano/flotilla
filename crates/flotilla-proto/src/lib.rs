@@ -14,6 +14,8 @@ pub mod pair;
 pub mod public;
 pub mod replica;
 pub mod schedule;
+#[cfg(any(test, feature = "schema"))]
+pub mod schema;
 pub mod search;
 pub mod spend;
 pub mod thread;

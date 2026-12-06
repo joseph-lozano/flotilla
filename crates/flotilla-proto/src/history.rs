@@ -38,6 +38,7 @@ pub const FULL_PATH: &str = "/v1/threads/{id}/full";
 
 /// A page's mark, in a thread's view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PageMark {
     pub page: i64,
     pub mark: String,
@@ -46,6 +47,7 @@ pub struct PageMark {
 /// A string a message carries cut short: which field, how long it is whole, and its mark (to
 /// ask for it whole, and be sure it's the one shown).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Cut {
     /// `tool_input_json` or `tool_result_json`.
     pub field: String,
@@ -55,6 +57,7 @@ pub struct Cut {
 
 /// One page of a thread's older messages, cut as the view's are, and its mark as it was read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct HistoryPage {
     pub thread: String,
     pub page: i64,

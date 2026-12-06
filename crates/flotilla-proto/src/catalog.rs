@@ -4,11 +4,13 @@
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Catalog {
     pub providers: Vec<Provider>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Provider {
     /// Canonical key, e.g. `claude-code`. This is what prompts and labels carry.
     pub key: String,
@@ -21,6 +23,7 @@ pub struct Provider {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Model {
     /// Sent as `model`. Response events report `sdk_id` instead.
     pub id: String,
@@ -31,6 +34,7 @@ pub struct Model {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct EffortOptions {
     pub supported: Vec<String>,
     pub default: Option<String>,
@@ -38,6 +42,7 @@ pub struct EffortOptions {
 
 /// A validated, canonical set of the four settings a thread locks at creation.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ThreadSettings {
     pub provider: String,
     pub model: String,

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 /// How much of its model's context window a thread's conversation fills, as its harness
 /// recorded it after its latest reply: that reply's input (cached or not) and output.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct ContextUse {
     /// Tokens in the context.
     pub used: u64,
@@ -36,6 +37,7 @@ impl ContextUse {
 
 /// An agent account's usage limits, as its service last reported them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct AccountLimits {
     /// "claude" or "chatgpt".
     pub account: String,
@@ -65,6 +67,7 @@ pub fn account_name(account: &str) -> &str {
 
 /// One limit: a share of the account's allowance used in a window that resets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct LimitWindow {
     /// Stable within the account ("five_hour", "seven_day", "seven_day_fable", "primary").
     pub id: String,
@@ -90,6 +93,7 @@ pub struct LimitWindow {
 
 /// A window's use as read at a moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct LimitReading {
     /// Percent used, 0 to 100.
     pub used: u8,

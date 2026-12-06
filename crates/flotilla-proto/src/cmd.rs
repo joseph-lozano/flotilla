@@ -8,6 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "m", content = "p")]
 pub enum Request {
     /// Start a thread. `id` must be set: a UUID the client made, which the thread takes. Its
@@ -387,6 +388,7 @@ impl Request {
 
 /// A request's answer when it worked. (A failure is a message for the user.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Done,
@@ -414,6 +416,7 @@ pub enum Reply {
 
 /// How a server sends notifications, as `push.register` answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PushMode {
     /// The push relay it sends through (normalized: `https://push.useflotilla.com`). None: it
     /// sends to Apple with its own key, or not at all.
@@ -423,6 +426,7 @@ pub struct PushMode {
 
 /// A one-time pairing code: shown on one client, typed or scanned on another.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PairingCode {
     /// The 12 characters (`crate::pair::display` groups them).
     pub code: String,
@@ -441,6 +445,7 @@ impl std::fmt::Debug for PairingCode {
 
 /// A phone's address with Apple's push service (APNs), for `push.register`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PushToken {
     /// The APNs device token iOS gave the app, in hex. Never logged.
     pub token: Secret,
@@ -457,6 +462,7 @@ pub struct PushToken {
 /// What a phone got from a push relay (`relay/README.md`), for its server to send it
 /// notifications through. Never logged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct PushRelay {
     /// The relay: `https://push.useflotilla.com`.
     pub url: String,
@@ -470,6 +476,7 @@ pub struct PushRelay {
 
 /// What to do with a thread's services.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceCmd {
     /// Start what isn't running (services you stopped too) and wait for it to be ready.
@@ -497,6 +504,7 @@ impl ServiceCmd {
 /// A setting `settings.set` may change. Only these: anything else in the engine's store is
 /// its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "key", content = "value", rename_all = "snake_case")]
 pub enum Setting {
     /// Defaults for new threads.
@@ -515,6 +523,7 @@ pub enum Setting {
 
 /// A secret on its way in: sent once, never shown in logs or sent back.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct Secret(pub String);
 

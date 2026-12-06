@@ -15,6 +15,7 @@ pub type ReqId = u64;
 
 /// Client → engine side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientMsg {
     Req {
@@ -36,6 +37,7 @@ pub enum ClientMsg {
 
 /// Engine side → client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerMsg {
     /// A request's answer. It comes after the views it changed.
@@ -63,6 +65,7 @@ pub enum ServerMsg {
 
 /// Whether the backend is reaching the engine's host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Connection {
     /// Connected, and what's shown is caught up.
@@ -75,6 +78,7 @@ pub enum Connection {
 
 /// What a view is of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "view", content = "key", rename_all = "snake_case")]
 pub enum ViewKey {
     Sidebar,
@@ -121,6 +125,7 @@ impl ViewKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "view", content = "data", rename_all = "snake_case")]
 pub enum View {
     Sidebar(Sidebar),
@@ -179,6 +184,7 @@ impl View {
 
 /// What the client is told that isn't a view or an answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum Note {
     /// Something the engine started itself (a delegate's start, a message to a thread) ended.
@@ -261,6 +267,7 @@ pub enum Note {
 
 /// A notification, in the words a phone is sent too (`flotilla_core::push::alert` decides).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct Alert {
     pub kind: AlertKind,
     pub title: String,
@@ -272,6 +279,7 @@ pub struct Alert {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AlertKind {
     /// A turn finished (not a delegated thread's: its answer reaches the thread that asked).
