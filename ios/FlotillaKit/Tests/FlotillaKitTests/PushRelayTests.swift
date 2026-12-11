@@ -74,6 +74,9 @@ import Testing
         let third = try #require(PushNote(json: PushSeal.open(v.seals[2].ciphertext, key: v.key)!))
         #expect(third.flotilla["thread"] == nil && third.flotilla["kind"] == "setup_failed")
         #expect(PushNote(json: Data("{}".utf8)) == nil)
+        #expect(first.badge == nil, "an older server's says no count")
+        let counted = v.seals[0].plaintext.replacingOccurrences(of: #"{"aps":{"#, with: #"{"aps":{"badge":3,"#)
+        #expect(PushNote(json: Data(counted.utf8))?.badge == 3)
     }
 
     @Test func `push register carries what the relay gave`() {

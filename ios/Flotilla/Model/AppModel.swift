@@ -187,7 +187,7 @@ final class AppModel {
 
     /// The app went to the background, or came back.
     func scene(active: Bool) {
-        if active { Task { await notifications.refresh() } }
+        if active { Task { await notifications.cameBack() } }
         guard let client else { return }
         Task { active ? await client.resume() : await client.pause() }
     }

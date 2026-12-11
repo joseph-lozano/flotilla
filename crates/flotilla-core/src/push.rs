@@ -23,7 +23,8 @@
 //!   that a thread it handed work to couldn't start), a pull request merged, a project's setup
 //!   failing, and a thread that didn't start. Each says which server and thread it's about, so
 //!   a tap opens the thread. The host sends the same alerts to its clients (`Note::Alert`),
-//!   whose desktops show them: one rule for every client.
+//!   whose desktops show them: one rule for every client. Each also says how many threads are
+//!   unread as it's sent ([`Pusher::set_unread`]), for the badge on the app's icon.
 //! - **How.** HTTP/2 to APNs, authenticated with an ES256 JWT made from the key ([`jwt`]) and
 //!   made again every 40 minutes (Apple takes one for an hour), on a thread of its own so the
 //!   host never waits on Apple. Nothing secret is logged: not the key, the JWT or a client's
@@ -618,6 +619,20 @@ pub fn payload(a: &Alert, server: &str) -> String {
     serde_json::to_string(&p).unwrap_or_default()
 }
 
+/// `payload` with the badge it puts on the app's icon (`aps.badge`): `unread` threads. At 0 it
+/// says none, and the icon stays as it was: iOS takes a badge of 0 as clearing every
+/// notification the app has shown, this one included.
+pub fn with_badge(payload: &str, unread: usize) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
+    if let Some(aps) = v.get_mut("aps").and_then(|a| a.as_object_mut()) {
+        match unread {
+            0 => aps.remove("badge"),
+            n => aps.insert("badge".into(), n.into()),
+        };
+    }
+    v.to_string()
+}
+
 /// Flotilla's push encryption, which the phone's extension undoes (`relay/README.md`, with
 /// test vectors in `relay/test/vectors.json`): ChaCha20-Poly1305 with the phone's 32-byte key
 /// and a random 12-byte nonce, no associated data; base64 of nonce ‖ ciphertext ‖ tag, as
@@ -921,6 +936,23 @@ impl Job {
     }
 }
 
+impl Job {
+    /// It as it's sent now, with `unread` threads, if they've been counted.
+    fn counting(&self, unread: &Unread) -> Job {
+        let count = *unread.lock().unwrap_or_else(|e| e.into_inner());
+        Job {
+            payload: match count {
+                Some(n) => with_badge(&self.payload, n),
+                None => self.payload.clone(),
+            },
+            ..self.clone()
+        }
+    }
+}
+
+/// How many threads are unread, shared with the sending thread; none until they're counted.
+type Unread = Arc<Mutex<Option<usize>>>;
+
 /// Each client's registration now ([`Target::id`]), shared with the sending thread: a queued
 /// job's target whose client was revoked, unregistered or registered again since is skipped.
 #[derive(Clone, Default)]
@@ -1017,6 +1049,8 @@ pub struct Pusher {
     pub registrations: Registrations,
     /// The relay it sends through, if it does.
     relay: Option<String>,
+    /// How many threads are unread now.
+    unread: Unread,
 }
 
 impl Pusher {
@@ -1040,6 +1074,8 @@ impl Pusher {
     ) -> Result<Pusher, String> {
         let (tx, rx) = mpsc::channel::<Job>();
         let live = registrations.clone();
+        let unread = Unread::default();
+        let count = unread.clone();
         let relay = match &mode {
             Mode::Relay(url) => Some(url.clone()),
             Mode::Direct(_) => None,
@@ -1081,14 +1117,22 @@ impl Pusher {
                                     .iter()
                                     .any(|t| t.client == w.job.targets[0].client)
                         });
-                        via.send(&job, 0, &live, &gone, &delays, &mut waiting);
+                        via.send(
+                            &job.counting(&count),
+                            0,
+                            &live,
+                            &gone,
+                            &delays,
+                            &mut waiting,
+                        );
                     }
                     let now = Instant::now();
                     let (due, later): (Vec<Waiting>, Vec<Waiting>) =
                         waiting.drain(..).partition(|w| w.due <= now);
                     waiting = later;
                     for w in due {
-                        via.send(&w.job, w.tries, &live, &gone, &delays, &mut waiting);
+                        let job = w.job.counting(&count);
+                        via.send(&job, w.tries, &live, &gone, &delays, &mut waiting);
                     }
                 }
             })
@@ -1097,6 +1141,7 @@ impl Pusher {
             send: Box::new(move |job| drop(tx.send(job))),
             registrations,
             relay,
+            unread,
         })
     }
 
@@ -1106,6 +1151,7 @@ impl Pusher {
             send: Box::new(f),
             registrations: Registrations::default(),
             relay: None,
+            unread: Unread::default(),
         }
     }
 
@@ -1121,6 +1167,12 @@ impl Pusher {
             None => true,
             Some(url) => t.relay.as_ref().is_some_and(|r| &r.url == url),
         }
+    }
+
+    /// How many threads are unread now: what a notification sent from here on says, one
+    /// trying again included.
+    pub fn set_unread(&self, count: usize) {
+        *self.unread.lock().unwrap_or_else(|e| e.into_inner()) = Some(count);
     }
 
     pub fn push(&self, job: Job) {
@@ -1886,7 +1938,9 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             .unwrap()
             .expect("the server has run once on it");
         let alert = alert(&note, &store).expect("a note that pushes");
-        let mut out = serde_json::from_str::<serde_json::Value>(&payload(&alert, &server)).unwrap();
+        let unread = flotilla_proto::thread::unread(&store.thread_summaries().unwrap());
+        let sent = with_badge(&payload(&alert, &server), unread);
+        let mut out = serde_json::from_str::<serde_json::Value>(&sent).unwrap();
         out["Simulator Target Bundle"] = "com.useflotilla.flotilla".into();
         std::fs::write(
             env("FLOTILLA_PUSH_OUT"),
@@ -1921,6 +1975,9 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         let files = || std::fs::read_dir(&out).map(|d| d.count()).unwrap_or(0);
         let before = files();
         let pusher = Pusher::start(Mode::Relay(relay), Registrations::of(&to), |_, _| {}).unwrap();
+        pusher.set_unread(flotilla_proto::thread::unread(
+            &store.thread_summaries().unwrap(),
+        ));
         pusher.push(Job::new(&alert, &server, to));
         assert!(soon(|| files() > before), "the fake APNs got nothing");
         let mut newest: Vec<_> = std::fs::read_dir(&out)
@@ -2225,7 +2282,11 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         }
         let a = alert(&Note::TurnFinished("t".repeat(40)), &Worst(worst)).unwrap();
         let job = Job::new(&a, "srv_3f5c1a7e92d4", vec![]);
-        let sealed = seal(&key_of(KEY).unwrap(), &stamped(&job.payload, i64::MAX)).unwrap();
+        let sealed = seal(
+            &key_of(KEY).unwrap(),
+            &stamped(&with_badge(&job.payload, usize::MAX), i64::MAX),
+        )
+        .unwrap();
         assert!(
             sealed.len() <= RELAY_MAX_CIPHERTEXT,
             "{} > {RELAY_MAX_CIPHERTEXT}",
@@ -3000,6 +3061,48 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(sent.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_notification_carries_the_badge_as_it_is_when_it_goes() {
+        let key = key_of(KEY).unwrap();
+        let (dir, store, _, pusher, sent) = relaying(
+            vec![503.into(), 503.into()],
+            vec![Duration::from_millis(200); 2],
+        );
+        let alert = alert(&Note::TurnFinished("t1".into()), &Facts).unwrap();
+        pusher.set_unread(3);
+        pusher.push(Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store)));
+        assert!(soon(|| sent.lock().unwrap().len() == 1));
+        pusher.set_unread(1);
+        assert!(soon(|| sent.lock().unwrap().len() == 2));
+        pusher.set_unread(0);
+        assert!(soon(|| sent.lock().unwrap().len() == 3));
+        let badges: Vec<Option<serde_json::Value>> = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| json(&open(&key, s["ciphertext"].as_str().unwrap()).unwrap()))
+            .map(|note| note["aps"].get("badge").cloned())
+            .collect();
+        assert_eq!(
+            badges,
+            [Some(3.into()), Some(1.into()), None],
+            "one tried again says what's unread by then, and nothing at 0"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_badge_is_added_and_the_rest_left_as_it_was() {
+        let a = alert(&Note::TurnFinished("t1".into()), &Facts).unwrap();
+        let payload = payload(&a, "srv_3f5c1a7e92d4");
+        let mut note = json(&with_badge(&with_badge(&payload, 1), 2));
+        assert_eq!(
+            note["aps"].as_object_mut().unwrap().remove("badge"),
+            Some(2.into())
+        );
+        assert_eq!(note, json(&payload));
     }
 
     #[test]

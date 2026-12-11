@@ -38,6 +38,9 @@ public struct PushNote: Sendable, Equatable {
     public var threadID: String?
     /// Where a tap goes: `server`, `kind`, and `thread` if it's about one.
     public var flotilla: [String: String]
+    /// How many threads were unread, for the app's icon; nil if it didn't say (none, or
+    /// an older server).
+    public var badge: Int?
     /// When its server sealed it (Unix seconds), if it said.
     public var sentAt: Int64?
 
@@ -62,6 +65,7 @@ public struct PushNote: Sendable, Equatable {
         self.title = title
         self.body = body
         threadID = aps["thread-id"] as? String
+        badge = (aps["badge"] as? NSNumber)?.intValue
         let ours = o["flotilla"] as? [String: Any] ?? [:]
         flotilla = ours.compactMapValues { $0 as? String }
         sentAt = (ours["sent_at"] as? NSNumber)?.int64Value
