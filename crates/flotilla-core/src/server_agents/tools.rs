@@ -201,7 +201,7 @@ impl Tools {
             "vm_grep" => self.grep(vm, args),
             "vm_glob" => self.glob(vm, args),
             "read_thread" => self.read_thread(args),
-            "new_thread" if session.hand_offs => match self.new_thread(vm, args) {
+            "new_thread" if session.hand_offs => match self.new_thread(vm, &session.turn, args) {
                 Ok((request, said)) => {
                     self.requests.push(Requested {
                         thread_id: vm.thread_id.clone(),
@@ -470,7 +470,12 @@ impl Tools {
     /// The request `new_thread` makes, its thread whole (agent, model, project and size picked
     /// as `flotilla mcp`'s `start_thread` picks them), and what the tool answers; or why not, at
     /// once, for the agent to put right.
-    fn new_thread(&self, vm: &ThreadVm, args: &Value) -> Result<(Request, String), String> {
+    fn new_thread(
+        &self,
+        vm: &ThreadVm,
+        turn: &str,
+        args: &Value,
+    ) -> Result<(Request, String), String> {
         use flotilla_model::new_thread as pick;
         let named = |k: &str| s(args, k).map(str::trim).filter(|v| !v.is_empty());
         let prompt = s(args, "prompt").unwrap_or("").trim().to_string();
@@ -486,20 +491,31 @@ impl Tools {
             .thread(&vm.thread_id)
             .map_err(|e| format!("Couldn't start it: {e}"))?
             .ok_or("Couldn't start it: this thread is gone")?;
+        // Within what one turn, and the user's threads since they wrote, may start: checked
+        // here, counting nothing, so a refusal comes now rather than after "Started".
+        crate::orchestrate::thread_room(&store, &vm.thread_id, turn)?;
         let catalog = self.catalog(&store)?;
-        // The agent: yours, or one that runs on this server.
-        let agent = match named("agent") {
-            Some(a) if !super::supports(a) => {
-                return Err(format!(
-                    "{a} can't run on this server yet: only claude-code can (leave agent out for your own)"
-                ));
-            }
-            Some(a) => a.to_string(),
-            None => me.provider.clone(),
+        // The agent: yours, or one that runs on this server, by any of its names.
+        let offered = match named("agent") {
+            Some(a) => catalog
+                .providers
+                .iter()
+                .find(|p| pick::agent_is(p, a) && super::supports(&p.key))
+                .ok_or_else(|| {
+                    format!(
+                        "{a} can't run on this server yet: only {} can (leave agent out for your own)",
+                        catalog
+                            .providers
+                            .iter()
+                            .map(|p| p.key.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" and ")
+                    )
+                })?,
+            None => catalog
+                .provider(&me.provider)
+                .ok_or_else(|| format!("{} isn't available on this server", me.provider))?,
         };
-        let offered = catalog
-            .provider(&agent)
-            .ok_or_else(|| format!("{agent} isn't available on this server"))?;
         let models = || {
             offered
                 .models
@@ -508,10 +524,11 @@ impl Tools {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        // The model: the one named, else yours on your agent, else the agent's default.
+        // The model: the one named, else yours on your agent, else the agent's default; each
+        // one the agent still offers.
         let model = match named("model") {
             Some(m) => pick::pick_model(&catalog, Some(&offered.key), m)
-                .map(|(_, m)| m.id.clone())
+                .map(|(_, m)| m)
                 .ok_or_else(|| {
                     format!(
                         "No model {m:?} for {}: its models are {}",
@@ -519,30 +536,38 @@ impl Tools {
                         models()
                     )
                 })?,
-            None if offered.key == me.provider => me.model.clone(),
-            None => offered
-                .default_model
-                .clone()
-                .or_else(|| offered.models.first().map(|m| m.id.clone()))
-                .ok_or_else(|| format!("{} has no models", offered.key))?,
-        };
-        let yours = offered.key == me.provider && model == me.model;
-        let effort = match named("effort") {
-            Some(e) => {
-                let m = pick::pick_model(&catalog, Some(&offered.key), &model)
+            None if offered.key == me.provider => {
+                pick::pick_model(&catalog, Some(&offered.key), &me.model)
                     .map(|(_, m)| m)
                     .ok_or_else(|| {
                         format!(
-                            "No model {model:?} for {}: its models are {}",
+                            "Your model, {}, isn't offered for {} any more: name one with model (its models are {})",
+                            me.model,
                             offered.key,
                             models()
                         )
-                    })?;
-                pick::pick_effort(m, Some(e))?
+                    })?
             }
-            None if yours => me.effort.clone(),
+            None => offered
+                .default_model
+                .as_deref()
+                .and_then(|d| offered.models.iter().find(|m| m.id == d))
+                .or_else(|| offered.models.first())
+                .ok_or_else(|| format!("{} has no models", offered.key))?,
+        };
+        let yours = offered.key == me.provider && model.id == me.model;
+        // The effort: the one named, else yours on your model if it still takes it, else the
+        // model's own.
+        let effort = match named("effort") {
+            Some(e) => pick::pick_effort(model, Some(e))?,
+            None if yours => me
+                .effort
+                .clone()
+                .filter(|e| pick::pick_effort(model, Some(e)).is_ok()),
             None => None,
         };
+        let fast = yours && me.fast && model.fast_mode;
+        let model = model.id.clone();
         // The project: this thread's, another, or none (a blank VM).
         let project = match named("project") {
             None => match &me.repo_project_id {
@@ -576,19 +601,28 @@ impl Tools {
                     "This server has no default boat environment for a thread with no project",
                 )?,
         };
+        if store.environment(&environment).ok().flatten().is_none() {
+            return Err(format!(
+                "There's no boat environment {environment:?} on this server for it: name another project for project, or none for a blank VM"
+            ));
+        }
         let machine_type = named("machine_size")
             .map(pick::pick_machine_size)
             .transpose()?
             .map(str::to_string);
         let title = named("title").map(crate::util::one_line);
         let id = uuid::Uuid::new_v4().to_string();
+        // What starting it checks again (`begin_thread`), checked now.
+        catalog
+            .validate(&offered.key, &model, effort.as_deref(), fast)
+            .map_err(|e| format!("Couldn't start it: {e}"))?;
         let thread = crate::lifecycle::NewThread {
             environment,
             project_id: project.as_ref().map(|p| p.id.clone()),
             provider: offered.key.clone(),
             model,
             effort,
-            fast: yours && me.fast,
+            fast,
             title,
             machine_type,
             prompt,

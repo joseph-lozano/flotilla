@@ -660,31 +660,66 @@ fn a_project_thread(a: &ServerAgents) -> crate::store::Store {
             &[],
         )
         .unwrap();
+    store.insert_thread(&on_server("t1", Some("p1"))).unwrap();
     store
-        .insert_thread(&crate::store::Thread {
-            id: "t1".into(),
-            environment_id: Some("e2".into()),
-            environment_name: Some("acme-web".into()),
-            title: "Docs".into(),
-            sandbox_id: Some("bx_1".into()),
-            conversation_id: None,
-            provider: "claude-code".into(),
-            model: "opus-5-5".into(),
-            effort: Some("max".into()),
-            fast: true,
-            state: crate::store::ThreadState::Idle,
-            keep_running: false,
-            archive_after: None,
-            last_stopped_at: None,
-            data_expired_at: None,
-            created_at: "2026-12-01T00:00:00Z".into(),
-            updated_at: "2026-12-01T00:00:00Z".into(),
-            repo_project_id: Some("p1".into()),
-            branch: Some("docs".into()),
-            base_sha: None,
-        })
-        .unwrap();
-    store
+}
+
+/// A thread on claude-code with opus-5-5, max effort and fast: in project `project` (with its
+/// environment, acme-web), or a blank VM in environment base.
+fn on_server(id: &str, project: Option<&str>) -> crate::store::Thread {
+    let env = if project.is_some() {
+        "acme-web"
+    } else {
+        "base"
+    };
+    crate::store::Thread {
+        id: id.into(),
+        environment_id: None,
+        environment_name: Some(env.into()),
+        title: "Docs".into(),
+        sandbox_id: Some(format!("bx_{id}")),
+        conversation_id: None,
+        provider: "claude-code".into(),
+        model: "opus-5-5".into(),
+        effort: Some("max".into()),
+        fast: true,
+        state: crate::store::ThreadState::Idle,
+        keep_running: false,
+        archive_after: None,
+        last_stopped_at: None,
+        data_expired_at: None,
+        created_at: "2026-12-01T00:00:00Z".into(),
+        updated_at: "2026-12-01T00:00:00Z".into(),
+        repo_project_id: project.map(str::to_string),
+        branch: project.map(|_| "docs".to_string()),
+        base_sha: None,
+    }
+}
+
+/// [`session`] for thread `id`.
+fn session_for(id: &str) -> mcp::Session {
+    let mut s = session(true);
+    s.vm.thread_id = id.into();
+    s
+}
+
+/// The thread a `new_thread` call made its request for, and what it answered.
+fn new_thread_of(
+    tools: &tools::Tools,
+    a: &ServerAgents,
+    s: &mcp::Session,
+    args: Value,
+) -> (crate::lifecycle::NewThread, String) {
+    let (said, err) = call(tools, s, "new_thread", args, "toolu_1");
+    assert!(!err, "{said}");
+    let made = a.take_requests();
+    match &made[..] {
+        [r] => match &r.request {
+            crate::orchestrate::Request::NewThread { thread, .. } => ((**thread).clone(), said),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
 }
 
 /// `new_thread` starts a thread of its own, as New thread does: its request carries the whole
@@ -819,11 +854,44 @@ fn tools_catalog(store: &crate::store::Store) -> crate::catalog::Catalog {
     crate::catalog::Catalog::from_value(&offered(&raw)).unwrap()
 }
 
+/// What `new_thread` takes when it isn't named, besides this thread's project and model: a
+/// blank VM like this one's, the agent by any of its names, and of this thread's settings only
+/// what its model still takes.
+#[test]
+fn new_thread_defaults_hold_now() {
+    let (_dir, a, tools) = with_tools();
+    let store = a_project_thread(&a);
+    // A blank VM, in this one's environment.
+    store.insert_thread(&on_server("blank", None)).unwrap();
+    let (t, said) = new_thread_of(&tools, &a, &session_for("blank"), json!({"prompt": "Go"}));
+    assert_eq!((t.project_id, t.environment.as_str()), (None, "base"));
+    assert!(said.contains("no project, a blank VM"), "{said}");
+    // The agent by another of its names.
+    for name in ["claude", "Claude-Code"] {
+        let (t, _) = new_thread_of(
+            &tools,
+            &a,
+            &session(true),
+            json!({"prompt": "Go", "agent": name}),
+        );
+        assert_eq!(
+            (t.provider.as_str(), t.model.as_str()),
+            ("claude-code", "opus-5-5")
+        );
+    }
+    // This thread's model without effort or fast mode: neither carried over.
+    let mut plain = on_server("plain", Some("p1"));
+    plain.model = "haiku".into();
+    store.insert_thread(&plain).unwrap();
+    let (t, _) = new_thread_of(&tools, &a, &session_for("plain"), json!({"prompt": "Go"}));
+    assert_eq!((t.model.as_str(), t.effort, t.fast), ("haiku", None, false));
+}
+
 /// What `new_thread` can't start with is said to the agent at once, and nothing is kept.
 #[test]
 fn a_new_thread_that_doesnt_hold_is_refused_at_once() {
     let (_dir, a, tools) = with_tools();
-    let _store = a_project_thread(&a);
+    let store = a_project_thread(&a);
     let s = session(true);
     for (args, why) in [
         (json!({"prompt": "  "}), "prompt is required"),
@@ -855,6 +923,43 @@ fn a_new_thread_that_doesnt_hold_is_refused_at_once() {
         let (said, err) = call(&tools, &s, "new_thread", args.clone(), "toolu_1");
         assert!(err && said.contains(why), "{args}: {said}");
     }
+    // What this thread would pass on that no longer holds: its model retired, its project
+    // removed, its environment gone.
+    let mut retired = on_server("retired", Some("p1"));
+    retired.model = "claude-opus-3".into();
+    let removed = on_server("removed", Some("gone"));
+    let mut lost = on_server("lost", None);
+    lost.environment_name = Some("old-env".into());
+    for (t, why) in [
+        (
+            retired,
+            "Your model, claude-opus-3, isn't offered for claude-code any more: name one with model",
+        ),
+        (removed, "This thread's project was removed"),
+        (
+            lost,
+            "There's no boat environment \"old-env\" on this server",
+        ),
+    ] {
+        store.insert_thread(&t).unwrap();
+        let (said, err) = call(
+            &tools,
+            &session_for(&t.id),
+            "new_thread",
+            json!({"prompt": "Go"}),
+            "toolu_1",
+        );
+        assert!(err && said.contains(why), "{}: {said}", t.id);
+    }
+    // Past what one turn may start: refused now, not after saying it started.
+    for _ in 0..crate::orchestrate::MAX_PER_TURN {
+        let _ = crate::orchestrate::this_turn(&store, "t1", &s.turn);
+    }
+    let (said, err) = call(&tools, &s, "new_thread", json!({"prompt": "Go"}), "toolu_1");
+    assert!(
+        err && said.starts_with("one turn can start at most"),
+        "{said}"
+    );
     assert!(a.take_requests().is_empty());
 }
 

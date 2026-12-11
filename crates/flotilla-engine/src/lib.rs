@@ -1379,7 +1379,6 @@ impl Poller {
         let start = match &request {
             Request::Delegate { .. } => Some(Start::Delegate),
             Request::Agent { .. } => Some(Start::Agent),
-            Request::NewThread { .. } => Some(Start::Thread),
             Request::Message { to, .. } if side_of(store, parent, to).is_some() => {
                 Some(Start::Agent)
             }
@@ -1390,7 +1389,8 @@ impl Poller {
                     });
                 Some(Start::Message { wakes: !up })
             }
-            Request::Cancel { .. } | Request::Ask { .. } => None,
+            // Counted as it's carried out, below: it starts nothing under this thread.
+            Request::Cancel { .. } | Request::Ask { .. } | Request::NewThread { .. } => None,
         };
         let own = |to: &str| {
             side_of(store, parent, to).is_some()
@@ -1445,9 +1445,6 @@ impl Poller {
                     } => {
                         orch::couldnt_start_text(&orch::child_title(title, task), id, &refused.why)
                     }
-                    Request::NewThread { id, thread } => {
-                        orch::couldnt_start_text(&new_title(thread), id, &refused.why)
-                    }
                     Request::Message { to, .. } | Request::Cancel { to, .. } => {
                         let (title, branch) = self.child_label(to);
                         orch::wake_text(
@@ -1458,7 +1455,9 @@ impl Poller {
                             "didn't get your message",
                         )
                     }
-                    Request::Ask { .. } => return format!("refused: {}", refused.why),
+                    Request::Ask { .. } | Request::NewThread { .. } => {
+                        return format!("refused: {}", refused.why);
+                    }
                 };
                 self.tell(parent, text);
             }
@@ -1496,7 +1495,15 @@ impl Poller {
             Request::NewThread { id, thread } => {
                 let title = new_title(&thread);
                 let project = thread.project_id.clone();
-                match self.start_thread(&id, *thread) {
+                // Toward this turn and its tree's budget, as a hand-off is. (The tool checked
+                // first, so this refuses only what got past it at once.)
+                if let Err(refused) = orch::thread_start(store, parent, batch) {
+                    if refused.tell {
+                        self.tell(parent, orch::couldnt_start_text(&title, &id, &refused.why));
+                    }
+                    return format!("refused: {}", refused.why);
+                }
+                match self.start_thread(parent, &id, *thread) {
                     Ok(t) => {
                         let mut c = Changes::thread(&t).with_sidebar();
                         if let Some(p) = &project {
@@ -2149,14 +2156,29 @@ impl Poller {
         started
     }
 
-    /// Start the thread a `new_thread` request asked for (`id`, its request's): a thread of its
-    /// own, as New thread starts one, with no parent. If its VM doesn't start (boat at its
-    /// limits, say), it shows why in its own row, with Try again, as one you started would; the
-    /// thread that asked isn't told. Returns its id.
-    fn start_thread(&mut self, id: &str, mut req: NewThread) -> Result<String, String> {
+    /// Start the thread `starter`'s `new_thread` request asked for (`id`, the request's): a
+    /// thread of its own, as New thread starts one, with no parent. Its own starts count toward
+    /// the starter's budget until the user writes in it (`orchestrate::started_by`). If its VM
+    /// doesn't start (boat at its limits, say), it shows why in its own row, with Try again, as
+    /// one you started would; the starter isn't told. Returns its id.
+    fn start_thread(
+        &mut self,
+        starter: &str,
+        id: &str,
+        mut req: NewThread,
+    ) -> Result<String, String> {
+        use flotilla_core::orchestrate as orch;
         req.id = Some(id.to_string());
         req.parent = None;
-        self.begin_and_launch(req, |_| None)
+        let core = self.core().ok_or("no database")?;
+        orch::set_started_by(&core.store, id, starter).map_err(|e| e.to_string())?;
+        let started = self.begin_and_launch(req, |_| None);
+        if started.is_err()
+            && let Some(core) = self.core()
+        {
+            let _ = orch::forget_started_by(&core.store, id);
+        }
+        started
     }
 
     /// Write a new thread and start its VM, as `thread.new` does (`Host::new_thread`):
@@ -5920,20 +5942,12 @@ mod handing_off {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A thread an agent starts with `new_thread` is one of its own, as New thread starts it:
-    /// no parent, nobody waiting on it, a row of its own in the sidebar. When its VM doesn't
-    /// start (here, boat can't be reached), it shows why itself, and the thread that asked for
-    /// it isn't told.
-    #[test]
-    fn a_new_thread_is_its_own_and_tells_no_one() {
-        let (mut p, store, rx, dir) = poller("new-thread");
-        store
-            .insert_thread(&thread("asker", ThreadState::Idle))
-            .unwrap();
-        let id = "0b5c0f6e-0000-4000-8000-000000000007";
+    /// `asker`'s agent asked, in turn `turn`, for thread `id` of its own (in `project`, if
+    /// given), as the `new_thread` tool asks.
+    fn new_thread_asked(p: &mut Poller, asker: &str, turn: &str, id: &str, project: Option<&str>) {
         let new = NewThread {
             environment: "base".into(),
-            project_id: None,
+            project_id: project.map(str::to_string),
             provider: "claude-code".into(),
             model: "haiku".into(),
             effort: None,
@@ -5952,15 +5966,78 @@ mod handing_off {
             .unwrap()
             .server_agents()
             .request(flotilla_core::server_agents::Requested {
-                thread_id: "asker".into(),
+                thread_id: asker.into(),
                 request: orch::Request::NewThread {
                     id: id.into(),
                     thread: Box::new(new),
                 },
-                turn: "turn-1".into(),
-                call: Some("toolu_1".into()),
+                turn: turn.into(),
+                call: Some(format!("toolu_{id}")),
                 at: flotilla_core::util::now_ms(),
             });
+    }
+
+    /// A thread of its own that can't even be written (its project removed meanwhile), or that
+    /// gets past the tool over the turn's limit: no thread, and the asker is told, once a turn,
+    /// in words for a thread.
+    #[test]
+    fn a_new_thread_that_cant_start_tells_the_asker() {
+        let (mut p, store, rx, dir) = poller("new-thread-refused");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let gone = "0b5c0f6e-0000-4000-8000-000000000010";
+        new_thread_asked(&mut p, "asker", "turn-1", gone, Some("removed"));
+        p.orchestrate();
+        assert!(store.thread(gone).unwrap().is_none());
+        assert_eq!(orch::started_by(&store, gone), None, "nothing left of it");
+        p.send_held();
+        let text = sent_to(&rx, "asker").expect("the asker wasn't told");
+        let (title, id, why) = orch::parse_couldnt_start(&text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!((title, id), ("Docs", gone));
+        assert!(why.contains("removed"), "{why}");
+        // One turn's limit: the request over it starts nothing, and is told.
+        let ids: Vec<String> = (0..=orch::MAX_PER_TURN)
+            .map(|n| format!("0b5c0f6e-0000-4000-8000-{:012}", 100 + n))
+            .collect();
+        for id in &ids {
+            new_thread_asked(&mut p, "asker", "turn-2", id, None);
+        }
+        p.orchestrate();
+        let started = ids
+            .iter()
+            .filter(|id| store.thread(id).unwrap().is_some())
+            .count();
+        assert_eq!(started, orch::MAX_PER_TURN);
+        let over = ids.last().unwrap();
+        let outcome = orch::handled(&store, "asker", over).unwrap().unwrap();
+        assert!(
+            outcome.starts_with("refused: one turn can start at most"),
+            "{outcome}"
+        );
+        assert!(
+            orch::held(&store, "asker")
+                .iter()
+                .any(|k| k.text.contains(over.as_str())
+                    && k.text.contains("this thread didn't start")),
+            "{:?}",
+            orch::held(&store, "asker")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A thread an agent starts with `new_thread` is one of its own, as New thread starts it:
+    /// no parent, nobody waiting on it, a row of its own in the sidebar. When its VM doesn't
+    /// start (here, boat can't be reached), it shows why itself, and the thread that asked for
+    /// it isn't told.
+    #[test]
+    fn a_new_thread_is_its_own_and_tells_no_one() {
+        let (mut p, store, rx, dir) = poller("new-thread");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let id = "0b5c0f6e-0000-4000-8000-000000000007";
+        new_thread_asked(&mut p, "asker", "turn-1", id, None);
         let added = p.orchestrate();
         assert!(
             added.threads.iter().any(|t| t == id) && added.sidebar,
@@ -5971,6 +6048,8 @@ mod handing_off {
         assert_eq!(orch::parent(&store, id), None);
         assert!(!orch::parents(&store).contains_key(id));
         assert_eq!(orch::awaiting(&store, id), None);
+        // Only whose budget its own starts count toward, until the user writes in it.
+        assert_eq!(orch::started_by(&store, id).as_deref(), Some("asker"));
         assert_eq!(
             orch::handled(&store, "asker", id).unwrap().as_deref(),
             Some(id)

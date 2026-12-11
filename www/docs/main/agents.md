@@ -65,4 +65,4 @@ Hand-offs have limits, so an agent can't start a runaway chain of VMs. When a ha
 
 The last one stops agents from handing work back and forth all night. When it's reached, the thread says *Hand-off limit reached (20 since your last message). Send a message to continue.* Sending a message or a steer in the thread resets it.
 
-A [thread of its own](#a-thread-of-its-own) isn't under the thread that started it, so the limits on depth and on VMs up don't apply to it. It still counts toward the 6 in one turn and the 20 since your last message, so an agent can't start threads without end.
+A [thread of its own](#a-thread-of-its-own) isn't under the thread that started it, so the limits on depth and on VMs up don't apply to it. It still counts toward the 6 in one turn and the 20 since your last message, and so does anything it starts, until you write in it: then it's yours, with 20 of its own. So agents can't start threads that start threads without end. When a thread can't start because of a limit, the agent is told at once, and tells you.
