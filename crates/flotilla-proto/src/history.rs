@@ -673,6 +673,7 @@ mod tests {
             project: None,
             resume: None,
             archive: None,
+            setup: None,
             setup_failure: None,
             services: None,
             public: vec![],

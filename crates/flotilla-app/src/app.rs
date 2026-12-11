@@ -3311,7 +3311,7 @@ impl FlotillaApp {
             v.set_older(older.0, older.1, cx);
             v.set_start_error(d.start_error);
             v.set_project(project, d.stages);
-            v.set_hooks(d.resume, d.archive);
+            v.set_hooks(d.resume, d.archive, d.setup);
             v.set_services(d.services);
             v.set_public(d.public);
             v.set_setup_failure(d.setup_failure);
@@ -6709,6 +6709,7 @@ fn placeholder_detail(req: &flotilla_proto::NewThread) -> ThreadDetail {
         project: None,
         resume: None,
         archive: None,
+        setup: None,
         setup_failure: None,
         services: None,
         public: vec![],

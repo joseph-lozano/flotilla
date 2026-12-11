@@ -25,7 +25,9 @@ Setup keeps a ready copy of the project for new threads to start from. It runs:
 - every 12 days, to keep the copy fresh;
 - when you run it from the project's settings.
 
-It also runs as each thread starts, after the thread's branch is checked out: first the project's scripts, then `.agents/setup`. So keep them quick when nothing has changed. Mark a script **From scratch only** to run it only when setup starts from a fresh clone, not on updates.
+It also runs as each thread starts, after the thread's branch is checked out: first the project's scripts, then `.agents/setup`. Mark a script **From scratch only** to run it only when setup starts from a fresh clone, not on updates.
+
+Your first message waits for setup for up to 15 seconds. If setup is still running then, the message goes to the agent anyway, and setup carries on in the VM. The thread's header shows **Setup still running**, then **Setup finished** or where setup failed. The agent is told that setup is still running, where its output is, and how to wait for it before installing or building anything. Setup as a thread starts needs `flock` in the VM (util-linux, in every Debian and Ubuntu image): without it, the thread starts with a setup failure that says so. A setup that's quick when nothing has changed starts each thread as before, and a slow one doesn't hold up your message.
 
 A script has 45 minutes, and `.agents/setup` has 20. If setup fails or times out as a thread starts, the thread starts anyway: its header says where setup failed, with **Show output**.
 
@@ -48,14 +50,14 @@ Commit these files to the repo, and Flotilla runs them in every thread's VM. It'
 
 | File | Runs | Use it for |
 | --- | --- | --- |
-| `.agents/setup` | In every setup, and as each thread starts, after the project's scripts. Up to 20 minutes. | Installing dependencies and building. Keep it quick when nothing changed. |
+| `.agents/setup` | In every setup, and as each thread starts, after the project's scripts. Up to 20 minutes. A thread's first message waits up to 15 seconds for setup, then goes while it runs on. | Installing dependencies and building. Keep it quick when nothing changed. |
 | `.agents/resume` | When a stopped VM wakes, before your message is sent. Up to 10 seconds; then the message goes anyway. | Signing back in, reconnecting. |
 | `.agents/archive` | When a thread is archived, or deleted without being archived first, before the VM stops. Up to 2 minutes; the archive goes ahead whatever it does. | Cleaning up outside the VM, like deleting a database branch. A stopped VM wakes to run it, which uses a VM start. |
-| `.agents/services.yml` | After the first message, and after every wake. | Dev servers and anything else that should keep running. See [Services](previews.md#services). |
+| `.agents/services.yml` | After the first message (once setup is done), and after every wake. | Dev servers and anything else that should keep running. See [Services](previews.md#services). |
 
 - An executable script runs with its own `#!` line; otherwise bash runs it.
 - Every script sees `FLOTILLA=1`. In a thread, scripts also see `FLOTILLA_THREAD_ID` and `FLOTILLA_BRANCH`; setup runs for the project's copy don't, so a script can tell the two apart. `.agents/setup` also sees `FLOTILLA_SETUP`: `fresh` on a fresh clone, `update` otherwise.
-- Each script's output is in the VM at `~/.cache/flotilla/logs/` (`setup.log`, `resume.log`, `archive.log`), replaced each run.
+- Each script's output is in the VM at `~/.cache/flotilla/logs/` (`setup.log`, `resume.log`, `archive.log`), replaced each run. As a thread starts, all of its setup's output, the project's scripts included, is in `thread-setup.log` too.
 
 ## Branches
 

@@ -717,15 +717,20 @@ impl ServerAgents {
             }
             let _ = std::fs::write(&to, bytes);
         }
-        // Yours from Settings: your instructions in its prompt, your skills in its folder.
-        let yours = match crate::store::Store::open(&self.db) {
+        // Yours from Settings: your instructions in its prompt, your skills in its folder. And
+        // whether the thread's setup is still running in the VM (its first prompt didn't wait
+        // for all of it), which this turn is told.
+        let (yours, setup_running) = match crate::store::Store::open(&self.db) {
             Ok(store) => {
                 if let Err(e) = self.put_skills(&store) {
                     eprintln!("[server-agents] couldn't put your skills in place: {e}");
                 }
-                crate::skills::instructions(&store)
+                (
+                    crate::skills::instructions(&store),
+                    crate::thread_setup::running(&store, &vm.thread_id, &vm.sandbox_id),
+                )
             }
-            Err(_) => String::new(),
+            Err(_) => (String::new(), false),
         };
         let launch = claude::Launch {
             model: req.model,
@@ -733,7 +738,13 @@ impl ServerAgents {
             session: c.meta.session.as_deref(),
             mcp_url: endpoint.url(),
             mcp_token: &token,
-            system_prompt: claude::system_prompt(&vm, hand_offs, &yours, &instructions),
+            system_prompt: claude::system_prompt(
+                &vm,
+                hand_offs,
+                setup_running,
+                &yours,
+                &instructions,
+            ),
             work: &c.path("work"),
             config_dir: &self.claude_config_dir(),
             token: crate::secrets::claude_token().ok().flatten(),

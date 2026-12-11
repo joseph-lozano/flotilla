@@ -18,6 +18,10 @@ pub const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 pub enum Hook {
     Resume,
     Archive,
+    /// A thread's setup as it starts (the project's scripts, then `.agents/setup`), kept only
+    /// once its first prompt went without waiting for the rest of it
+    /// (`flotilla_core::thread_setup`).
+    Setup,
 }
 
 impl Hook {
@@ -25,6 +29,7 @@ impl Hook {
         match self {
             Hook::Resume => RESUME,
             Hook::Archive => ARCHIVE,
+            Hook::Setup => SETUP,
         }
     }
 
@@ -32,6 +37,10 @@ impl Hook {
         match self {
             Hook::Resume => RESUME_TIMEOUT,
             Hook::Archive => ARCHIVE_TIMEOUT,
+            // Nothing waits on a thread's setup by this: the chain in the VM stops each script
+            // at its own limit (`flotilla_core::thread_setup`). It's `.agents/setup`'s, so the
+            // match stays whole.
+            Hook::Setup => SETUP_TIMEOUT,
         }
     }
 

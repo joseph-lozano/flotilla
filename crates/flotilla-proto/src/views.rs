@@ -84,6 +84,10 @@ pub struct ThreadDetail {
     /// The repo's `.agents/resume` and `.agents/archive` from this VM's last wake or archive.
     pub resume: Option<HookRun>,
     pub archive: Option<HookRun>,
+    /// Its setup, once its first prompt went without waiting for the rest of it: still
+    /// running, or how it ended.
+    #[serde(default)]
+    pub setup: Option<HookRun>,
     /// The setup script that failed when it started.
     pub setup_failure: Option<ScriptFailure>,
     /// Its services (`.agents/services.yml`) as last seen.

@@ -69,12 +69,32 @@ pub fn idle_minutes(store: &Store) -> u32 {
         .unwrap_or(DEFAULT_IDLE_MINUTES)
 }
 
-/// The auto-stop to set on a thread's VM: never with "Keep running", else the idle stop.
+/// The auto-stop to set on a thread's VM: never with "Keep running", setup's long one while
+/// its setup runs on after the first prompt, else the idle stop.
 pub fn idle_ttl(store: &Store, thread: &Thread) -> Ttl {
     if thread.keep_running {
         Ttl::Never
+    } else if thread
+        .sandbox_id
+        .as_deref()
+        .is_some_and(|sb| crate::thread_setup::running(store, &thread.id, sb))
+    {
+        // Its setup went on past the first prompt: the VM stays up for it whether or not a
+        // turn runs, as it does while a start waits for setup. Back to the idle stop once it
+        // ends (`reset_ttl`).
+        Ttl::Seconds(crate::setup::RUN_TTL_SECONDS)
     } else {
         Ttl::Seconds(idle_minutes(store) * 60)
+    }
+}
+
+/// Give a project thread's VM (`sb`) its idle stop again once its setup is over, as the thread
+/// has it now ("Keep running" may have been switched on meanwhile).
+fn reset_ttl(boat: &BoatClient, store: &Store, thread_id: &str, sb: &str) {
+    if let Ok(Some(t)) = store.thread(thread_id)
+        && t.sandbox_id.as_deref() == Some(sb)
+    {
+        let _ = boat.update_sandbox(sb, idle_ttl(store, &t), None);
     }
 }
 
@@ -614,7 +634,7 @@ pub struct Core {
     pub live: HashMap<String, LiveState>,
     /// Called when a long action writes progress (a starting thread's stages), so a UI can
     /// redraw before the action ends.
-    pub on_progress: Option<Box<dyn Fn() + Send>>,
+    pub on_progress: Option<Progress>,
     /// Running a scheduled prompt, which nobody is waiting on: a VM is started (made or
     /// resumed) only through the gate, while boat has starts to spare beyond its reserve, and
     /// an archived thread is never brought back.
@@ -628,6 +648,10 @@ pub struct Core {
     /// an error stops it there (a parent's follow-up past its tree's hand-offs).
     pub waking: Option<WakeCheck>,
 }
+
+/// What [`Core::on_progress`] calls. Shared: a setup the first prompt didn't wait for is
+/// followed after the start's action has ended.
+pub type Progress = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// What [`Core::waking`] asks.
 pub type WakeCheck = Box<dyn Fn(&Store) -> Result<()> + Send>;
@@ -1278,22 +1302,32 @@ impl Core {
 
     /// `prepare_repo`, keeping a failure for Try again: the first prompt stays unsent and the
     /// reason is kept, so nothing reaches the agent before the repo is ready. On success the
-    /// start stages stay (nothing else can be sent) until the first prompt is in.
+    /// start stages stay (nothing else can be sent) until the first prompt is in. A setup
+    /// still running is followed to its end in the background from here.
     fn prepared(&mut self, thread_id: &str, p: &Project) -> Result<()> {
         // No prompt runs during setup, so nothing pushes the VM's auto-stop back: give it the
-        // setup runs' long one meanwhile, then the thread's idle stop again.
+        // setup runs' long one meanwhile, then the thread's idle stop again (once setup ends,
+        // if the first prompt doesn't wait for it).
         let t = self.thread(thread_id)?;
         let sb = Self::sandbox_id(&t)?;
         let _ = self
             .boat
             .update_sandbox(&sb, Ttl::Seconds(crate::setup::RUN_TTL_SECONDS), None);
         let r = self.prepare_repo(thread_id, p);
-        // Re-read: "Keep running" may have been switched on meanwhile.
-        if let Ok(t) = self.thread(thread_id) {
-            let _ = self
-                .boat
-                .update_sandbox(&sb, idle_ttl(&self.store, &t), None);
-        }
+        let r = match r {
+            Ok(Some(follow)) => {
+                self.follow_setup(thread_id, follow);
+                Ok(())
+            }
+            Ok(None) => {
+                reset_ttl(&self.boat, &self.store, thread_id, &sb);
+                Ok(())
+            }
+            Err(e) => {
+                reset_ttl(&self.boat, &self.store, thread_id, &sb);
+                Err(e)
+            }
+        };
         if let Err(e) = &r {
             self.store.set_start_stages(thread_id, None)?;
             self.store
@@ -1303,6 +1337,19 @@ impl Core {
             f();
         }
         r
+    }
+
+    /// Follow a setup the first prompt won't wait for to its end in the background, then give
+    /// the VM its idle stop again (only if no later start took the setup over).
+    fn follow_setup(&self, thread_id: &str, follow: crate::thread_setup::Follow) {
+        crate::thread_setup::follow_in_background(
+            &self.boat,
+            &self.store,
+            thread_id,
+            follow,
+            self.on_progress.clone(),
+            reset_ttl,
+        );
     }
 
     /// The stage running failed: take it off the card without marking it done (the card shows
@@ -1403,9 +1450,18 @@ impl Core {
     /// Put a project thread's repo on its own branch at the latest default branch, then run
     /// setup (the project's scripts, then `.agents/setup`), each a stage on its start card.
     /// (`.agents/resume` isn't run here: it's for waking, and setup just ran.) Setup runs
-    /// every time, so it must be quick when nothing changed. A script that fails or times out doesn't stop the start: the card and the
-    /// thread's header say so, the rest of setup is skipped, and the agent gets its prompt.
-    fn prepare_repo(&mut self, thread_id: &str, p: &Project) -> Result<()> {
+    /// every time, so it should be quick when nothing changed. A script that fails or times
+    /// out doesn't stop the start: the card and the thread's header say so, the rest of setup
+    /// is skipped, and the agent gets its prompt.
+    ///
+    /// The first prompt waits for setup up to `thread_setup::WAIT`. A setup still running
+    /// then is returned, to be followed in the background: its stage leaves the card, and the
+    /// thread shows it as a row instead (`Hook::Setup`), which tells the agent too.
+    fn prepare_repo(
+        &mut self,
+        thread_id: &str,
+        p: &Project,
+    ) -> Result<Option<crate::thread_setup::Follow>> {
         let fresh = self.store.kv_get(&fresh_vm_key(thread_id))?.as_deref() == Some("1");
         let t = self.wait_up(thread_id, READY_TIMEOUT)?;
         let sb = Self::sandbox_id(&t)?;
@@ -1472,12 +1528,16 @@ impl Core {
             self.store.set_thread_base(thread_id, head)?;
         }
         // The project's own scripts, then the repo's `.agents/setup`, as in a setup run.
-        let mut to_run: Vec<(String, String, Duration)> = self
+        let mut to_run: Vec<crate::thread_setup::Script> = self
             .store
             .scripts(&p.id)?
             .into_iter()
             .filter(|s| fresh || !s.fresh_only)
-            .map(|s| (s.command.clone(), s.command, crate::setup::SCRIPT_TIMEOUT))
+            .map(|s| crate::thread_setup::Script {
+                label: s.command.clone(),
+                command: s.command,
+                timeout: crate::setup::SCRIPT_TIMEOUT,
+            })
             .collect();
         if agents_setup {
             let kind = if fresh { "fresh" } else { "update" };
@@ -1485,25 +1545,39 @@ impl Core {
             let mut env: Vec<(&str, &str)> = vec![("FLOTILLA_SETUP", kind)];
             env.extend(thread_env.iter().map(|(k, v)| (*k, v.as_str())));
             let command = crate::agents::command(crate::agents::SETUP, &env);
-            to_run.push((
-                crate::agents::SETUP.to_string(),
+            to_run.push(crate::thread_setup::Script {
+                label: crate::agents::SETUP.to_string(),
                 command,
-                crate::agents::SETUP_TIMEOUT,
-            ));
+                timeout: crate::agents::SETUP_TIMEOUT,
+            });
         }
         crate::setup::set_thread_setup_failure(&self.store, thread_id, None)?;
-        for (label, command, timeout) in to_run {
-            self.stage(thread_id, &label);
-            if let Err(failure) =
-                crate::setup::run_script(&self.boat, &sb, p.dir(), &label, &command, timeout)
-            {
+        // An earlier start's row (Try again) goes: its follower, if one is left, stops.
+        crate::agents::save(&self.store, crate::agents::Hook::Setup, thread_id, None)?;
+        let waited = crate::thread_setup::run(
+            &self.boat,
+            &sb,
+            p.dir(),
+            &to_run,
+            crate::thread_setup::WAIT,
+            &mut |label| self.stage(thread_id, label),
+        );
+        let going_on = match waited {
+            crate::thread_setup::Waited::Ended(Ok(())) => None,
+            crate::thread_setup::Waited::Ended(Err(failure)) => {
                 crate::setup::set_thread_setup_failure(&self.store, thread_id, Some(&failure))?;
                 self.stage_failed(thread_id);
-                break;
+                None
             }
-        }
+            crate::thread_setup::Waited::Running(follow) => {
+                // Not done, so not ticked off: the thread's row shows it from here.
+                crate::thread_setup::going_on(&self.store, thread_id, &follow)?;
+                self.stage_failed(thread_id);
+                Some(follow)
+            }
+        };
         self.stage(thread_id, "Send your message to the agent");
-        Ok(())
+        Ok(going_on)
     }
 
     /// A thread that didn't get a VM: mark it so, keeping its prompt and the reason (archived
