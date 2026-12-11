@@ -370,6 +370,7 @@ pub fn may_wake(store: &Store, thread: &str) -> bool {
     t.state != ThreadState::Expired
         && !store.is_archived(thread).unwrap_or(true)
         && !crate::lifecycle::stopped_by_user(store, thread)
+        && !crate::lifecycle::deleting(store, thread)
 }
 
 /// The count every kept message's id comes from, so they keep their order (whatever the

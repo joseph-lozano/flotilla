@@ -2480,10 +2480,10 @@ impl Store {
         )?;
         // Its hand-offs' key, outcomes, count and kept messages.
         let (keys, prefixes) = crate::orchestrate::thread_keys(id);
-        for key in keys
-            .into_iter()
-            .chain([crate::lifecycle::stopped_by_user_key(id)])
-        {
+        for key in keys.into_iter().chain([
+            crate::lifecycle::stopped_by_user_key(id),
+            crate::lifecycle::deleting_key(id),
+        ]) {
             tx.execute("DELETE FROM kv WHERE key=?1", [key])?;
         }
         for prefix in prefixes
