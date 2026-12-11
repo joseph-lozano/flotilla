@@ -17,7 +17,7 @@ use flotilla_core::event::RawEvent;
 use flotilla_core::github::{
     BranchChoices, Gh, GhStatus, GitHub, RepoInfo, SetupScript, Suggestions,
 };
-use flotilla_core::lifecycle::{Core, NewThread, OnBranch, Sent, default_title};
+use flotilla_core::lifecycle::{Core, NewThread, OnBranch, Sent, default_title, new_title};
 use flotilla_core::store::{Activity, Store};
 use flotilla_core::summarize::{DEFAULT_MODEL, Summarizer};
 use std::collections::HashMap;
@@ -1389,7 +1389,7 @@ impl Poller {
                     });
                 Some(Start::Message { wakes: !up })
             }
-            Request::Cancel { .. } | Request::Ask { .. } => None,
+            Request::Cancel { .. } | Request::Ask { .. } | Request::NewThread { .. } => None,
         };
         let own = |to: &str| {
             side_of(store, parent, to).is_some()
@@ -1454,7 +1454,9 @@ impl Poller {
                             "didn't get your message",
                         )
                     }
-                    Request::Ask { .. } => return format!("refused: {}", refused.why),
+                    Request::Ask { .. } | Request::NewThread { .. } => {
+                        return format!("refused: {}", refused.why);
+                    }
                 };
                 self.tell(parent, text);
             }
@@ -1489,6 +1491,30 @@ impl Poller {
                 title,
                 task,
             } => self.start_side(parent, &id, &agent, &model, &title, &task, batch),
+            Request::NewThread { id, thread } => {
+                let title = new_title(&thread);
+                let project = thread.project_id.clone();
+                if let Err(refused) = orch::thread_start(store, parent, batch) {
+                    if refused.tell {
+                        self.tell(parent, orch::couldnt_start_text(&title, &id, &refused.why));
+                    }
+                    return format!("refused: {}", refused.why);
+                }
+                match self.start_thread(parent, &id, *thread) {
+                    Ok(t) => {
+                        let mut c = Changes::thread(&t).with_sidebar();
+                        if let Some(p) = &project {
+                            c.add_project(p);
+                        }
+                        added.merge(c);
+                        t
+                    }
+                    Err(e) => {
+                        self.tell(parent, orch::couldnt_start_text(&title, &id, &e));
+                        "failed".to_string()
+                    }
+                }
+            }
             Request::Message { to, text, .. } if side_of(store, parent, &to).is_some() => {
                 self.side_follow_up(parent, &to, &text, batch)
             }
@@ -1763,7 +1789,6 @@ impl Poller {
         agent: &str,
         model: &str,
     ) -> Result<(String, String), String> {
-        let core = self.core().ok_or("no database")?;
         let provider = if agent.is_empty() {
             parent.provider.clone()
         } else {
@@ -1778,16 +1803,7 @@ impl Poller {
         if provider == parent.provider {
             return Ok((provider, parent.model.clone()));
         }
-        let catalog = match core
-            .store
-            .kv_get("catalog")
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-        {
-            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string())?,
-            None => core.catalog().map_err(|e| e.to_string())?,
-        };
+        let catalog = self.catalog()?;
         let offered = catalog
             .provider(&provider)
             .ok_or_else(|| format!("{provider} isn't available"))?;
@@ -2098,15 +2114,6 @@ impl Poller {
             .thread(parent)
             .map_err(|e| e.to_string())?
             .ok_or("the delegating thread is gone")?;
-        let catalog = match store
-            .kv_get("catalog")
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-        {
-            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string())?,
-            None => core.catalog().map_err(|e| e.to_string())?,
-        };
         let (provider, model) = self.pick_agent(&p, agent, model)?;
         let Some(core) = self.core() else {
             return Err("no database".into());
@@ -2131,28 +2138,84 @@ impl Poller {
             branch_tag: None,
         };
         orch::set_awaiting(store, id, true).map_err(|e| e.to_string())?;
-        let (child, local) = match flotilla_core::lifecycle::begin_thread(store, &catalog, &req) {
-            Ok(x) => x,
-            Err(e) => {
-                let _ = orch::set_awaiting(store, id, false);
-                return Err(e.to_string());
-            }
-        };
         let title = orch::child_title(title, task);
         let asked = id.to_string();
-        let on_fail = tell_parent(parent, &child.id, move |why| {
-            orch::couldnt_start_text(&title, &asked, why)
+        let started = self.begin_and_launch(req, |child| {
+            Some(tell_parent(parent, child, move |why| {
+                orch::couldnt_start_text(&title, &asked, why)
+            }))
         });
+        if started.is_err()
+            && let Some(core) = self.core()
+        {
+            let _ = orch::set_awaiting(&core.store, id, false);
+        }
+        started
+    }
+
+    /// Start the thread `starter`'s `new_thread` request asked for (`id`, the request's): a
+    /// thread of its own, as New thread starts one, with no parent. Its own starts count toward
+    /// the starter's budget until the user writes in it (`orchestrate::started_by`). If its VM
+    /// doesn't start (boat at its limits, say), it shows why in its own row, with Try again, as
+    /// one you started would; the starter isn't told. Returns its id.
+    fn start_thread(
+        &mut self,
+        starter: &str,
+        id: &str,
+        mut req: NewThread,
+    ) -> Result<String, String> {
+        use flotilla_core::orchestrate as orch;
+        req.id = Some(id.to_string());
+        req.parent = None;
+        let core = self.core().ok_or("no database")?;
+        orch::set_started_by(&core.store, id, starter).map_err(|e| e.to_string())?;
+        let started = self.begin_and_launch(req, |_| None);
+        if started.is_err()
+            && let Some(core) = self.core()
+        {
+            let _ = orch::forget_started_by(&core.store, id);
+        }
+        started
+    }
+
+    /// Write a new thread and start its VM, as `thread.new` does (`Host::new_thread`):
+    /// `begin_thread`, then `Action::Launch`. `on_fail` (given its id) says what to do if the
+    /// VM doesn't start. Returns its id.
+    fn begin_and_launch(
+        &mut self,
+        req: NewThread,
+        on_fail: impl FnOnce(&str) -> Option<OnFail>,
+    ) -> Result<String, String> {
+        let catalog = self.catalog()?;
+        let core = self.core().ok_or("no database")?;
+        let (thread, local) = flotilla_core::lifecycle::begin_thread(&core.store, &catalog, &req)
+            .map_err(|e| e.to_string())?;
+        let on_fail = on_fail(&thread.id);
         self.actions.spawn_with(
             Action::Launch {
-                thread: child.id.clone(),
+                thread: thread.id.clone(),
                 req: Box::new(req),
                 local,
             },
-            Some(on_fail),
+            on_fail,
             None,
         );
-        Ok(child.id)
+        Ok(thread.id)
+    }
+
+    /// The models, as last kept, else from boat.
+    fn catalog(&mut self) -> Result<Catalog, String> {
+        let core = self.core().ok_or("no database")?;
+        match core
+            .store
+            .kv_get("catalog")
+            .ok()
+            .flatten()
+            .and_then(|c| serde_json::from_str(&c).ok())
+        {
+            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string()),
+            None => core.catalog().map_err(|e| e.to_string()),
+        }
     }
 
     /// Once a child has answered what its parent asked (its turn for it over, however this
@@ -5873,6 +5936,127 @@ mod handing_off {
         let (title, id, _) = orch::parse_couldnt_start(&text).unwrap_or_else(|| panic!("{text}"));
         assert_eq!((title, id), ("Add tests", child.as_str()));
         assert!(orch::waiting_parents(&store, &orch::parents(&store)).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `asker`'s agent asked, in turn `turn`, for thread `id` of its own (in `project`, if
+    /// given), as the `new_thread` tool asks.
+    fn new_thread_asked(p: &mut Poller, asker: &str, turn: &str, id: &str, project: Option<&str>) {
+        let new = NewThread {
+            environment: "base".into(),
+            project_id: project.map(str::to_string),
+            provider: "claude-code".into(),
+            model: "haiku".into(),
+            effort: None,
+            fast: false,
+            title: Some("Docs".into()),
+            machine_type: Some("large".into()),
+            prompt: "Write the docs".into(),
+            attachments: Vec::new(),
+            wait_ready: false,
+            on_branch: None,
+            id: Some(id.into()),
+            parent: None,
+            branch_tag: None,
+        };
+        p.core()
+            .unwrap()
+            .server_agents()
+            .request(flotilla_core::server_agents::Requested {
+                thread_id: asker.into(),
+                request: orch::Request::NewThread {
+                    id: id.into(),
+                    thread: Box::new(new),
+                },
+                turn: turn.into(),
+                call: Some(format!("toolu_{id}")),
+                at: flotilla_core::util::now_ms(),
+            });
+    }
+
+    /// A thread of its own that can't even be written (its project removed meanwhile), or that
+    /// gets past the tool over the turn's limit: no thread, and the asker is told, once a turn,
+    /// in words for a thread.
+    #[test]
+    fn a_new_thread_that_cant_start_tells_the_asker() {
+        let (mut p, store, rx, dir) = poller("new-thread-refused");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let gone = "0b5c0f6e-0000-4000-8000-000000000010";
+        new_thread_asked(&mut p, "asker", "turn-1", gone, Some("removed"));
+        p.orchestrate();
+        assert!(store.thread(gone).unwrap().is_none());
+        assert_eq!(orch::started_by(&store, gone), None, "nothing left of it");
+        p.send_held();
+        let text = sent_to(&rx, "asker").expect("the asker wasn't told");
+        let (title, id, why) = orch::parse_couldnt_start(&text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!((title, id), ("Docs", gone));
+        assert!(why.contains("removed"), "{why}");
+        let ids: Vec<String> = (0..=orch::MAX_PER_TURN)
+            .map(|n| format!("0b5c0f6e-0000-4000-8000-{:012}", 100 + n))
+            .collect();
+        for id in &ids {
+            new_thread_asked(&mut p, "asker", "turn-2", id, None);
+        }
+        p.orchestrate();
+        let started = ids
+            .iter()
+            .filter(|id| store.thread(id).unwrap().is_some())
+            .count();
+        assert_eq!(started, orch::MAX_PER_TURN);
+        let over = ids.last().unwrap();
+        let outcome = orch::handled(&store, "asker", over).unwrap().unwrap();
+        assert!(
+            outcome.starts_with("refused: one turn can start at most"),
+            "{outcome}"
+        );
+        assert!(
+            orch::held(&store, "asker")
+                .iter()
+                .any(|k| k.text.contains(over.as_str())
+                    && k.text.contains("this thread didn't start")),
+            "{:?}",
+            orch::held(&store, "asker")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A thread an agent starts with `new_thread` is one of its own, as New thread starts it:
+    /// no parent, nobody waiting on it, a row of its own in the sidebar. When its VM doesn't
+    /// start (here, boat can't be reached), it shows why itself, and the thread that asked for
+    /// it isn't told.
+    #[test]
+    fn a_new_thread_is_its_own_and_tells_no_one() {
+        let (mut p, store, rx, dir) = poller("new-thread");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let id = "0b5c0f6e-0000-4000-8000-000000000007";
+        new_thread_asked(&mut p, "asker", "turn-1", id, None);
+        let added = p.orchestrate();
+        assert!(
+            added.threads.iter().any(|t| t == id) && added.sidebar,
+            "{added:?}"
+        );
+        let t = store.thread(id).unwrap().expect("no thread started");
+        assert_eq!(t.title, "Docs");
+        assert_eq!(orch::parent(&store, id), None);
+        assert!(!orch::parents(&store).contains_key(id));
+        assert_eq!(orch::awaiting(&store, id), None);
+        assert_eq!(orch::started_by(&store, id).as_deref(), Some("asker"));
+        assert_eq!(
+            orch::handled(&store, "asker", id).unwrap().as_deref(),
+            Some(id)
+        );
+        launched(&rx, id);
+        p.send_held();
+        assert_eq!(sent_to_within(&rx, "asker", Duration::from_secs(1)), None);
+        assert!(orch::held(&store, "asker").is_empty());
+        assert!(
+            store.start_error(id).unwrap().is_some(),
+            "its own row says why"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

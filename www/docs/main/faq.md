@@ -6,7 +6,7 @@ Short answers to common questions, and what to do about the messages you're most
 
 Flotilla itself is free and open source, under the MIT License. You pay for what runs:
 
-- **boat.dev** bills VM time, on a paid plan. Each thread is a VM, and so is each delegate an agent starts. Your plan includes a number of VM starts (waking a stopped VM is one); starts beyond them are *extra starts*, if you've turned those on in boat.dev.
+- **boat.dev** bills VM time, on a paid plan. Each thread is a VM, and so is each delegate or thread an agent starts. Your plan includes a number of VM starts (waking a stopped VM is one); starts beyond them are *extra starts*, if you've turned those on in boat.dev.
 - **Your Claude account**, the one the server signs in with, pays for the agents' tokens, as it would anyway. The **Agents** tab in [Usage](threads.md#usage-and-limits) shows what the last 30 days would cost at API prices.
 
 Idle VMs stop on their own, so a quiet thread uses no VM time. **Keep running** keeps a VM up, and billing, until you turn it off.

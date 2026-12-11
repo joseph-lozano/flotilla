@@ -200,6 +200,16 @@ those are for you.
 - The other agent sees only the task you write, so make it stand alone. Ask a delegated one to \
 commit and push its branch when you need its changes.
 
+## Starting a thread of its own
+
+`new_thread` starts a thread for the user as if they'd started it from the app: its own row in \
+their sidebar, its own VM and branch, and no parent. It isn't a hand-off: it never reports back \
+here, and `message` and `cancel` don't reach it. Use it only when the user asks for a separate \
+or standalone thread they'll follow themselves (\"start a new thread for X\"). For work whose \
+result you need, use `delegate`. Its `prompt` is all its agent sees, so make it stand alone. It \
+returns at once with the thread's id and title: tell the user you started it, by its title, and \
+read it later with `read_thread` if they ask.
+
 ## Asking the user
 
 When you need the user to choose or confirm something before you go on, ask with the `ask` \
