@@ -790,7 +790,7 @@ impl ServerAgents {
         if let Some(watched) = watched.clone() {
             let (boat, every) = (self.boat.clone(), self.renew_every);
             let (sandbox_id, turn) = (vm.sandbox_id.clone(), prompt_id.to_string());
-            let _ = std::thread::Builder::new()
+            let renewing = std::thread::Builder::new()
                 .name("flotilla-agent-auto-stop".into())
                 .spawn(move || {
                     auto_stop::keep_up(&boat, &sandbox_id, every, || {
@@ -798,6 +798,9 @@ impl ServerAgents {
                         c.running.as_ref().is_some_and(|r| r.prompt_id == turn)
                     })
                 });
+            if let Err(e) = renewing {
+                eprintln!("[server-agents] the VM's auto-stop won't be renewed this turn: {e}");
+            }
         }
         if let Some(watched) = watched {
             let _ = std::thread::Builder::new()
@@ -840,15 +843,23 @@ impl ServerAgents {
         let this = self.clone();
         let conv_id = c.id.clone();
         let prompt_id = prompt_id.to_string();
-        std::thread::Builder::new()
+        let kept = token.clone();
+        let followed = std::thread::Builder::new()
             .name("flotilla-agent".into())
             .spawn(move || {
                 this.follow(&conv_id, &prompt_id, stdout, child, errors);
                 if let Ok(e) = this.endpoint() {
                     e.close(&token);
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            });
+        // Not followed, it would never end: stop it, so nothing keeps its VM up for it.
+        if let Err(e) = followed {
+            if let Some(r) = c.running.take() {
+                let _ = r.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+            }
+            endpoint.close(&kept);
+            return Err(e.to_string());
+        }
         Ok(())
     }
 

@@ -7,8 +7,10 @@
 //!
 //! So while a turn runs, the server renews the VM's auto-stop every [`RENEW_EVERY`]: it sets
 //! the auto-stop the VM already has again, which boat counts from now. The renewal changes no
-//! setting (the sync sees nothing to set back), never shortens a deadline, and leaves a VM with
-//! no auto-stop (Keep running) alone. If the server quits mid-turn the renewals stop with it,
+//! setting (and the sync leaves a VM with a turn running alone), never shortens a deadline,
+//! and leaves a VM with no auto-stop (Keep running) alone. It reads the auto-stop, then sets
+//! it: a Keep running switched on in between is set back until the turn ends, whose
+//! `after_turn` sets it again. If the server quits mid-turn the renewals stop with it,
 //! and the VM stops one auto-stop after the last: it's never left up for good.
 
 use crate::boat::{BoatClient, Sandbox, Ttl};
@@ -21,14 +23,23 @@ pub const RENEW_EVERY: Duration = Duration::from_secs(120);
 /// How soon a renewal that failed is tried again.
 pub const RETRY_EVERY: Duration = Duration::from_secs(20);
 
-/// Push a VM's auto-stop deadline out by its own auto-stop, counted from now. `None` when
-/// there's nothing to push: the VM has no auto-stop, or isn't up.
-pub fn renew(boat: &BoatClient, sandbox_id: &str) -> Result<Option<Sandbox>, BoatError> {
-    let sb = boat.get_sandbox(sandbox_id)?;
+/// Push a VM's auto-stop deadline out by its own auto-stop, counted from now, if its turn
+/// still runs (`running`, asked again just before the change: a turn that ended meanwhile has
+/// had its auto-stop set by `after_turn`, not to be undone). `None` when there's nothing to
+/// push: the VM has no auto-stop, isn't up, or is gone, or the turn is over.
+pub fn renew(
+    boat: &BoatClient,
+    sandbox_id: &str,
+    running: impl Fn() -> bool,
+) -> Result<Option<Sandbox>, BoatError> {
+    let sb = match boat.get_sandbox(sandbox_id) {
+        Err(e) if e.status() == Some(404) => return Ok(None),
+        r => r?,
+    };
     let Some(ttl) = sb.ttl_seconds.and_then(|s| u32::try_from(s).ok()) else {
         return Ok(None);
     };
-    if !sb.is_up() {
+    if !sb.is_up() || !running() {
         return Ok(None);
     }
     boat.update_sandbox(sandbox_id, Ttl::Seconds(ttl), None)
@@ -36,17 +47,28 @@ pub fn renew(boat: &BoatClient, sandbox_id: &str) -> Result<Option<Sandbox>, Boa
 }
 
 /// Renew a VM's auto-stop at once, then every `every`, for as long as `running` says its turn
-/// runs. A renewal that fails is tried again sooner ([`RETRY_EVERY`]).
+/// runs. A renewal that fails is tried again sooner ([`RETRY_EVERY`]); a failure is logged once,
+/// not again until it changes.
 pub fn keep_up(boat: &BoatClient, sandbox_id: &str, every: Duration, running: impl Fn() -> bool) {
     let tick = Duration::from_millis(500).min(every);
     let mut next = Instant::now();
+    let mut said = None;
     while running() {
         if Instant::now() >= next {
             next = Instant::now()
-                + match renew(boat, sandbox_id) {
-                    Ok(_) => every,
+                + match renew(boat, sandbox_id, &running) {
+                    Ok(_) => {
+                        said = None;
+                        every
+                    }
                     Err(e) => {
-                        eprintln!("[server-agents] couldn't renew {sandbox_id}'s auto-stop: {e}");
+                        let e = e.to_string();
+                        if said.as_ref() != Some(&e) {
+                            eprintln!(
+                                "[server-agents] couldn't renew {sandbox_id}'s auto-stop: {e}"
+                            );
+                            said = Some(e);
+                        }
                         RETRY_EVERY.min(every)
                     }
                 };

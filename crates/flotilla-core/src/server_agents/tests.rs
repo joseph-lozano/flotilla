@@ -690,7 +690,8 @@ fn quiet_tool_calls_have_time_to_finish() {
 }
 
 /// A stand-in for boat with one VM, `bx_1`, up with the auto-stop `ttl` (`null`: none): it
-/// runs every command, answers for the VM, and sets its auto-stop as asked. Each request is
+/// runs every command, answers for the VM, and sets its auto-stop as asked. Any other VM is
+/// gone. Each request is
 /// logged: its method and path, and a PATCH's body.
 fn boat_with_a_vm(ttl: Value) -> (String, Arc<Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -729,6 +730,7 @@ fn boat_with_a_vm(ttl: Value) -> (String, Arc<Mutex<Vec<String>>>) {
                     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
                     let mut parts = line.split(' ');
                     let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    let mut status = "200 OK";
                     let out = if path == "/sandboxes/bx_1" {
                         let mut t = ttl.lock().unwrap();
                         if method == "PATCH" {
@@ -738,13 +740,17 @@ fn boat_with_a_vm(ttl: Value) -> (String, Arc<Mutex<Vec<String>>>) {
                             seen.lock().unwrap().push(format!("{method} {path}"));
                         }
                         json!({"sandbox": {"id": "bx_1", "state": "idle", "ttlSeconds": *t}})
+                    } else if !path.contains("/commands") {
+                        seen.lock().unwrap().push(format!("{method} {path}"));
+                        status = "404 Not Found";
+                        json!({"ok": false, "status": 404, "code": "not_found", "message": "Sandbox not found"})
                     } else {
                         json!({"exitCode": 0, "stdout": "", "stderr": ""})
                     }
                     .to_string();
                     let _ = write!(
                         w,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
                         out.len()
                     );
                 }
@@ -820,16 +826,34 @@ fn a_turn_keeps_its_vm_up_until_it_ends() {
 fn a_renewal_keeps_the_vms_own_auto_stop() {
     let (url, log) = boat_with_a_vm(Value::Null);
     let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
-    assert!(auto_stop::renew(&boat, "bx_1").unwrap().is_none());
+    assert!(auto_stop::renew(&boat, "bx_1", || true).unwrap().is_none());
     assert_eq!(*log.lock().unwrap(), ["GET /sandboxes/bx_1"]);
 
     // One the agent gave two hours keeps them, counted from now.
     let (url, log) = boat_with_a_vm(json!(7200));
     let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
-    let sb = auto_stop::renew(&boat, "bx_1").unwrap().unwrap();
+    let sb = auto_stop::renew(&boat, "bx_1", || true).unwrap().unwrap();
     assert_eq!(sb.ttl_seconds, Some(7200));
     assert_eq!(
         patches(&log),
         [r#"PATCH /sandboxes/bx_1 {"ttlSeconds":7200}"#]
+    );
+}
+
+/// A turn that ended between reading the auto-stop and setting it leaves it alone (its end
+/// set it), and a VM that's gone has nothing to renew: neither is an error.
+#[test]
+fn nothing_to_renew_once_the_turn_is_over_or_the_vm_is_gone() {
+    let (url, log) = boat_with_a_vm(json!(7200));
+    let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
+    assert!(auto_stop::renew(&boat, "bx_1", || false).unwrap().is_none());
+    assert!(
+        auto_stop::renew(&boat, "bx_gone", || true)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["GET /sandboxes/bx_1", "GET /sandboxes/bx_gone"]
     );
 }
