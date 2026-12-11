@@ -27,7 +27,7 @@ Setup keeps a ready copy of the project for new threads to start from. It runs:
 
 It also runs as each thread starts, after the thread's branch is checked out: first the project's scripts, then `.agents/setup`. Mark a script **From scratch only** to run it only when setup starts from a fresh clone, not on updates.
 
-Your first message waits for setup for up to 15 seconds. If setup is still running then, the message goes to the agent anyway, and setup carries on in the VM. The thread's header shows **Setup still running**, then **Setup finished** or where setup failed. The agent is told that setup is still running, where its output is, and how to wait for it before installing or building anything. A setup that's quick when nothing has changed starts each thread as before, and a slow one doesn't hold up your message.
+Your first message waits for setup for up to 15 seconds. If setup is still running then, the message goes to the agent anyway, and setup carries on in the VM. The thread's header shows **Setup still running**, then **Setup finished** or where setup failed. The agent is told that setup is still running, where its output is, and how to wait for it before installing or building anything. Setup as a thread starts needs `flock` in the VM (util-linux, in every Debian and Ubuntu image): without it, the thread starts with a setup failure that says so. A setup that's quick when nothing has changed starts each thread as before, and a slow one doesn't hold up your message.
 
 A script has 45 minutes, and `.agents/setup` has 20. If setup fails or times out as a thread starts, the thread starts anyway: its header says where setup failed, with **Show output**.
 
