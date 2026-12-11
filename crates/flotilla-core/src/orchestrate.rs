@@ -311,8 +311,6 @@ pub fn user_wrote(store: &Store, thread: &str) -> Result<()> {
     store.kv_delete(&budget_key(&root))
 }
 
-// ---- Threads of their own (`new_thread`) ----
-
 /// Why a thread of its own didn't start: past the turn's limit, or the budget's.
 fn thread_turn_why() -> String {
     format!(
@@ -355,7 +353,6 @@ pub fn forget_started_by(store: &Store, thread: &str) -> Result<()> {
 fn budget_root(store: &Store, thread: &str) -> String {
     let parents = parents(store);
     let mut at = root(&parents, thread);
-    // A loop (never made, but kv is only text) stops somewhere.
     for _ in 0..32 {
         match started_by(store, &at) {
             Some(by) => at = root(&parents, &by),
@@ -843,7 +840,6 @@ mod tests {
         for t in ["p", "c", "n1", "n2", "other"] {
             store.insert_thread(&thread(t, ThreadState::Idle)).unwrap();
         }
-        // p ← c (a hand-off); c started n1 with new_thread, and n1 started n2.
         set_parent(&store, "c", "p").unwrap();
         set_started_by(&store, "n1", "c").unwrap();
         set_started_by(&store, "n2", "n1").unwrap();
@@ -855,7 +851,6 @@ mod tests {
                 "{n}"
             );
         }
-        // One budget for the chain: none of them may start more.
         for t in ["p", "c", "n1", "n2"] {
             let why = thread_room(&store, t, "next").unwrap_err();
             assert!(
@@ -869,7 +864,6 @@ mod tests {
             "{over:?}"
         );
         assert_eq!(thread_room(&store, "other", "next"), Ok(()));
-        // The user writes in n1: it's theirs now, with a budget of its own (and n2's with it).
         user_wrote(&store, "n1").unwrap();
         assert_eq!(started_by(&store, "n1"), None);
         assert_eq!(thread_room(&store, "n2", "next"), Ok(()));
@@ -877,7 +871,6 @@ mod tests {
             thread_room(&store, "p", "next").is_err(),
             "p's own is still spent"
         );
-        // A loop of starters still ends.
         set_started_by(&store, "n1", "n2").unwrap();
         let _ = thread_room(&store, "n1", "next");
     }

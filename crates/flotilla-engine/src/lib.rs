@@ -1389,7 +1389,6 @@ impl Poller {
                     });
                 Some(Start::Message { wakes: !up })
             }
-            // Counted as it's carried out, below: it starts nothing under this thread.
             Request::Cancel { .. } | Request::Ask { .. } | Request::NewThread { .. } => None,
         };
         let own = |to: &str| {
@@ -1495,8 +1494,6 @@ impl Poller {
             Request::NewThread { id, thread } => {
                 let title = new_title(&thread);
                 let project = thread.project_id.clone();
-                // Toward this turn and its tree's budget, as a hand-off is. (The tool checked
-                // first, so this refuses only what got past it at once.)
                 if let Err(refused) = orch::thread_start(store, parent, batch) {
                     if refused.tell {
                         self.tell(parent, orch::couldnt_start_text(&title, &id, &refused.why));
@@ -5996,7 +5993,6 @@ mod handing_off {
         let (title, id, why) = orch::parse_couldnt_start(&text).unwrap_or_else(|| panic!("{text}"));
         assert_eq!((title, id), ("Docs", gone));
         assert!(why.contains("removed"), "{why}");
-        // One turn's limit: the request over it starts nothing, and is told.
         let ids: Vec<String> = (0..=orch::MAX_PER_TURN)
             .map(|n| format!("0b5c0f6e-0000-4000-8000-{:012}", 100 + n))
             .collect();
@@ -6048,7 +6044,6 @@ mod handing_off {
         assert_eq!(orch::parent(&store, id), None);
         assert!(!orch::parents(&store).contains_key(id));
         assert_eq!(orch::awaiting(&store, id), None);
-        // Only whose budget its own starts count toward, until the user writes in it.
         assert_eq!(orch::started_by(&store, id).as_deref(), Some("asker"));
         assert_eq!(
             orch::handled(&store, "asker", id).unwrap().as_deref(),

@@ -491,11 +491,8 @@ impl Tools {
             .thread(&vm.thread_id)
             .map_err(|e| format!("Couldn't start it: {e}"))?
             .ok_or("Couldn't start it: this thread is gone")?;
-        // Within what one turn, and the user's threads since they wrote, may start: checked
-        // here, counting nothing, so a refusal comes now rather than after "Started".
         crate::orchestrate::thread_room(&store, &vm.thread_id, turn)?;
         let catalog = self.catalog(&store)?;
-        // The agent: yours, or one that runs on this server, by any of its names.
         let offered = match named("agent") {
             Some(a) => catalog
                 .providers
@@ -524,8 +521,6 @@ impl Tools {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        // The model: the one named, else yours on your agent, else the agent's default; each
-        // one the agent still offers.
         let model = match named("model") {
             Some(m) => pick::pick_model(&catalog, Some(&offered.key), m)
                 .map(|(_, m)| m)
@@ -556,8 +551,6 @@ impl Tools {
                 .ok_or_else(|| format!("{} has no models", offered.key))?,
         };
         let yours = offered.key == me.provider && model.id == me.model;
-        // The effort: the one named, else yours on your model if it still takes it, else the
-        // model's own.
         let effort = match named("effort") {
             Some(e) => pick::pick_effort(model, Some(e))?,
             None if yours => me
@@ -568,7 +561,6 @@ impl Tools {
         };
         let fast = yours && me.fast && model.fast_mode;
         let model = model.id.clone();
-        // The project: this thread's, another, or none (a blank VM).
         let project = match named("project") {
             None => match &me.repo_project_id {
                 Some(id) => Some(store.project(id).ok().flatten().ok_or(
@@ -590,7 +582,6 @@ impl Tools {
         };
         let environment = match (&project, &me.repo_project_id, &me.environment_name) {
             (Some(p), _, _) => p.environment_name.clone(),
-            // A blank VM like this one's.
             (None, None, Some(e)) => e.clone(),
             (None, _, _) => store
                 .environments()
@@ -612,7 +603,6 @@ impl Tools {
             .map(str::to_string);
         let title = named("title").map(crate::util::one_line);
         let id = uuid::Uuid::new_v4().to_string();
-        // What starting it checks again (`begin_thread`), checked now.
         catalog
             .validate(&offered.key, &model, effort.as_deref(), fast)
             .map_err(|e| format!("Couldn't start it: {e}"))?;

@@ -788,8 +788,6 @@ fn new_thread_starts_a_thread_with_no_parent() {
     assert!(said.contains("never reports back here"), "{said}");
     assert!(said.contains(&format!("read_thread {id}")), "{said}");
 
-    // Written as the engine writes it (as New thread does): a thread of its own, in the
-    // sidebar with no parent, waited on by nobody.
     let catalog = tools_catalog(&store);
     let (t, _) = crate::lifecycle::begin_thread(&store, &catalog, thread).unwrap();
     assert_eq!(t.id, *id);
@@ -799,7 +797,6 @@ fn new_thread_starts_a_thread_with_no_parent() {
     assert!(!orch::parents(&store).contains_key(id));
     assert_eq!(orch::awaiting(&store, id), None);
 
-    // What it names: no project, another model and effort, a size and a title.
     let (said, err) = call(
         &tools,
         &s,
@@ -836,7 +833,6 @@ fn new_thread_starts_a_thread_with_no_parent() {
         )
     );
     assert!(said.contains("\"Spike\" (no project, a blank VM"), "{said}");
-    // Another project, by its repo's name.
     let (said, err) = call(
         &tools,
         &s,
@@ -861,12 +857,10 @@ fn tools_catalog(store: &crate::store::Store) -> crate::catalog::Catalog {
 fn new_thread_defaults_hold_now() {
     let (_dir, a, tools) = with_tools();
     let store = a_project_thread(&a);
-    // A blank VM, in this one's environment.
     store.insert_thread(&on_server("blank", None)).unwrap();
     let (t, said) = new_thread_of(&tools, &a, &session_for("blank"), json!({"prompt": "Go"}));
     assert_eq!((t.project_id, t.environment.as_str()), (None, "base"));
     assert!(said.contains("no project, a blank VM"), "{said}");
-    // The agent by another of its names.
     for name in ["claude", "Claude-Code"] {
         let (t, _) = new_thread_of(
             &tools,
@@ -879,7 +873,6 @@ fn new_thread_defaults_hold_now() {
             ("claude-code", "opus-5-5")
         );
     }
-    // This thread's model without effort or fast mode: neither carried over.
     let mut plain = on_server("plain", Some("p1"));
     plain.model = "haiku".into();
     store.insert_thread(&plain).unwrap();
@@ -923,8 +916,6 @@ fn a_new_thread_that_doesnt_hold_is_refused_at_once() {
         let (said, err) = call(&tools, &s, "new_thread", args.clone(), "toolu_1");
         assert!(err && said.contains(why), "{args}: {said}");
     }
-    // What this thread would pass on that no longer holds: its model retired, its project
-    // removed, its environment gone.
     let mut retired = on_server("retired", Some("p1"));
     retired.model = "claude-opus-3".into();
     let removed = on_server("removed", Some("gone"));
@@ -951,7 +942,6 @@ fn a_new_thread_that_doesnt_hold_is_refused_at_once() {
         );
         assert!(err && said.contains(why), "{}: {said}", t.id);
     }
-    // Past what one turn may start: refused now, not after saying it started.
     for _ in 0..crate::orchestrate::MAX_PER_TURN {
         let _ = crate::orchestrate::this_turn(&store, "t1", &s.turn);
     }
