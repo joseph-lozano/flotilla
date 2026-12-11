@@ -187,7 +187,6 @@ impl GhStatus {
             GhStatus::NotFound => "gh not found. Install it (https://cli.github.com), run “gh auth login”, then Check again.".into(),
             GhStatus::TooOld { version } => format!("Flotilla needs gh {}.{} or newer (found {version}). Update gh, then Check again.", MIN_GH.0, MIN_GH.1),
             GhStatus::NotSignedIn { .. } => format!("gh isn't signed in to {HOST}. Run “gh auth login --hostname {HOST}”, then Check again."),
-            // Without gh, `version` is the variable the token came from.
             GhStatus::SignedIn { login, version, .. } if version.starts_with(|c: char| c.is_ascii_alphabetic()) => format!("Signed in as {login} ({version})"),
             GhStatus::SignedIn { login, version, .. } => format!("Signed in as {login} (gh {version})"),
             GhStatus::Failed(e) => format!("gh didn't answer as expected ({e}). Run “gh auth status” to see why."),

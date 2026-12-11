@@ -20,7 +20,6 @@ struct ThreadsScreen: View {
         }
         .sheet(isPresented: $showUsage) { UsageSheet() }
         .sheet(isPresented: $showLimits) { UsageSheet(tab: .agents) }
-        // A thread came: a refused start's words don't wait for the next time there's none.
         .onChange(of: model.startsHere) { _, here in if !here { model.startHere = nil } }
     }
 
@@ -31,7 +30,6 @@ struct ThreadsScreen: View {
             if model.settings?.stopsThreads == true {
                 SetupScreen()
             } else {
-                // A refused start comes back here, with what was written and why.
                 NewThreadSheet(start: model.startHere ?? NewThreadStart(project: model.lastProject)) { AnyView(bottomBar($0)) }
                     .id(model.startHere?.id)
             }
@@ -77,7 +75,6 @@ struct ThreadsScreen: View {
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 16))
             }
-            // A query with no words (a lone quote) is no query: the plain list, as on the desktop.
             if searching {
                 searchResults
             } else {
@@ -112,7 +109,6 @@ struct ThreadsScreen: View {
             }
         }
         .listStyle(.plain)
-        // The mockup's groups follow on closely: no extra gap above each heading.
         .listSectionSpacing(0)
         .scrollContentBackground(.hidden)
         .background(Palette.background)
@@ -124,7 +120,6 @@ struct ThreadsScreen: View {
         .searchable(text: $query, prompt: "Threads and messages")
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
-        // As typing pauses, the server is asked for the messages; titles are matched here.
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard Search.findsMessages(q) else {
@@ -147,7 +142,6 @@ struct ThreadsScreen: View {
                     ArchivedBanner(notice: notice) { model.undoArchive() }
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
-                // Searching: the results, not New thread, above the field.
                 if !searching { bottomBar(newThreadButton) }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: model.archived)
@@ -193,7 +187,6 @@ struct ThreadsScreen: View {
     private func subject(_ row: ThreadSummary) -> Search.Subject {
         let project = row.thread.repoProjectID.flatMap { p in model.sidebar?.projects.first { $0.id == p } }.map { "\($0.owner)/\($0.repo)" }
         let prs = row.pr.map { pr in [Search.PrRef(number: pr.number, title: pr.title, references: [pr.url] + (project.map { ["\($0)#\(pr.number)"] } ?? []))] } ?? []
-        // What you last wrote, else when it began.
         let activity = row.promptedMs ?? Format.ms(row.thread.createdAt)
         return Search.Subject(id: row.id, title: row.thread.title, branch: row.thread.branch, project: project, prs: prs, activity: activity, opens: row.opens)
     }
@@ -366,14 +359,11 @@ struct ThreadsScreen: View {
     /// The usage and agent limits, then `trailing`: New thread, or New thread's Start when it's
     /// in the list's place.
     private func bottomBar(_ trailing: some View) -> some View {
-        // At an accessibility type size the counts take a row of their own over New thread:
-        // beside it they'd be crushed to a letter a line.
         let stacked = typeSize.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout())
         return layout {
             HStack(spacing: 8) {
                 if model.sidebar?.usage != nil {
-                    // The counts and their info button: either opens the usage in full.
                     Button {
                         showUsage = true
                     } label: {
@@ -397,11 +387,8 @@ struct ThreadsScreen: View {
             }
             if !stacked { Spacer() }
             trailing
-                // Its size first: the counts and the agent readout give way.
                 .layoutPriority(1)
         }
-        // The whole width, stacked too: else its ground covers only the stack, the rows showing
-        // on either side.
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18)
         .padding(.top, 12)
@@ -421,7 +408,6 @@ struct ThreadsScreen: View {
                 .foregroundStyle(Palette.onPrimary)
                 .padding(.leading, 16)
                 .padding(.trailing, 20)
-                // Taller with the text: a fixed height let it spill onto the search field.
                 .frame(minHeight: 48)
                 .background(Capsule().fill(Palette.primary))
         }
@@ -571,7 +557,6 @@ struct HitRow: View {
                     .font(Typeface.meta)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                // There's no find in a thread yet: how many of its messages match.
                 if hit.hits > 1 { Text("\(hit.hits) matches").font(.footnote).foregroundStyle(Palette.dim).fixedSize() }
             }
             .padding(.leading, 22)
@@ -616,7 +601,6 @@ struct Groups {
         let present = Set(s.threads.map(\.id)).subtracting(hiding)
         let waiting = Set(s.waiting)
         for row in s.threads where !hiding.contains(row.id) {
-            // A thread handed its task by another lives in that one's card.
             if let parent = s.parents[row.id], present.contains(parent) { continue }
             switch row.activity {
             case .unread: unread.append(row)
@@ -650,7 +634,6 @@ struct ThreadRow: View {
                 Text(row.thread.title.isEmpty ? "New thread" : row.thread.title)
                     .font(Typeface.rowTitle)
                     .foregroundStyle(row.activity == .expired ? Palette.dim : Palette.text)
-                    // Large text: room for more than its first words.
                     .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                 Spacer(minLength: 6)
                 if working, let start = row.turnStartedMs {
@@ -672,8 +655,6 @@ struct ThreadRow: View {
                 ProviderLogo(provider: row.thread.provider, size: 13)
                     .opacity(row.activity == .expired ? 0.5 : 1)
                 if let repo {
-                    // Its project, and its model: threads started together on several models
-                    // differ only by that.
                     Text(repo).lineLimit(1)
                     Text("·").opacity(0.5)
                     Text(Format.modelName(provider: row.thread.provider, model: row.thread.model, catalog: catalog))
@@ -751,4 +732,3 @@ struct ThreadRow: View {
         return parts.joined(separator: ". ")
     }
 }
-

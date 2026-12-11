@@ -149,7 +149,6 @@ impl UsageCost {
         self.cache_write += o.cache_write;
         self.output += o.output;
         self.other += o.other;
-        // Unknown in a part is unknown in the whole.
         self.premium = self.premium.zip(o.premium).map(|(a, b)| a + b);
         self.saved += o.saved;
     }

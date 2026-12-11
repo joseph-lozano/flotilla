@@ -112,7 +112,6 @@ mod tests {
                 STEP_FINISH
             ]
         );
-        // A run as `flotilla_core::setup::new_run` starts it.
         let mut run = SetupRun {
             id: "r1".into(),
             project_id: "p".into(),

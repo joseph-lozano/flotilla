@@ -42,11 +42,9 @@ final class AgentUsageUITests: FlotillaUITestCase {
         XCTAssertTrue(app.staticTexts["claude-opus-5-5 by day"].waitForExistence(timeout: 5), "its trend")
         sleep(1)
         shot("72-usage-agents-model")
-        // A model with no known price: its tokens, no cost.
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'big-pickle'")).firstMatch.exists)
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)
-        // The agent limits beside the counts open the same sheet, on Agents.
         let gauge = app.buttons["agentLimits"]
         XCTAssertTrue(gauge.waitForExistence(timeout: 10))
         gauge.tap()

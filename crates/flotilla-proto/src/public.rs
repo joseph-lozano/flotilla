@@ -89,7 +89,6 @@ pub fn time_left(ms: i64) -> String {
         ..=0 => "ending".into(),
         1..MIN => "less than a minute left".into(),
         MIN..HOUR => format!("{} min left", up(MIN)),
-        // Up to two days in hours ("47 h left"), so a day's link counts down by the hour.
         HOUR..=TWO_DAYS => format!("{} h left", up(HOUR).min(48)),
         _ => match up(DAY) {
             1 => "1 day left".into(),

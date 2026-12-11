@@ -13,7 +13,6 @@ final class PolishUITests: FlotillaUITestCase {
 
     /// Clear a field and type into it.
     func replace(_ field: XCUIElement, with text: String) {
-        // The caret at the end, then back over all of it.
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         let had = (field.value as? String)?.count ?? 0
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: had + 4) + text)
@@ -36,8 +35,6 @@ final class PolishUITests: FlotillaUITestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 5), "\(label) in the menu")
         return item
     }
-
-    // MARK: The phone's name
 
     /// Pairing asks what to call the phone ("iPhone", as iOS tells apps, to start with); the
     /// server lists it so, and Settings → Clients renames it.
@@ -73,8 +70,6 @@ final class PolishUITests: FlotillaUITestCase {
         shot("75-client-renamed")
     }
 
-    // MARK: Long-press menus
-
     /// A thread's row: read or unread, archive, rename, its pull request, delete.
     func test41ThreadRowMenu() {
         launch()
@@ -91,12 +86,9 @@ final class PolishUITests: FlotillaUITestCase {
         sleep(1)
         shot("77-rename-thread")
         app.alerts.buttons["Rename"].firstMatch.tap()
-        // An offline server can't rename (boat has the name too): it says so at once, and the
-        // title stays.
         refusedOffline("Couldn't rename the thread", shot: "78-rename-refused-offline")
         XCTAssertTrue(row.label.contains("Spawn two"), row.label)
 
-        // Delete asks first; offline, it's refused, and the row comes back.
         let doomed = any("thread-\(DevDB.uname)")
         doomed.press(forDuration: 1.0)
         menuItem("Delete…").tap()
@@ -190,8 +182,6 @@ final class PolishUITests: FlotillaUITestCase {
         shot("96-threads")
     }
 
-    // MARK: Live (a real engine: `FLOTILLA_DEV=1 flotilla serve`, one VM)
-
     /// Pair with the live server, start a thread on Claude Code's Haiku, rename it from its
     /// ⋯, then delete it from its row: the VM goes with it.
     func test48LiveRenameAndDelete() throws {
@@ -215,7 +205,6 @@ final class PolishUITests: FlotillaUITestCase {
         }
         app.buttons["startThread"].tap()
         XCTAssertTrue(any("composer").waitForExistence(timeout: 15), "the thread opens at once")
-        // Its ⋯ comes once the server has written it.
         let menu = app.buttons["threadMenu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 90), "the thread, written")
         let plum = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'PLUM'")).firstMatch
@@ -240,20 +229,16 @@ final class PolishUITests: FlotillaUITestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertFalse(row.exists, "gone from the list at once")
-        // boat deletes the VM; the server answers; nothing comes back.
         sleep(30)
         XCTAssertFalse(row.exists, "still gone")
         XCTAssertFalse(app.alerts.firstMatch.exists, "no Couldn't delete")
         shot("99-live-deleted")
     }
 
-    // MARK: The icon
-
     /// The home screen's Dark and Tinted icons (Edit → Customize), then back to Default.
     func test46IconStyles() {
         XCUIDevice.shared.press(.home)
         sleep(1)
-        // The page with Flotilla on it.
         if !springboard.icons["Flotilla"].isHittable { springboard.swipeLeft() }
         sleep(1)
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 1.5)
@@ -280,8 +265,6 @@ final class PolishUITests: FlotillaUITestCase {
         sleep(1)
         XCUIDevice.shared.press(.home)
     }
-
-    // MARK: Jump to latest
 
     func test44JumpToLatest() {
         launch()

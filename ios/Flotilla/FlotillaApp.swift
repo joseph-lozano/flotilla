@@ -42,7 +42,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
-        // No network, or no aps-environment.
         #if DEBUG
         phone.model.noPushToken()
         #endif
@@ -124,7 +123,6 @@ private struct Screens: View {
                     }
                 }) { SettingsScreen() }
                 .sheet(item: $model.newThread) { start in
-                    // A check threads need failing: the setup, where New thread would be.
                     if model.settings?.stopsThreads == true {
                         NavigationStack {
                             SetupScreen().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.newThread = nil } } }
@@ -142,8 +140,6 @@ private struct Screens: View {
                 }
             }
         }
-        // Only what means something: a message or start that didn't go (and, above, a pairing
-        // that did).
         .sensoryFeedback(.error, trigger: model.sendFailures)
     }
 }
@@ -156,7 +152,6 @@ private struct KeychainProbe: View {
 
     var body: some View {
         if ProcessInfo.processInfo.arguments.contains("-FlotillaKeychain") {
-            // Read again with each model (a pairing, a forget).
             let _ = phone.model
             let ids = Keychain.servers()
             Color.clear

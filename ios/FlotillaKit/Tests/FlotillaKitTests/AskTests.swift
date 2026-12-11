@@ -27,7 +27,6 @@ import Testing
         let answered = try message(status: "answered", answers: #"[["beta.txt"],["lint","test"]]"#)
         #expect(answered.askState == .answered && answered.askAnswers == [["beta.txt"], ["lint", "test"]])
         #expect(try message(status: "passed").askState == .passed)
-        // Not an ask, or questions that don't read: none.
         #expect(Message(seq: 2, kind: "text", text: "hi").askQuestions.isEmpty)
     }
 

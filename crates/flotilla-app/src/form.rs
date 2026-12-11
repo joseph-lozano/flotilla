@@ -28,7 +28,6 @@ pub fn open(
             false
         })
     });
-    // After: opening it focused the dialog itself.
     if let Some(first) = first {
         #[cfg(feature = "snapshot")]
         FIRST.with(|f| *f.borrow_mut() = Some(first.focus_handle(cx)));

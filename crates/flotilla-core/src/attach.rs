@@ -125,14 +125,12 @@ mod tests {
         );
         assert!(crate::blobs::valid_id(&up[0].blob));
         assert_eq!(check_uploaded(&up, &blobs), Ok(()));
-        // The file changing or going afterwards doesn't matter: the copy is sent.
         std::fs::remove_file(&p).unwrap();
         let got = load(&up, &blobs).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].filename, "Shot 1.PNG");
         assert_eq!(got[0].mime_type, "image/png");
         assert_eq!(got[0].base64_data, "iVBORw0K");
-        // Uploaded, and no longer on this client: sent again as it was.
         assert_eq!(upload(&up, |_| Err("no".into())).unwrap(), up);
         let mut elsewhere = up[0].clone();
         elsewhere.path = PathBuf::new();
@@ -140,19 +138,16 @@ mod tests {
             upload(std::slice::from_ref(&elsewhere), |_| Err("no".into())).unwrap(),
             vec![elsewhere]
         );
-        // Gone from the client before it was uploaded.
         assert!(
             upload(&[f], put)
                 .unwrap_err()
                 .starts_with("Couldn't read Shot 1.PNG")
         );
-        // Still here: read again (what's there now is what goes, and its upload is fresh).
         std::fs::write(&p, b"\x89PNG!").unwrap();
         let again = upload(&up, put).unwrap();
         assert_eq!(again[0].size, 5);
         assert_ne!(again[0].blob, up[0].blob);
         std::fs::remove_file(&p).unwrap();
-        // Not uploaded, a name that's a path, or a copy that expired: refused.
         let mut bad = up[0].clone();
         bad.blob = "/etc/passwd".into();
         assert_eq!(

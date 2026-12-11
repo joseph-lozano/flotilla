@@ -18,7 +18,6 @@ pub const PATH: &str = "docs/protocol/schema.json";
 /// The whole protocol as one JSON Schema document.
 pub fn document() -> Value {
     let mut generator = SchemaSettings::draft07().into_generator();
-    // Each root is named, so each lands in `definitions` for the AsyncAPI document to point at.
     let roots = [
         generator.subschema_for::<Up>(),
         generator.subschema_for::<Down>(),

@@ -19,7 +19,6 @@ import Testing
         #expect(u.hours.count == 2 && u.readMs == 1_793_540_000_000 && u.pricesMs == nil)
         #expect(u.hours[0].speed == .fast && u.hours[0].tokens.total == 20_500 && u.hours[0].cost?.total == 2.375)
         #expect(u.hours[1].cost == nil && u.hours[1].requests == 2)
-        // An older server's view that doesn't say: empty, not a failure.
         #expect(try AgentUsage(json: JSON(parsing: "{}")).hours.isEmpty)
         #expect(ViewKey(fields: ["view": "agent_usage"]) == .agentUsage)
         #expect(ViewKey.clients < .agentUsage)

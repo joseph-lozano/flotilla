@@ -274,7 +274,6 @@ impl Follow {
             self.print(line);
             return;
         };
-        // A script's last line without its newline: the mark follows it.
         self.print(&line[..at]);
         let words: Vec<&str> = line[at + MARK.len()..].split_whitespace().collect();
         match words.as_slice() {
@@ -317,15 +316,12 @@ impl Follow {
         let before = self.output.len();
         agents::read_past(&mut self.out_at, &mut self.err_at, st);
         self.absorb(&st.stdout, !st.running, &mut look);
-        // The chain's own errors (scripts' stderr is in their stdout).
         if !st.stderr.is_empty() {
             self.print(&st.stderr);
         }
         if look.end.is_none() && !st.running && st.exit_code == Some(0) {
-            // Its last end mark got lost: the chain exits non-zero on every failure.
             look.end = Some(Ok(()));
         } else if look.end.is_none() && !st.running {
-            // It ended without saying how the script it was at did: stopped, or out of memory.
             let why = if st.oom_killed {
                 "\n(It ran out of memory.)"
             } else {
@@ -357,8 +353,6 @@ impl Follow {
                 self.fold(&st)
             }
             Err(e) => {
-                // The VM stopped (the user stopped or archived the thread, or it was deleted):
-                // nothing more will run.
                 let gone = match boat.get_sandbox(&self.sandbox) {
                     Ok(sb) => !sb.is_up(),
                     Err(e) => e.status() == Some(404),
@@ -592,7 +586,6 @@ pub fn follow_in_background(
         Ok(s) => s,
         Err(e) => return give_up(&follow, &e.to_string()),
     };
-    // Kept to say so if the thread can't be had: `follow` goes into it.
     let stand_in = follow.clone();
     let (boat2, thread, notify2) = (boat.clone(), thread_id.to_string(), notify.clone());
     let spawned = std::thread::Builder::new()

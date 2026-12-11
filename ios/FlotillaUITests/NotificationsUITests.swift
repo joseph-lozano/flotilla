@@ -19,7 +19,6 @@ final class NotificationsUITests: FlotillaUITestCase {
                 launchToThreads()
                 settings()
                 let shown = any(row)
-                // To the end of Settings: Notifications is last.
                 for _ in 0..<5 where !shown.isHittable { app.swipeUp() }
                 app.swipeUp()
                 XCTAssertTrue(shown.waitForExistence(timeout: 5), "\(state), \(look): \(row)")

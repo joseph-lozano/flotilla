@@ -210,8 +210,6 @@ pub(crate) fn call(mcp: &Mcp, name: &str, args: &Value, call: &Call) -> Answer {
     }
 }
 
-// Arguments.
-
 /// A string argument, trimmed; None if it's missing or empty.
 fn text<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, Failed> {
     match args.get(key) {
@@ -251,8 +249,6 @@ fn flag(args: &Value, key: &str) -> Result<bool, Failed> {
         Some(_) => Err(format!("{key} is true or false").into()),
     }
 }
-
-// Threads.
 
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
@@ -903,7 +899,6 @@ fn list_models(mcp: &Mcp, args: &Value) -> Answer {
         .into());
     }
     let mut out = vec![];
-    // Every harness: its models' ids, the first few. One harness: each model with its efforts.
     if only.is_none() {
         for p in providers {
             let ids: Vec<&str> = p.models.iter().map(|m| m.id.as_str()).collect();
@@ -986,8 +981,6 @@ fn pick<'a>(
         .filter(|p| provider.is_none_or(|n| provider_is(p, n)))
         .flat_map(|p| p.models.iter().filter(|m| is(m)).map(move |m| (p, m)))
         .collect();
-    // Several harnesses run the same model: the one boat lists first (Claude's models on
-    // claude-code, OpenAI's on codex), unless provider says.
     found.sort_by_key(|(p, _)| p.order);
     found.first().copied().ok_or_else(|| {
         format!(
@@ -1110,7 +1103,6 @@ fn start_thread(mcp: &Mcp, args: &Value) -> Answer {
             "{started}. Its agent is at work: call wait_for_turn with thread {} for the answer.",
             short(&id)
         )),
-        // Still on its way: the thread is there, and its id is ours.
         Err(e)
             if e.contains("in time")
                 && mcp
@@ -1201,7 +1193,6 @@ fn wait_for_turn(mcp: &Mcp, args: &Value, call: &Call) -> Answer {
         };
         let now_busy = busy(s);
         saw_busy |= now_busy;
-        // Just sent, not at work yet and nothing since: give it a moment to show.
         let early = sent.is_some_and(|(at, ms)| at.elapsed() < GRACE && s.last_activity_ms < ms)
             && !saw_busy;
         if !now_busy && !early {
@@ -1366,7 +1357,6 @@ fn open_preview(mcp: &Mcp, args: &Value) -> Answer {
         )
         .map_err(|e| format!("Couldn't open the preview: {e}"))?
     {
-        // Its owner may have made it public (only they can, in the app).
         Reply::Url(u) if !u.contains("_token=") => Ok(format!(
             "Port {port} in {}: {u}\nA public link: anyone with it can open it, until its owner makes it private.",
             short(&s.thread.id)

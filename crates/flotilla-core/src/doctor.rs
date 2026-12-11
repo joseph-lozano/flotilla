@@ -155,12 +155,10 @@ fn kept(probe: &dyn Probe, at: &At) -> Kept {
             Kept {
                 model: kv(crate::summarize::MODEL_KEY),
                 serve: kv(tailscale::KEY),
-                // Phones are paired with a server, not with the app on This Mac.
                 push: (!at.app).then(|| probe.push(store.as_ref())),
                 owner: store
                     .as_ref()
                     .and_then(|s| crate::owner::Owner::load(s).ok()),
-                // A server's, as push is: the app on This Mac has no remote MCP.
                 mcp: (!at.app).then(|| store.as_ref().and_then(crate::remote_mcp::load)),
             }
         })
@@ -308,7 +306,6 @@ fn boat_key_for(probe: &dyn Probe, key: &str, source: &Source, app: bool) -> Dia
             &[],
         );
     };
-    // The day where it's read, not UTC's (a key ending at 02:00 UTC ends the evening before here).
     let ends = ours["expiresAt"].as_str().and_then(crate::util::parse_iso);
     let until = ends.map(|t| {
         t.with_timezone(&chrono::Local)
@@ -382,7 +379,6 @@ pub fn github(probe: &dyn Probe) -> Diagnosis {
     let login = format!("gh auth login --hostname {}", crate::github::HOST);
     let fail = |s: String, fix: &[&str]| says(CheckOf::GitHub, Health::Fail, s, fix);
     let env = probe.github_env();
-    // With GH_TOKEN, gh isn't used: GitHub's answer to the token is all that counts.
     let status = if env.is_some() {
         GhStatus::Unknown
     } else {
@@ -511,7 +507,6 @@ fn claude_token_for(probe: &dyn Probe, token: &str, source: &Source, app: bool) 
             "The claude CLI isn't installed: agents can't run",
             &[CLAUDE_INSTALL],
         ),
-        // Too slow to say (or no network): not a failure.
         Err(ClaudeError::Failed(e)) if e.contains("took longer than") => says(
             CheckOf::Agents,
             Health::Warn,
@@ -539,7 +534,6 @@ pub fn claude(probe: &dyn Probe, model: &str) -> Diagnosis {
 }
 
 fn claude_for(probe: &dyn Probe, model: &str, app: bool) -> Diagnosis {
-    // On This Mac claude signs in as you; a server uses a `claude setup-token` token.
     let fix = if app { "claude auth login" } else { SETUP };
     if model.is_empty() {
         return says(CheckOf::Claude, Health::Off, "Off", &[]);
@@ -562,7 +556,6 @@ fn claude_for(probe: &dyn Probe, model: &str, app: bool) -> Diagnosis {
             "The claude CLI isn't installed",
             &[CLAUDE_INSTALL, fix],
         ),
-        // Too slow to say: not a failure.
         Err(ClaudeError::Failed(e)) if e.contains("took longer than") => says(
             CheckOf::Claude,
             Health::Warn,
@@ -676,7 +669,6 @@ pub fn remote_mcp(
     let Some(s) = settings else {
         return says(CheckOf::Mcp, Health::Off, "Off", &[]);
     };
-    // A server reads the setting as it starts.
     if at.serving.is_some() && at.mcp.is_none() {
         return says(
             CheckOf::Mcp,
@@ -782,7 +774,6 @@ pub fn remote_mcp(
 pub fn database(db: &Path) -> Diagnosis {
     let r = (|| -> crate::Result<()> {
         Store::open(db)?.check_writable()?;
-        // Uploads go beside it.
         let blobs = crate::blobs::Blobs::beside(db);
         let probe = blobs.put(b"flotilla doctor")?;
         let _ = blobs.size(&probe.id)?;
@@ -835,7 +826,6 @@ pub fn push(status: crate::push::Status) -> Diagnosis {
             e,
             &[crate::push::SETUP_COMMAND],
         ),
-        // Only FLOTILLA_PUSH_RELAY can be one (setup checks what it keeps), which it names.
         crate::push::Status::BadRelay(e) => says(CheckOf::Push, Health::Fail, e, &[]),
     }
 }
@@ -1100,7 +1090,6 @@ mod tests {
             self.tailscale.clone()
         }
         fn port_use(&self, port: u16) -> Result<tailscale::Use, String> {
-            // Only ever asked about the port it serves on.
             assert_eq!(port, 7777);
             self.port_use.clone()
         }
@@ -1189,7 +1178,6 @@ mod tests {
             mcp_check(&p, Some(funnel.clone()), false).says,
             "Ready to publish with Tailscale Funnel"
         );
-        // Funnel's port forwarding on the tailnet only, or not at all.
         let mut q = good();
         q.funnel = Ok(tailscale::Funnel {
             ours: Some((8443, false)),
@@ -1218,7 +1206,6 @@ mod tests {
                     .as_slice()
             )
         );
-        // The tailnet's policy doesn't allow Funnel here: what to change in the admin console.
         q.tailscale = Ok(tailscale::Status {
             funnel: None,
             ..good().tailscale.unwrap()
@@ -1237,7 +1224,6 @@ mod tests {
             "{:?}",
             c.fix
         );
-        // No HTTPS on the tailnet: Tailscale's own fix.
         q.tailscale = Ok(tailscale::Status {
             https: false,
             ..good().tailscale.unwrap()
@@ -1246,7 +1232,6 @@ mod tests {
             mcp_check(&q, Some(funnel), true).fix,
             ["Turn on HTTPS: https://login.tailscale.com/admin/dns"]
         );
-        // Published elsewhere: checked at its address.
         let url = Settings {
             url: Some("https://box.example.com".into()),
             ..Settings::on(8787)
@@ -1265,12 +1250,10 @@ mod tests {
                 "https://box.example.com/mcp doesn't reach it (it answered 502 Bad Gateway): publish http://127.0.0.1:8787/mcp there"
             )
         );
-        // On this machine only.
         assert_eq!(
             mcp_check(&p, Some(Settings::on(8787)), true).says,
             "On at http://127.0.0.1:8787/mcp, on this machine only"
         );
-        // Turned on after the server started: restart it.
         let at = At {
             db: PathBuf::new(),
             tailscale: true,
@@ -1293,7 +1276,6 @@ mod tests {
     fn all_green() {
         let (d, dir) = check(&good());
         assert!(d.ok(), "{:#?}", lines(&d));
-        // Remote MCP is off, as it is unless it's turned on: said, and not counted.
         assert!(
             d.checks
                 .iter()
@@ -1325,10 +1307,8 @@ mod tests {
             "Work with claude-haiku-5-5 · the Claude token"
         );
         assert_eq!(d.checks[4].says, "Serving https://laptop.tail1.ts.net");
-        // Never the key or the token itself.
         assert!(!lines(&d).join("\n").contains(KEY));
         assert!(!lines(&d).join("\n").contains(TOKEN));
-        // The app on This Mac: no Tailscale, and its own fixes (the key goes in Settings).
         let mut p = good();
         p.key = Ok(None);
         p.token = false;
@@ -1350,7 +1330,6 @@ mod tests {
                 .any(|c| c.check == CheckOf::Tailscale || c.check == CheckOf::Mcp)
         );
         assert_eq!(d.checks[0].fix, [boat_key_command()]);
-        // The Claude token goes in Settings too: made with `claude setup-token`.
         assert_eq!(d.checks[2].fix, ["claude setup-token"]);
         assert_eq!(d.checks[3].fix, ["claude auth login"]);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1418,7 +1397,6 @@ mod tests {
             "The key from the Keychain only reaches some VMs"
         );
 
-        // A key that may do anything passes.
         let mut p = good();
         p.keys = Ok(key_row(&["*"]));
         assert_eq!(one(&p, CheckOf::BoatKey).health, Health::Ok);
@@ -1436,7 +1414,6 @@ mod tests {
         assert_eq!(expires_in(&est, utc(1, 13, 25), now), "today at 08:25");
         assert_eq!(expires_in(&est, utc(2, 4, 0), now), "today at 23:00");
         assert_eq!(expires_in(&est, utc(2, 6, 0), now), "tomorrow at 01:00");
-        // 02:00 UTC on the 3rd is still the 2nd here.
         assert_eq!(expires_in(&est, utc(3, 2, 0), now), "tomorrow at 21:00");
         assert_eq!(
             expires_in(&est, utc(6, 15, 0), now),
@@ -1526,7 +1503,6 @@ mod tests {
         p.user = Err(TokenError::Refused);
         assert_eq!(one(&p, CheckOf::GitHub).says, "GitHub refused gh's sign-in");
 
-        // GH_TOKEN with no gh: a fine-grained token lists no scopes, and passes.
         let mut p = good();
         p.env = Some("GH_TOKEN");
         p.gh = GhStatus::SignedIn {
@@ -1548,7 +1524,6 @@ mod tests {
         );
         p.user = Err(TokenError::Refused);
         assert_eq!(one(&p, CheckOf::GitHub).says, "GitHub refused GH_TOKEN");
-        // With GH_TOKEN, an old gh beside it doesn't matter, and no network only warns.
         p.gh = GhStatus::TooOld {
             version: "2.40.0".into(),
         };
@@ -1574,7 +1549,6 @@ mod tests {
         assert_eq!(c.health, Health::Ok);
         assert!(CheckOf::Agents.threads_need());
 
-        // No claude at all: install it, then give it a token.
         let mut p = good();
         p.claude = false;
         p.token = false;
@@ -1592,11 +1566,9 @@ mod tests {
             at_ms: 0,
         };
         assert!(d.stops_threads());
-        // With a token kept already, only the install.
         p.token = true;
         assert_eq!(agents_of(&p).fix, [CLAUDE_INSTALL]);
 
-        // No token: `flotilla setup` makes one, on a server; never claude's own sign-in.
         let mut p = good();
         p.token = false;
         let c = agents_of(&p);
@@ -1608,10 +1580,8 @@ mod tests {
                 [SETUP.to_string()].as_slice()
             )
         );
-        // On This Mac: made with `claude setup-token`, pasted in Settings.
         assert_eq!(agents(&p, true).fix, [CLAUDE_SETUP_TOKEN]);
 
-        // A token Claude Code won't sign in with: a new one.
         let mut p = good();
         p.agents = Err(ClaudeError::Failed(
             "`claude --model claude-haiku-5-5` failed: Invalid bearer token sk-ant-oat01-secrettoken"
@@ -1625,7 +1595,6 @@ mod tests {
             "{}",
             c.says
         );
-        // What claude printed is shown to every client: a token in it isn't.
         assert!(!c.says.contains("secrettoken"), "{}", c.says);
         assert_eq!(c.fix, [SETUP]);
         assert_eq!(
@@ -1633,12 +1602,10 @@ mod tests {
             [CLAUDE_SETUP_TOKEN]
         );
 
-        // Too slow (or no network): a warning, not a stop.
         let mut p = good();
         p.agents = Err(ClaudeError::Failed("`claude` took longer than 30s".into()));
         assert_eq!(agents_of(&p).health, Health::Warn);
 
-        // A token checked before it's kept (`flotilla setup`) says where it came from.
         let c = claude_token(&good(), TOKEN, &Source::Env("CLAUDE_CODE_OAUTH_TOKEN"));
         assert_eq!(
             (c.health, c.says.as_str()),
@@ -1672,7 +1639,6 @@ mod tests {
         );
         assert_eq!(c.fix, ["flotilla setup"]);
 
-        // What claude printed is shown to every client: a token in it isn't.
         let mut p = good();
         p.summaries = Err(ClaudeError::Failed(
             "bad token sk-ant-oat01-abcdefghijkl".into(),
@@ -1687,7 +1653,6 @@ mod tests {
         p.summaries = Err(ClaudeError::Failed("`claude` took longer than 30s".into()));
         assert_eq!(one(&p, CheckOf::Claude).health, Health::Warn);
 
-        // Turned off in Settings: nothing to fix.
         let dir = scratch();
         let db = dir.join("flotilla.db");
         Store::open(&db)
@@ -1727,9 +1692,6 @@ mod tests {
             c.fix,
             ["tailscale serve --bg --https=443 http://127.0.0.1:7777"]
         );
-        // 443 is someone else's: said, as starting the server says it, with nothing to run.
-        // Making Flotilla's forward would replace theirs, and removing it isn't Flotilla's to
-        // offer.
         p.port_use = Ok(tailscale::Use::Taken("/ → http://127.0.0.1:8080".into()));
         let c = one(&p, CheckOf::Tailscale);
         assert_eq!(
@@ -1766,7 +1728,6 @@ mod tests {
             one(&p, CheckOf::Tailscale).fix.last().map(String::as_str),
             Some("tailscale up")
         );
-        // Ready gives out the name only with an Ok, from the one status it read (setup's).
         let ready = |s: tailscale::Status| tailscale_ready(Ok(s));
         let (d, name) = ready(tailscale::Status {
             running: true,
@@ -1800,7 +1761,6 @@ mod tests {
         });
         assert_eq!((d.health, name), (Health::Fail, None));
 
-        // Not set up: off, with how to. Set up but the server isn't running: ready.
         let dir = scratch();
         let db = dir.join("flotilla.db");
         let d = run(
@@ -1888,7 +1848,6 @@ mod tests {
             )
         );
         assert!(d.ok());
-        // Can't list them (or the key doesn't work): no row; the key's check says why.
         p.vms = Err("timed out".into());
         assert!(
             !run(&p, &at)
@@ -1902,7 +1861,6 @@ mod tests {
     #[test]
     fn a_database_that_cant_be_written() {
         let dir = scratch();
-        // Its folder is a file.
         std::fs::write(dir.join("not-a-dir"), "x").unwrap();
         let db = dir.join("not-a-dir/flotilla.db");
         let d = run(
@@ -1945,7 +1903,6 @@ mod tests {
         };
         assert!(d.ok());
         assert_eq!(lines(&d)[0], "- Push: Off");
-        // Through the relay, or with its own key.
         let relay = push(crate::push::Status::Relay {
             url: crate::push::DEFAULT_RELAY.into(),
         });
@@ -1971,7 +1928,6 @@ mod tests {
         let relay = push(crate::push::Status::BadRelay("not one".into()));
         assert_eq!(relay.health, Health::Fail);
         assert!(relay.fix.is_empty());
-        // The app on This Mac pairs no phones: no push check there.
         let dir = scratch();
         let d = run(
             &good(),

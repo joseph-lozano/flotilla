@@ -73,8 +73,6 @@ impl Shown {
             if m.kind == "tool" && m.pending {
                 return Ok(true);
             }
-            // A placeholder printed, gone from the list, and a prompt or steer saying the same
-            // in its place: it's that one, under boat's id.
             if matches!(m.kind.as_str(), "prompt" | "steer")
                 && placeholder(m).is_none()
                 && let Some(i) = self.placeholders.iter().position(|(key, text)| {
@@ -88,7 +86,6 @@ impl Shown {
             if let Some(text) = placeholder(m) {
                 self.placeholders.push((id.clone(), text.to_string()));
             }
-            // Streamed already: only the rest.
             if m.kind == "text"
                 && let Some(shown) = m.timestamp.and_then(|ts| self.streamed.remove(&ts))
             {
@@ -218,15 +215,12 @@ mod tests {
             look(&mut shown, &[p.clone(), boats.clone(), again.clone()], &[]).0,
             ">> steer: Also run date -u.  [sending]\n"
         );
-        // Its placeholder still listed: another saying the same is its own.
         let mut shown = Shown::default();
         shown.seed(&[p.clone(), sending.clone()]);
         assert_eq!(
             look(&mut shown, &[p.clone(), sending, boats.clone()], &[]).0,
             ">> steer: Also run date -u.  [native]\n"
         );
-        // Seeded as a placeholder (sent just before the follow began): not printed when it
-        // takes boat's id.
         let mut shown = Shown::default();
         shown.seed(&[p.clone(), again]);
         assert_eq!(look(&mut shown, &[p, boats], &[]).0, "");
@@ -243,12 +237,10 @@ mod tests {
             look(&mut shown, &[], &[partial(7, "Hello, wor")]),
             (", wor".into(), false)
         );
-        // Its final message: the rest, and the line ends.
         assert_eq!(
             look(&mut shown, &[text("e1", 7, "Hello, world.")], &[]),
             ("ld.\n".into(), false)
         );
-        // Printed once.
         assert_eq!(
             look(&mut shown, &[text("e1", 7, "Hello, world.")], &[]),
             ("".into(), false)
@@ -266,12 +258,10 @@ mod tests {
             look(&mut shown, &[], &[partial(7, "Goodbye")]),
             ("\nGoodbye".into(), false)
         );
-        // A final that isn't what was streamed is printed whole.
         assert_eq!(
             look(&mut shown, &[text("e1", 7, "Farewell")], &[]),
             ("\nFarewell\n".into(), false)
         );
-        // Partials go oldest first; one still on screen at the end closes its line.
         assert_eq!(
             look(&mut shown, &[], &[partial(9, "b"), partial(8, "a")]),
             ("ab".into(), false)
@@ -313,14 +303,11 @@ mod tests {
             text("e3", 3, "New."),
         ];
         assert_eq!(look(&mut shown, &after, &[]), ("New.\n".into(), false));
-        // Two tool calls from one event are two messages; so is the same event's text.
         let two = [tool("e4", "toolu_2", false), tool("e4", "toolu_3", false)];
         assert_eq!(
             look(&mut shown, &two, &[]),
             ("  · Bash toolu_2\n  · Bash toolu_3\n".into(), false)
         );
-        // A view that moved on (the oldest gone) prints only what's new, even from the same
-        // event.
         let moved = [two[1].clone(), tool("e4", "toolu_4", false)];
         assert_eq!(
             look(&mut shown, &moved, &[]),

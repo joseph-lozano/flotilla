@@ -82,7 +82,6 @@ impl Offer {
                 } else {
                     IconName::SquareSlash
                 },
-                // Codex's text for a name two skills share links the file: show the name.
                 label: if self.provider == "codex" {
                     format!("${}", e.name)
                 } else {
@@ -97,7 +96,6 @@ impl Offer {
     }
 
     fn files(&self, query: &str) -> Vec<Item> {
-        // A full path (as Codex and OpenCode get them) searches from the repo.
         let query = query
             .strip_prefix(&format!("{}/", self.root.trim_end_matches('/')))
             .filter(|_| !self.root.is_empty())
@@ -108,7 +106,6 @@ impl Offer {
             .iter()
             .filter_map(|p| {
                 let lower = p.to_lowercase();
-                // Not the folder being gone into itself (a file typed out in full stays).
                 if p.ends_with('/') && lower == q {
                     return None;
                 }
@@ -118,7 +115,6 @@ impl Offer {
                     .next()
                     .unwrap_or(&lower);
                 if q.is_empty() {
-                    // Nothing typed: the top of the repo first, folders before files.
                     let depth = lower.trim_end_matches('/').matches('/').count();
                     return Some((depth * 2 + usize::from(!p.ends_with('/')), 0, p));
                 }
@@ -160,7 +156,6 @@ impl Offer {
                         name.to_string()
                     },
                     detail: dir.to_string(),
-                    // One quoted for its spaces can't be gone on into: it's picked as it is.
                     folder: folder && !insert.contains('"'),
                     insert,
                     leads: false,
@@ -208,7 +203,6 @@ impl Choice {
         cx: &mut Context<TextareaState>,
     ) {
         if self.leads && self.range.start > 0 {
-            // Claude Code and OpenCode run a skill or command only at the very start.
             let text = input.value().to_string();
             let start = if text[..self.range.start].ends_with(' ') {
                 self.range.start - 1
@@ -277,7 +271,6 @@ impl Menu {
     /// whether it just opened.
     pub fn update(&mut self, text: &str, cursor: usize, offer: Option<&Offer>) -> bool {
         let was_open = self.open.is_some();
-        // `$` is Codex's sign for a skill: elsewhere it's just text (a price, a variable).
         let Some((start, sign, query)) = word(text, cursor)
             .filter(|(_, sign, _)| *sign != '$' || offer.is_some_and(|o| o.provider == "codex"))
         else {
@@ -295,12 +288,10 @@ impl Menu {
             (Some(o), '@') => o.files(query),
             (Some(o), _) => o.skills(query),
         };
-        // A skill name that matches nothing is just text (a price, a fraction): no menu.
         if items.is_empty() && !query.is_empty() && sign != '@' && offer.is_some() {
             self.open = None;
             return false;
         }
-        // New matches start from the top.
         if self.open.as_ref().map(|(r, _, it)| (r.start, it)) != Some((start, &items)) {
             self.selected = 0;
         }
@@ -539,9 +530,7 @@ mod tests {
         );
         assert_eq!(labels(&o.files("smr"))[0], "main.rs");
         assert_eq!(offer("claude-code").files("main")[0].insert, "@src/main.rs");
-        // Into a folder picked as a full path.
         assert_eq!(labels(&o.files("/home/user/app/src/ui/")), ["menu.rs"]);
-        // A file typed out in full is still there to pick.
         assert_eq!(labels(&o.files("readme.md")), ["README.md"]);
     }
 
@@ -555,10 +544,8 @@ mod tests {
         assert_eq!(m.choice(None), choice(0..1, "/test "));
         assert!(!m.update("/", 1, Some(&o)));
         assert_eq!(m.choice(None), choice(0..1, "/test "));
-        // The same rows keep the highlight; fewer start from the top.
         assert!(!m.update("/r", 2, Some(&o)));
         assert_eq!(m.choice(None), choice(0..2, "/review-pr "));
-        // Descriptions count from three letters.
         assert!(!m.update("/tes", 4, Some(&o)));
         assert_eq!(m.choice(None), choice(0..4, "/test "));
         assert!(!m.update("/re", 3, Some(&o)));
@@ -584,7 +571,6 @@ mod tests {
             m.choice(None).map(|c| c.text),
             Some("[$deploy](/home/user/.agents/skills/deploy/SKILL.md) ".into())
         );
-        // `/` still opens on Claude Code.
         assert!(Menu::default().update("/", 1, Some(&offer("claude-code"))));
     }
 }

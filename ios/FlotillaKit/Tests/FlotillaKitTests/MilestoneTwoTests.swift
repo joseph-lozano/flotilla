@@ -26,7 +26,6 @@ import Testing
         let photo = moved.composited(over: ground)
         let image = try #require(CIContext().createCGImage(photo, from: photo.extent))
         #expect(await QR.pairing(in: image)?.code == "K8C5CMU9G2VM")
-        // Core Image's detector, which the simulator falls back on, reads it too.
         #expect(QR.coreImageTexts(in: image) == [Self.link])
     }
 
@@ -48,7 +47,6 @@ import Testing
     }
 
     @Test func `rename and delete, a thread's and a client's`() {
-        // `the_envelope_reads_as_the_plan_sketches_it` pins `clients.rename` on the Rust side.
         #expect(Up.req(id: 2, .renameClient("0123456789abcdef", name: "Work phone")).json.text
             == #"{"id":2,"m":"clients.rename","p":{"client":"0123456789abcdef","name":"Work phone"},"t":"req"}"#)
         #expect(Up.req(id: 3, .revokeClient("0123456789abcdef")).json.text == #"{"id":3,"m":"clients.revoke","p":"0123456789abcdef","t":"req"}"#)

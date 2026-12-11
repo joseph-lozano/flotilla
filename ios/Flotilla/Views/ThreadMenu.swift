@@ -21,7 +21,6 @@ struct ThreadMenuItems: View {
                 if summary.activity == .archived {
                     Button("Unarchive", systemImage: "tray.and.arrow.up") { model.archive(id, false) }
                 } else {
-                    // From the thread's own page: done with it, back to the list (Undo is there).
                     Button("Archive", systemImage: "archivebox") {
                         model.archive(id, true)
                         if model.path.last == id { model.path.removeLast() }

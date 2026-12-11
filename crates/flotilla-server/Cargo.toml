@@ -25,8 +25,6 @@ sha2 = "0.10"
 libc = "0.2"
 
 [dev-dependencies]
-# Tests never run Claude Code: agents on the server run a stand-in
-# (`flotilla_core::server_agents`'s `testing` seam).
 flotilla-core = { workspace = true, features = ["testing"] }
 chrono.workspace = true
 tokio-tungstenite.workspace = true

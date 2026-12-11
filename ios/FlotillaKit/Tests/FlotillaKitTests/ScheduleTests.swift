@@ -37,7 +37,6 @@ import Testing
         let b = all[1]
         #expect(b.when == .hours(every: 3, fromMs: 9) && b.paused && b.waitingMs == 7 && b.runs == 4)
         #expect(b.target == .new(FreshThread(environment: "base", projectID: "p1", provider: "codex", model: "gpt-6-luna", effort: nil, fast: true, machineType: "small", onBranch: OnBranch(name: "fix", base: "main"))))
-        // Put back as it came (an edit of its prompt keeps its machine).
         if case .new(let f) = b.target { #expect(f.json["machine_type"]?.string == "small") }
         #expect(b.last == ScheduleRun(atMs: 2, outcome: .failed, why: "boat has no VM starts to spare this hour."))
         #expect(ViewKey(fields: ["view": "schedules"]) == .schedules)
@@ -57,13 +56,11 @@ import Testing
         #expect(Schedules.describe(.weekly(days: [5, 1, 3], at: 1080)) == "Mon, Wed and Fri at 18:00")
         #expect(Schedules.describe(.weekly(days: [1, 2, 3, 4, 5], at: 0)) == "Weekdays at 00:00")
         #expect(Schedules.describe(.cron("0  9 * *   1-5")) == "0 9 * * 1-5 (cron)")
-        // On the phone, times as its locale writes them.
         #expect(Schedules.describe(.daily(at: 1290), locale: Locale(identifier: "en_US")) == "Daily at 9:30\u{202F}PM")
         #expect(Schedules.describe(.daily(at: 1290), locale: Locale(identifier: "en_GB")) == "Daily at 21:30")
     }
 
     @Test func `rows say when and how it went`() {
-        // Wednesday 4 November 2026, 12:00 in New York.
         let now = at(ny, 2026, 11, 4, 12, 0)
         #expect(Schedules.whenWords(at(ny, 2026, 11, 4, 18, 30), now: now, zone: ny) == "today 18:30")
         #expect(Schedules.whenWords(at(ny, 2026, 11, 5, 9, 0), now: now, zone: ny) == "tomorrow 09:00")
@@ -96,14 +93,11 @@ import Testing
     }
 
     @Test func `the form's next run keeps wall-clock times across the clocks changing`() {
-        // Spring forward in New York, Sunday 8 March 2026: 09:00 stays 09:00; 02:30 runs at 03:30.
         let sat = at(ny, 2026, 3, 7, 12, 0)
         #expect(Schedules.nextAfter(.daily(at: 540), zone: ny, after: sat) == at(ny, 2026, 3, 8, 9, 0))
         #expect(Schedules.nextAfter(.daily(at: 150), zone: ny, after: sat) == at(ny, 2026, 3, 8, 3, 30))
-        // Weekdays from Friday evening: Monday.
         #expect(Schedules.nextAfter(.weekdays(at: 570), zone: ny, after: at(ny, 2025, 11, 7, 18, 0)) == at(ny, 2025, 11, 10, 9, 30))
         #expect(Schedules.nextAfter(.weekly(days: [1, 3, 7], at: 1200), zone: ny, after: at(ny, 2025, 11, 3, 21, 0)) == at(ny, 2025, 11, 5, 20, 0))
-        // Every 3 hours counts real hours from the first run.
         let from = at(ny, 2026, 3, 7, 22, 0)
         #expect(Schedules.nextAfter(.hours(every: 3, fromMs: from), zone: ny, after: from) == from + 3 * 3_600_000)
         #expect(Schedules.nextAfter(.once(atMs: 9), zone: ny, after: 9) == nil)

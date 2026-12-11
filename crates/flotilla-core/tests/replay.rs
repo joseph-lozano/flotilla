@@ -43,8 +43,6 @@ fn readback(name: &str) -> Vec<RawEvent> {
         .collect()
 }
 
-// ---- fake boat ----
-
 #[derive(Default)]
 struct FakeBoat {
     /// boat's current events, by id.
@@ -95,7 +93,6 @@ impl PollApi for FakeBoat {
         inm: Option<&str>,
     ) -> Result<EventsPage, BoatError> {
         let all = self.sorted();
-        // boat's cursor is an id lookup; an id it doesn't have is silently ignored.
         let start = cursor
             .and_then(decode_cursor)
             .and_then(|(_, id)| all.iter().position(|e| e.id == id))
@@ -261,7 +258,6 @@ fn replay_live_poll(name: &str, page_limit: Option<u32>) -> (FakeBoat, Store, Li
         fake.runs_follow_events();
         poll_thread(&fake, &store, THREAD, &mut live).unwrap();
         saw_partial |= !live.partials.is_empty();
-        // After every poll the DB mirrors boat exactly: nothing stale, no ghosts, no partials.
         assert_eq!(
             db_events(&store),
             server_events(&fake),
@@ -299,8 +295,6 @@ fn assert_settled(store: &Store) {
     assert!(msgs.iter().all(|m| !m.pending), "pending messages remain");
 }
 
-// ---- reconcile tests ----
-
 #[test]
 fn claude_turn_reconciles_to_readback() {
     for limit in [None, Some(3)] {
@@ -334,12 +328,10 @@ fn codex_turn_reconciles_to_readback() {
 fn steer_turn_reconciles_to_readback() {
     for limit in [None, Some(4)] {
         let (fake, store, _) = replay_live_poll("steer-turn-live-poll.jsonl", limit);
-        // The capture's first poll holds the earlier Claude turn, then the steered turn.
         let mut want = by_key(&readback("claude-turn-readback.jsonl"));
         want.extend(by_key(&readback("steer-turn-readback.jsonl")));
         assert_eq!(db_events(&store), want);
         assert_settled(&store);
-        // The earlier turn was first seen finished: settled without asking boat, no hook.
         assert_eq!(fake.after_turns.borrow().len(), 1);
     }
 }
@@ -350,7 +342,6 @@ fn cursor_moves_only_when_settled_and_304s_after() {
     let store = store_with_thread();
     let mut live = LiveState::default();
     let records = lines("claude-turn-live-poll.jsonl");
-    // Up to the first response: the turn is running, so the cursor must not move.
     for r in records.iter().take(2) {
         fake.events.borrow_mut().insert(
             r["event"]["data"]["id"].as_str().unwrap().into(),
@@ -361,11 +352,9 @@ fn cursor_moves_only_when_settled_and_304s_after() {
     let o = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert!(o.active && o.changed);
     assert_eq!(store.sync_state(THREAD).unwrap().cursor, None);
-    // Nothing changed: 304.
     let o = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert!(o.not_modified && !o.changed);
 
-    // Finish the turn from the read-back.
     fake.events.borrow_mut().clear();
     for e in readback("claude-turn-readback.jsonl") {
         fake.events.borrow_mut().insert(e.id.clone(), e.raw.clone());
@@ -374,7 +363,6 @@ fn cursor_moves_only_when_settled_and_304s_after() {
     let o = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert!(!o.active && o.settled_turns.len() == 1);
     assert!(store.sync_state(THREAD).unwrap().cursor.is_some());
-    // An empty page after the cursor, then 304s from then on.
     let o = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert!(!o.not_modified && !o.changed);
     let o = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
@@ -401,7 +389,6 @@ fn rebuild_from_boat_needs_no_prompt_status_calls() {
         "no hook for turns this process never saw running"
     );
     assert_settled(&store);
-    // Rebuilt without sent_prompts: the steered turn's prompt shows "not kept".
     let msgs = store.messages(THREAD).unwrap();
     assert_eq!(
         msgs.iter()
@@ -452,7 +439,6 @@ fn rest_turn_waits_for_terminal_prompt_event() {
         };
         json!({"id": id, "type": kind, "timestamp": ts, "taskId": task, "conversationId": "conv", "data": data})
     };
-    // boat has the prompt run from the moment POST /prompt returns.
     fake.runs
         .borrow_mut()
         .insert(TASK.into(), ("queued".into(), false));
@@ -462,7 +448,6 @@ fn rest_turn_waits_for_terminal_prompt_event() {
         let r = &records[i];
         match r["kind"].as_str().unwrap() {
             "B" => {
-                // One re-read's records are logged within a few ms of each other.
                 let t = r["t"].as_f64().unwrap();
                 while i < records.len()
                     && records[i]["kind"] == "B"
@@ -493,7 +478,6 @@ fn rest_turn_waits_for_terminal_prompt_event() {
                 continue;
             }
         }
-        // Older turns are already over.
         for e in fake
             .sorted()
             .into_iter()
@@ -534,8 +518,6 @@ fn rest_turn_waits_for_terminal_prompt_event() {
     assert_settled(&store);
     assert_eq!(fake.after_turns.borrow().len(), 1);
 }
-
-// ---- normalizer fixtures ----
 
 fn kinds(msgs: &[Message]) -> Vec<&str> {
     msgs.iter().map(|m| m.kind.as_str()).collect()
@@ -580,7 +562,6 @@ fn normalizes_claude_tool_turn() {
         failed[0].tool_summary.as_deref(),
         Some("ls -la ~/flotilla-m0 && false")
     );
-    // Text then its `-tools` sibling, final summary last.
     assert_eq!(msgs.last().unwrap().kind, "text");
     assert!(
         msgs.last()
@@ -609,7 +590,6 @@ fn normalizes_steered_turn() {
     assert_eq!(msgs[2].status.as_deref(), Some("native-continued"));
     assert!(msgs[2].text.as_deref().unwrap().contains("PINEAPPLE"));
 
-    // On the machine that sent it, the real prompt text is shown.
     let sent = vec![
         SentPrompt {
             id: "5e41194e-c067-4099-a744-6f87da024037".into(),
@@ -637,8 +617,6 @@ fn normalizes_steered_turn() {
 
 #[test]
 fn steer_before_any_response_stays_with_its_turn() {
-    // A steer rewrite moves the prompt event after the steer; with no earlier responses the
-    // turn would otherwise start after the steer.
     let mut events = readback("claude-turn-readback.jsonl");
     let steer_turn: Vec<RawEvent> = readback("steer-turn-readback.jsonl")
         .into_iter()
@@ -679,7 +657,6 @@ fn normalizes_interrupt_and_codex() {
 
 #[test]
 fn tools_left_pending_by_an_interrupt_are_not_pending() {
-    // Live M1 run: the interrupted turn kept its in-flight Bash call with pending:true.
     let content =
         json!({"type": "bash_output", "pending": true, "command": "sleep 60"}).to_string();
     let events = vec![
@@ -700,8 +677,6 @@ fn tools_left_pending_by_an_interrupt_are_not_pending() {
 
 #[test]
 fn cursor_waits_for_a_pending_tool_boat_fills_in_later() {
-    // Live M1 run: an interrupted turn kept its Bash call pending, and boat filled in the
-    // result during the next turn, after the interrupted turn had settled.
     let fake = FakeBoat::default();
     let store = store_with_thread();
     let mut live = LiveState::default();
@@ -730,13 +705,11 @@ fn cursor_waits_for_a_pending_tool_boat_fills_in_later() {
     fake.runs_follow_events();
     let o = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert!(!o.active);
-    // Settled, but the cursor sits before the pending call, on the interrupted turn's prompt.
     assert_eq!(
         store.sync_state(THREAD).unwrap().cursor,
         Some(encode_cursor(10, "p1"))
     );
 
-    // The next turn: boat resolves the old call.
     insert(tool(&resolved, true));
     insert(
         json!({"id": "p2", "type": "prompt", "timestamp": 30, "taskId": "t2", "conversationId": "conv", "data": {"prompt": "c", "status": "finished"}}),
@@ -785,7 +758,6 @@ fn prompts_show_their_files_while_sending_and_from_boat() {
         blob: String::new(),
         from: None,
     };
-    // While sending: the names come from what this Mac sent.
     let sent = vec![SentPrompt {
         id: "local-1".into(),
         kind: "prompt".into(),
@@ -797,7 +769,6 @@ fn prompts_show_their_files_while_sending_and_from_boat() {
     let msgs = normalize::normalize(THREAD, &[], &sent);
     assert_eq!(msgs[0].attachments, ["red.png", "note.txt"]);
 
-    // From boat's event (on a rebuilt database too), without the files' data.
     let events = vec![RawEvent::from_value(json!({
         "id": "e1", "type": "prompt", "timestamp": 5, "taskId": "t1",
         "data": {"prompt": "look", "status": "finished", "attachments": [
@@ -807,7 +778,6 @@ fn prompts_show_their_files_while_sending_and_from_boat() {
     assert_eq!(kinds(&msgs), ["prompt"]);
     assert_eq!(msgs[0].attachments, ["red.png"]);
 
-    // Round trip through the store, where the data never lands.
     let store = store_with_thread();
     store.apply_events(THREAD, &events, true).unwrap();
     store
@@ -828,8 +798,6 @@ fn prompts_show_their_files_while_sending_and_from_boat() {
         .unwrap();
     assert!(!raw.contains("base64Data"));
 }
-
-// ---- DB ----
 
 #[test]
 fn migrations_are_idempotent_and_settings_are_immutable() {
@@ -860,7 +828,6 @@ fn migrations_are_idempotent_and_settings_are_immutable() {
             "{sql}: {err}"
         );
     }
-    // Same values and other columns are fine.
     store
         .conn()
         .execute(
@@ -879,12 +846,9 @@ fn threads_group_by_activity() {
     use flotilla_core::store::Activity;
     let store = store_with_thread();
     let activity = |store: &Store| store.thread_summaries().unwrap()[0].activity;
-    // Synced from boat, never shown here, no turns: idle.
     assert_eq!(activity(&store), Activity::Idle);
-    // A turn starts: working.
     store.insert_turn(THREAD, "t1", "queued").unwrap();
     assert_eq!(activity(&store), Activity::Working);
-    // Viewed, then the turn finishes with events newer than the view: waiting on you.
     store.mark_viewed(THREAD).unwrap();
     let mut t = store.turns(THREAD).unwrap().remove(0);
     t.settled = true;
@@ -896,13 +860,11 @@ fn threads_group_by_activity() {
     );
     store.apply_events(THREAD, &[e], true).unwrap();
     assert_eq!(activity(&store), Activity::Unread);
-    // The sidebar previews the latest reply's first line.
     store.rebuild_messages(THREAD).unwrap();
     assert_eq!(
         store.thread_summaries().unwrap()[0].last_reply.as_deref(),
         Some("done")
     );
-    // A summary of that reply replaces it; one of an older reply doesn't.
     let (key, _) = store.latest_reply(THREAD).unwrap().unwrap();
     store
         .set_summary(THREAD, "reply", &key, "Finished the task")
@@ -918,7 +880,6 @@ fn threads_group_by_activity() {
         store.thread_summaries().unwrap()[0].last_reply.as_deref(),
         Some("done")
     );
-    // Opening it reads it; "mark as unread" brings it back.
     store.mark_viewed(THREAD).unwrap();
     assert_eq!(
         activity(&store),
@@ -927,12 +888,10 @@ fn threads_group_by_activity() {
     );
     store.mark_unread(THREAD).unwrap();
     assert_eq!(activity(&store), Activity::Unread);
-    // Archived wins over unread.
     store.set_archived(THREAD, true).unwrap();
     assert_eq!(activity(&store), Activity::Archived);
     store.set_archived(THREAD, false).unwrap();
     assert_eq!(activity(&store), Activity::Unread);
-    // Expired wins over everything.
     let mut th = store.thread(THREAD).unwrap().unwrap();
     th.state = ThreadState::Expired;
     store.update_thread(&th).unwrap();
@@ -1014,7 +973,6 @@ fn stale_thread_writes_keep_ids_and_setters_touch_one_field() {
     store
         .set_archive_after(THREAD, Some("2026-10-29T21:00:00Z"))
         .unwrap();
-    // Already set: a thread keeps its first conversation.
     store.set_conversation_id(THREAD, "other").unwrap();
     let t = store.thread(THREAD).unwrap().unwrap();
     assert_eq!(t.title, "renamed");
@@ -1041,7 +999,6 @@ fn a_placeholder_shows_a_send_then_takes_its_id_or_goes() {
     );
     assert_eq!(msgs[0].text.as_deref(), Some("run the tests"));
 
-    // boat took it as a prompt (the placeholder guessed a steer here, and is corrected).
     store
         .insert_sent_prompt(THREAD, "local-2", "steer", "and then lint")
         .unwrap();
@@ -1058,7 +1015,6 @@ fn a_placeholder_shows_a_send_then_takes_its_id_or_goes() {
             .collect::<Vec<_>>(),
         [("p1", "prompt"), ("p2", "prompt")]
     );
-    // Without a placeholder it's a plain insert.
     store
         .record_sent_prompt(THREAD, None, "p3", "steer", "faster")
         .unwrap();
@@ -1140,12 +1096,9 @@ fn a_failed_start_keeps_what_a_retry_needs() {
     );
     assert_eq!(req.prompt, "Summarise the README in one line");
 
-    // Discarding removes the reason with the thread.
     store.delete_thread(THREAD).unwrap();
     assert_eq!(store.start_error(THREAD).unwrap(), None);
 }
-
-// ---- what a quit left behind (Core::reconcile_after_quit) ----
 
 /// "This run started": everything in the tests is from before it.
 const LATER: &str = "2999-01-01T00:00:00.000Z";
@@ -1186,7 +1139,6 @@ fn ids(store: &Store) -> Vec<String> {
 
 #[test]
 fn a_start_cut_short_before_its_vm_gets_try_again_with_its_prompt() {
-    // A thread whose VM was never made (update_thread can't clear a VM id: a fresh store).
     let mut t = store_with_thread().thread(THREAD).unwrap().unwrap();
     (t.sandbox_id, t.conversation_id, t.state) = (None, None, ThreadState::Creating);
     let store = Store::open_in_memory().unwrap();
@@ -1201,7 +1153,6 @@ fn a_start_cut_short_before_its_vm_gets_try_again_with_its_prompt() {
         core.store.thread(THREAD).unwrap().unwrap().state,
         ThreadState::Error
     );
-    // Kept for Try again, under its placeholder id.
     assert_eq!(ids(&core.store), ["local-1"]);
 }
 
@@ -1223,7 +1174,6 @@ fn a_start_cut_short_after_boat_got_the_prompt_is_finished() {
     assert!(r.failed_starts.is_empty() && r.not_sent.is_empty());
     assert!(core.store.start_stages(THREAD).unwrap().is_none());
     assert!(core.store.start_error(THREAD).unwrap().is_none());
-    // The placeholder took boat's id, so Try again (never offered) couldn't send it twice.
     assert_eq!(ids(&core.store), ["task-1"]);
 }
 
@@ -1243,8 +1193,6 @@ fn a_thread_whose_history_this_sync_didnt_read_is_left_for_later() {
 #[test]
 fn a_repeated_message_isnt_taken_for_the_one_before_it() {
     let store = store_with_thread();
-    // "continue" went through earlier (boat's id task-1); a second "continue" was sending when
-    // Flotilla quit, and boat never got it.
     store
         .record_sent_prompt(THREAD, None, "task-1", "prompt", "continue")
         .unwrap();
@@ -1271,14 +1219,12 @@ fn a_message_boat_never_got_stays_in_place_marked_not_sent() {
     store
         .insert_sent_prompt(THREAD, "local-2", "prompt", "check the logs")
         .unwrap();
-    // A resume script Flotilla was waiting on.
     let run = json!({"sandbox": "bx_test", "pid": 7, "started_at": flotilla_core::util::now_iso(), "state": "running", "exit_code": null, "output": "hi"});
     store
         .kv_set(&format!("resume:{THREAD}"), &run.to_string())
         .unwrap();
     let (core, r) = reconcile(store, &[THREAD]);
     assert_eq!(r.not_sent, [THREAD]);
-    // Not moved to the composer, not deleted: shown where it was, "not sent".
     assert_eq!(
         core.store
             .kv_get(&flotilla_core::lifecycle::unsent_key(THREAD))
@@ -1307,8 +1253,6 @@ fn a_message_isnt_taken_for_a_longer_one_that_starts_the_same() {
     store
         .apply_events(THREAD, &[prompt_event("ev-0", "task-0", "start")], true)
         .unwrap();
-    // Boat has "continue with tests" from another send it never told us the id of; the local
-    // "continue" is a different message.
     store
         .apply_events(
             THREAD,
@@ -1326,7 +1270,6 @@ fn a_message_isnt_taken_for_a_longer_one_that_starts_the_same() {
 
 #[test]
 fn a_thread_boat_already_has_prompts_for_isnt_a_failed_start() {
-    // Imported from boat: its prompts are in boat's history but not in this Mac's records.
     let store = store_with_thread();
     store
         .apply_events(
@@ -1354,7 +1297,6 @@ fn a_steer_needs_its_exact_text_even_next_to_wrapper_words() {
     store
         .apply_events(THREAD, &[prompt_event("ev-0", "task-0", "start")], true)
         .unwrap();
-    // An unowned steer that merely contains boat's wrapper words isn't the pending "continue".
     let now = flotilla_core::util::iso_to_ms(&flotilla_core::util::now_iso()).unwrap();
     let steer = RawEvent::from_value(
         json!({"id": "ev-1", "type": "steer", "timestamp": now, "taskId": "task-1", "data": {"message": "Explain The user's instruction: continue"}}),
@@ -1403,7 +1345,6 @@ fn an_answer_whose_message_never_went_lets_its_question_wait_again() {
         }],
     )
     .unwrap();
-    // Answered, and Flotilla quit before boat took the message.
     asks::set_answer(
         &store,
         THREAD,
@@ -1418,7 +1359,6 @@ fn an_answer_whose_message_never_went_lets_its_question_wait_again() {
         .insert_sent_prompt(THREAD, "local-2", "prompt", "Which one?\na")
         .unwrap();
     let (core, r) = reconcile(store, &[THREAD]);
-    // Not a "not sent" message: the question waits for an answer again.
     assert!(r.not_sent.is_empty());
     assert_eq!(ids(&core.store), ["task-1"]);
     assert!(asks::answers(&core.store, THREAD).is_empty());
@@ -1436,8 +1376,6 @@ fn an_answer_whose_message_never_went_lets_its_question_wait_again() {
 fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notice() {
     let fake = FakeBoat::default();
     let store = store_with_thread();
-    // Sent, then failed at once: boat has nothing in the thread's conversation, and says why
-    // in another one.
     store
         .insert_sent_prompt(THREAD, "t1", "prompt", "hello?")
         .unwrap();
@@ -1450,18 +1388,15 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
         "taskId": "t1", "conversationId": "elsewhere",
         "data": {"content": "Your Claude subscription session has expired. Please re-authenticate Claude Code in Ascii settings and try again.", "model": null},
     }));
-    // Someone else's reply in another conversation stays out.
     fake.stray.borrow_mut().push(json!({
         "id": "r2", "type": "response", "timestamp": flotilla_core::util::now_ms(),
         "taskId": "side", "conversationId": "elsewhere", "data": {"content": "not ours", "model": "m"},
     }));
     let mut live = LiveState::default();
-    // Shown on the first poll that sees it failed, not after the grace.
     let out = poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert_eq!(out.settled_turns, vec!["t1".to_string()]);
     assert!(!out.active);
     let msgs = store.messages(THREAD).unwrap();
-    // What you sent stays, above why it failed, and boat got it.
     let kinds: Vec<&str> = msgs.iter().map(|m| m.kind.as_str()).collect();
     assert_eq!(kinds, ["prompt", "notice"]);
     assert_eq!(msgs[0].text.as_deref(), Some("hello?"));
@@ -1474,9 +1409,7 @@ fn a_failed_turns_reply_filed_in_another_conversation_shows_with_a_sign_in_notic
     assert!(notice.is_error);
     assert!(notice.text.as_deref().unwrap().contains("re-authenticate"));
     assert!(!msgs.iter().any(|m| m.text.as_deref() == Some("not ours")));
-    // The cursor stays on the thread's own conversation.
     assert_eq!(store.cursor_event(THREAD).unwrap(), None);
-    // Looked for once, as the turn settled; a full read of the conversation keeps it.
     poll_thread(&fake, &store, THREAD, &mut live).unwrap();
     assert_eq!(*fake.recent_calls.borrow(), 1);
     assert!(
@@ -1495,7 +1428,6 @@ fn a_failed_turn_boat_recorded_anything_for_isnt_discarded() {
     let mut t = store.turns(THREAD).unwrap().remove(0);
     (t.done, t.settled) = (true, true);
     store.update_turn(&t).unwrap();
-    // A reply in the thread's own conversation: the agent ran, so its turn is history.
     let e = RawEvent::from_value(
         json!({"id": "r", "type": "response", "timestamp": 1, "taskId": "t1", "conversationId": "conv", "data": {"content": "partway", "model": "m"}}),
     );
@@ -1503,7 +1435,6 @@ fn a_failed_turn_boat_recorded_anything_for_isnt_discarded() {
     assert!(!store.discard_failed_turn(THREAD, "t1").unwrap());
     assert_eq!(store.turns(THREAD).unwrap().len(), 1);
     assert_eq!(store.events(THREAD).unwrap().len(), 1);
-    // Nor one that didn't fail.
     store.insert_turn(THREAD, "t2", "finished").unwrap();
     assert!(!store.discard_failed_turn(THREAD, "t2").unwrap());
 }

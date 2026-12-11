@@ -361,7 +361,6 @@ fn keychain_get(name: Name) -> Result<Option<(String, Source)>> {
     let service = crate::flavor::keychain_service();
     match keychain::password(service, name.account()) {
         Ok(v) => Ok(Some((v, Source::Keychain(service)))),
-        // A dev build falls back to the release app's boat key.
         Err(Missing(_)) if crate::flavor::is_dev() && name == Name::BoatKey => {
             let release = crate::flavor::Flavor::Release.keychain_service();
             match keychain::password(release, name.account()) {
@@ -468,14 +467,12 @@ mod tests {
             s.get(Name::BoatKey).unwrap(),
             Some(("boat_env".into(), Source::Env("BOAT_API_KEY")))
         );
-        // An empty variable doesn't count; each secret has its own sources.
         assert_eq!(s.get(Name::ClaudeToken).unwrap(), None);
         s.set(Name::ClaudeToken, "sk-ant-oat01-abc_DEF").unwrap();
         assert_eq!(
             s.get(Name::ClaudeToken).unwrap().unwrap().0,
             "sk-ant-oat01-abc_DEF"
         );
-        // Removed from where it's kept; removing nothing is fine.
         s.remove(Name::ClaudeToken).unwrap();
         assert_eq!(s.get(Name::ClaudeToken).unwrap(), None);
         s.remove(Name::ClaudeToken).unwrap();
@@ -499,7 +496,6 @@ mod tests {
         assert!(err.contains("chmod 600"), "{err}");
         s.files.insert(Name::BoatKey, root.join("missing"));
         assert!(s.get(Name::BoatKey).is_err());
-        // Nowhere to keep it.
         assert!(s.set(Name::BoatKey, "boat_x").is_err());
 
         let kept = root.join("secrets");
@@ -523,7 +519,6 @@ mod tests {
         );
         assert!(s.set(Name::BoatKey, "has \"quotes\"").is_err());
         assert!(s.set(Name::BoatKey, "").is_err());
-        // What it says holds no secret.
         assert!(!format!("{s:?}").contains("boat_x"));
         std::fs::remove_dir_all(&root).unwrap();
     }

@@ -105,7 +105,6 @@ fn command(paths: &Paths, what: &str) -> String {
         .ok()
         .map(|p| crate::shell_word(&p.display().to_string()))
         .unwrap_or_else(|| "flotilla".into());
-    // Absolute: the assistant runs it from wherever it is.
     let secrets = match paths.secrets.as_deref().filter(|_| paths.secrets_given) {
         Some(s) => format!(
             " --secrets-dir {}",
@@ -308,7 +307,6 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        // `flotilla mcp --server` finds it by the address however it's typed.
         let door = door(&paths, Some("https://box.tail1234.ts.net/")).unwrap();
         assert!(door.token.is_some() && door.target == Target::parse(url).unwrap());
         assert!(door_err(&paths, "https://unknown.tail1234.ts.net").contains("flotilla connect"));

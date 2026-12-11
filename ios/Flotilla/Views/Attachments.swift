@@ -71,7 +71,6 @@ struct AttachButton: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let name = url.lastPathComponent
-            // Too big to go is left unread.
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int64(size) > AttachLimits.maxFileMB * AttachLimits.mb {
                 model.attachProblem[key] = "\(name) is over \(AttachLimits.maxFileMB) MB"
                 continue

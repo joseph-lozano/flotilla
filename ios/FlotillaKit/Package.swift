@@ -1,6 +1,4 @@
 // swift-tools-version: 6.2
-// Flotilla's protocol client: the wire, the replica of the views, pairing, and the
-// connection. No UI, so it builds and tests on the Mac (`swift test`) as well as on iOS.
 
 import PackageDescription
 

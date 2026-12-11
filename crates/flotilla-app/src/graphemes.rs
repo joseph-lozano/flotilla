@@ -45,7 +45,6 @@ pub fn handle(
     let text = input.value().to_string();
     let selected = input.selected_range();
     if !selected.is_empty() {
-        // Deleting a selection that cuts a character takes all of it.
         if !matches!(key, Key::Backspace | Key::Delete) {
             return false;
         }
@@ -97,7 +96,6 @@ mod tests {
     fn selections_widen_to_whole_characters() {
         let family = "a👨‍👩‍👧‍👦b";
         let end = family.len() - 1;
-        // Shift+Left from the end of the family selects its last code point only.
         assert_eq!(widen(family, end - 4..end), 1..end);
         assert_eq!(widen(family, 0..2), 0..end);
         assert_eq!(widen("abc", 1..2), 1..2);
@@ -118,11 +116,9 @@ mod tests {
         );
         let accent = "xe\u{301}y";
         assert_eq!(span(accent, 4, Key::Backspace), Some(1..4));
-        // One code point: left to the text box.
         assert_eq!(span("abc", 2, Key::Backspace), None);
         assert_eq!(span("é", 0, Key::Delete), None);
         assert_eq!(span("", 0, Key::Left), None);
-        // A caret left between a letter and its accent: the whole character either way.
         assert_eq!(span(accent, 2, Key::Backspace), Some(1..4));
         assert_eq!(span(accent, 2, Key::Delete), Some(1..4));
     }

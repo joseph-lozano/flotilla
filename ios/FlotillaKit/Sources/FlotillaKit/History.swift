@@ -59,7 +59,6 @@ public struct History: Sendable {
         let marks = Dictionary(d.pages.map { ($0.page, $0.mark) }, uniquingKeysWith: { _, b in b })
         let first = Paging.pageOf(d.older)
         if seen, self.first < first {
-            // Pages that left the view, kept from its copy when they didn't change meanwhile.
             for page in self.first..<first {
                 guard let was = self.marks[page], let now = marks[page] else { continue }
                 let messages = window.filter { Paging.pageOf($0.seq) == page }
@@ -69,7 +68,6 @@ public struct History: Sendable {
                 }
             }
         }
-        // Nothing held that's in the view now, or that's gone.
         held = held.filter { $0.key < first && marks[$0.key] != nil }
         asked = asked.filter { $0.key < first && marks[$0.key] != nil }
         if let w = want, w >= first { want = nil }

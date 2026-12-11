@@ -33,7 +33,6 @@ impl ConnectView {
                 .placeholder("flotilla://pair?u=…  or  https://box.tail1234.ts.net")
         });
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("ABCD-EFGH-JKMN"));
-        // A pasted link brings its code. Enter is the dialog's (`form`): it connects.
         let subs = vec![
             cx.subscribe_in(&link, window, |this, _, event, window, cx| {
                 if let InputEvent::Change = event {
@@ -180,7 +179,6 @@ impl Render for ConnectView {
         let label = |t: &'static str| div().text_xs().font_semibold().child(t);
         v_flex()
             .gap_2()
-            // Where the link comes from; the docs' Pair your clients from the button row.
             .child(
                 div()
                     .pb_1()
@@ -363,7 +361,6 @@ impl Qr {
 
 #[cfg(test)]
 mod tests {
-    // Not `super::*`: gpui_kit's glob brings GPUI's own `test` attribute.
     use super::Qr;
 
     #[test]
@@ -371,7 +368,6 @@ mod tests {
         let qr =
             Qr::new("flotilla://pair?u=https%3A%2F%2Fbox.tail1234.ts.net#ABCDEFGHJKMN").unwrap();
         assert_eq!(qr.dark.len(), qr.width * qr.width);
-        // The top-left finder pattern's outer ring.
         assert!(qr.dark[0] && qr.dark[6] && qr.dark[6 * qr.width] && !qr.dark[qr.width + 1]);
     }
 }

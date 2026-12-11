@@ -217,8 +217,6 @@ pub struct RawEvent {
 
 impl RawEvent {
     pub fn from_value(mut raw: Value) -> RawEvent {
-        // A prompt event carries each attached file whole, as base64: keep only its name and
-        // type, so files never land in the database.
         if let Some(files) = raw
             .pointer_mut("/data/attachments")
             .and_then(Value::as_array_mut)
@@ -239,7 +237,6 @@ impl RawEvent {
             .map(str::to_string);
         let id = match raw.get("id").and_then(Value::as_str) {
             Some(id) => id.to_string(),
-            // The schema allows events without an id; give them a stable stand-in.
             None => format!(
                 "noid-{kind}-{timestamp}-{}",
                 task_id.as_deref().unwrap_or("")

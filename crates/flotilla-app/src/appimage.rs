@@ -15,7 +15,6 @@ pub fn integrate() {
     let Some(appimage) = appimage.to_str() else {
         return;
     };
-    // The spec's rule: a relative XDG_DATA_HOME is ignored.
     let Some(applications) = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|d| d.is_absolute())
@@ -31,7 +30,6 @@ pub fn integrate() {
                 Ok(s) => eprintln!("[appimage] {register:?}: {s}"),
                 Err(e) => eprintln!("[appimage] couldn't run {register:?}: {e}"),
             }
-            // Not registered: no file either, so the next start tries again.
             let _ = std::fs::remove_file(path);
         }
         Ok(None) => {}
@@ -76,7 +74,6 @@ fn exec_arg(path: &str) -> String {
     let mut quoted = String::from("\"");
     for c in path.chars() {
         match c {
-            // Escaped for the quotes, then that backslash for the key file.
             '"' | '`' | '$' => quoted.extend(['\\', '\\', c]),
             '\\' => quoted.push_str(r"\\\\"),
             _ => quoted.push(c),
@@ -110,9 +107,7 @@ mod tests {
              Exec=/home/u/Apps/Flotilla-x86_64.AppImage %u\nTerminal=false\nNoDisplay=true\n\
              MimeType=x-scheme-handler/flotilla;\n"
         );
-        // Started again from the same file: nothing to do.
         assert!(install(&applications, appimage).unwrap().is_none());
-        // Moved: written again, and registered again.
         assert!(
             install(&applications, "/opt/Flotilla.AppImage")
                 .unwrap()

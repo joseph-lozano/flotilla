@@ -174,7 +174,6 @@ impl ThreadRow {
             branch: self.branch.as_deref(),
             project: self.project.as_deref(),
             prs,
-            // What you last wrote, else when it began.
             activity: Some(self.prompted.unwrap_or(self.created)),
             opens: self.opens.as_ref(),
         }
@@ -343,10 +342,8 @@ impl Lists {
     /// `query` typed: what to ask the server for (the query, and how many hits), if anything.
     fn typed(&mut self, query: &str) -> Option<(String, u32)> {
         self.query = query.to_string();
-        // A new query: the first row, unless an arrow moves it; Enter waits for it only.
         (self.chosen, self.moved, self.enter, self.error) = (None, false, false, None);
         let (commands_only, _) = self.parsed();
-        // Only a word long enough for the index finds messages; titles are found here.
         self.searching = !commands_only && search::finds_messages(self.query.trim());
         if !self.searching {
             self.hits.clear();
@@ -433,7 +430,6 @@ impl Lists {
             groups.retain(|(_, rows)| !rows.is_empty());
             return groups;
         }
-        // Typos only when nothing matches at a word start anywhere.
         let thread = |t: &ThreadRow, typos: bool| {
             search::score_thread(&q, &t.subject(), self.now, typos, true).map(Found::of_thread)
         };
@@ -449,7 +445,6 @@ impl Lists {
                     .filter_map(|t| thread(t, false))
                     .any(|m| m.strong));
         let typos = !strong;
-        // Commands by what they say, and by their keywords only (after the threads).
         let mut by_keywords: Vec<(Row, Found)> = Vec::new();
         let mut commands = |entries: &[Entry]| -> Vec<(Row, Found)> {
             let mut rows = Vec::new();
@@ -503,7 +498,6 @@ impl Lists {
         for (_, rows) in &mut groups {
             rows.sort_by(|(_, l), (_, r)| search::compare(l, r));
         }
-        // By their best match, keeping their order on ties.
         let mut ranked: Vec<(u8, usize, SharedString, Vec<Row>)> = groups
             .into_iter()
             .enumerate()
@@ -523,7 +517,6 @@ impl Lists {
             .map(|(_, _, h, rows)| (h, rows))
             .collect();
         if !commands_only {
-            // A thread its title already lists isn't listed again for its messages.
             let titled: std::collections::HashSet<&str> = self
                 .threads
                 .iter()
@@ -653,7 +646,6 @@ impl PaletteView {
         self.lists.moved = true;
         if pick != self.lists.chosen {
             self.lists.chosen = pick;
-            // Its marks follow the highlight.
             cx.notify();
         }
     }
@@ -690,7 +682,6 @@ impl Render for PaletteView {
         }
         let rows = self.lists.rows();
         let target = self.lists.target(&rows);
-        // On Day's light lavender highlight, marks need more of it to show.
         let strong = !cx.theme().mode.is_dark();
         let me = cx.entity().downgrade();
         let (on_query, on_pick, on_select) = (me.clone(), me.clone(), me.clone());
@@ -759,8 +750,6 @@ impl Render for PaletteView {
         }
         self.shown = shown;
         self.lists.chosen = target;
-        // Put in now (not as the element is laid out), so the highlight can go to its row in
-        // these rows before they're drawn. What it gives back is the state, drawn below.
         drop(RenderOnce::render(command, window, cx));
         if self.state.read(cx).selected_index() != at {
             self.state
@@ -771,7 +760,6 @@ impl Render for PaletteView {
             .relative()
             .bg(cx.theme().popover)
             .when(searching, |el| el.min_h(self.height))
-            // Enter while the server is asked: picked once it answers.
             .capture_action(cx.listener(|this, _: &Confirm, _, cx| {
                 if this.lists.searching {
                     this.lists.enter = true;
@@ -858,7 +846,6 @@ fn thread_item(
             let theme = cx.theme();
             let now = flotilla_model::util::now_ms();
             let detail: AnyElement = match &hint {
-                // The label's bytes before the field's text: its marks move by them.
                 Some((line, lead, field)) => {
                     let shift = line
                         .char_indices()
@@ -981,7 +968,6 @@ fn hit_item(h: &SearchHit, strong: bool) -> CommandItem {
                                         })
                                         .child(marked(&h.snippet, &h.marks, strong, cx)),
                                 )
-                                // There's no find in a thread yet: how many of its messages match.
                                 .when(h.hits > 1, |el| {
                                     el.child(div().flex_none().child(matches(h.hits)))
                                 }),
@@ -1024,7 +1010,6 @@ pub fn open(view: Entity<PaletteView>, window: &mut Window, cx: &mut App) {
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::dialog::DialogEntrance;
     let body = view.clone();
-    // At once, no motion: it's opened from the keyboard many times a day.
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
             .w(px(640.))
@@ -1143,7 +1128,6 @@ mod tests {
                 vec![Some(message("t12", 1990)), Some(message("t7", 40))]
             )]
         );
-        // Another query: what "zanzibar" found isn't listed, nor can it be picked.
         l.typed("quokka");
         assert_eq!(
             shown(&l),
@@ -1151,7 +1135,6 @@ mod tests {
             "only \"Searching messages…\""
         );
         assert_eq!(l.target(&l.rows()), None);
-        // Enter now waits; a late answer for the old query changes nothing.
         l.enter = true;
         assert_eq!(l.answered("zanzibar", Ok(vec![hit("t12", 1990)])), None);
         assert_eq!(
@@ -1159,7 +1142,6 @@ mod tests {
             Some(Some(message("t7", 1000))),
             "picks the first row once it's here"
         );
-        // Nothing found: Enter picks nothing.
         l.typed("nothing at all");
         l.enter = true;
         assert_eq!(l.answered("nothing at all", Ok(vec![])), Some(None));
@@ -1176,10 +1158,8 @@ mod tests {
             "the first, to start with"
         );
         l.chosen = Some(message("t20", 1024));
-        // The rows change under it (more come, in another order): it stays on its row.
         l.hits = vec![hit("t20", 1024), hit("t3", 5), hit("t7", 40)];
         assert_eq!(l.target(&l.rows()), Some(message("t20", 1024)));
-        // Its row gone: the first.
         l.hits = vec![hit("t3", 5), hit("t7", 40)];
         assert_eq!(l.target(&l.rows()), Some(message("t3", 5)));
     }
@@ -1189,13 +1169,11 @@ mod tests {
         let mut l = lists();
         assert!(!l.rows().is_empty());
         assert_eq!(l.target(&l.rows()), None, "⌘K then Enter does nothing");
-        // A query with no words (a lone quote) is the same as none: the plain list.
         assert_eq!(l.typed("\""), None);
         assert_eq!(shown(&l), shown(&lists()));
         assert_eq!(l.target(&l.rows()), None);
         l.moved = true;
         assert_eq!(l.target(&l.rows()), Some(Pick::App(AppCommand::NewThread)));
-        // Words: the first row at once.
         l.typed("set");
         assert_eq!(l.target(&l.rows()), Some(Pick::App(AppCommand::Settings)));
     }
@@ -1228,13 +1206,10 @@ mod tests {
             [Some(Pick::Open("d".into()))],
             "archived ones are found"
         );
-        // Nothing at a word start: one typo is forgiven.
         l.typed("cleanpu");
         assert_eq!(group(&l, "Threads"), [Some(Pick::Open("b".into()))]);
-        // Three letters must start a word: "uth" isn't in "oauth".
         l.typed("uth");
         assert!(group(&l, "Threads").is_empty());
-        // Nothing typed: the latest, not archived.
         l.typed("");
         assert_eq!(
             group(&l, "Threads"),
@@ -1251,7 +1226,6 @@ mod tests {
         let mut l = lists();
         l.typed("palette marker");
         l.answered("palette marker", Ok(vec![hit("t7", 40), hit("t9", 3)]));
-        // "Thread 7: palette" matches only "palette": its title doesn't list it, so it stays.
         l.typed("palette");
         l.answered("palette", Ok(vec![hit("t7", 40), hit("t9", 3)]));
         assert_eq!(
@@ -1266,7 +1240,6 @@ mod tests {
             [Some(message("t9", 3))],
             "t7 is listed by its title"
         );
-        // At most ten threads by their messages.
         let many: Vec<SearchHit> = (0..15).map(|k| hit(&format!("m{k}"), k)).collect();
         l.typed("zanzibar");
         l.answered("zanzibar", Ok(many));
@@ -1290,7 +1263,6 @@ mod tests {
             ["Commands"],
             "no command says it: they're the commands"
         );
-        // A thread named for the query lists above a command with it as a keyword.
         let mut l = Lists::new(
             None,
             vec![entry(
@@ -1307,7 +1279,6 @@ mod tests {
             shown(&l).into_iter().map(|(h, _)| h).collect::<Vec<_>>(),
             ["Threads", "Commands"]
         );
-        // A command named for the query stays first.
         let mut l = Lists::new(
             None,
             vec![entry("Reload MCP servers", "", AppCommand::SyncNow)],
@@ -1344,7 +1315,6 @@ mod tests {
         assert_eq!(l.pick_query().as_deref(), Some("palette"));
         l.typed(">arch");
         assert_eq!(l.pick_query(), None, "commands only");
-        // A pick for this query comes first among word matches, typed again.
         let mut picked = row("t12", "Thread 12: palette", NOW - 120, false);
         picked.opens = Some(search::record_open(None, NOW - 1000, Some("palette")));
         let mut l = Lists::new(

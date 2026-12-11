@@ -92,7 +92,6 @@ impl Blobs {
             .open(&path)
             .and_then(|f| f.set_modified(SystemTime::now()));
         if fresh.is_err() {
-            // Written aside, then moved in: a half-written file never has the name.
             let part = self.dir.join(format!(
                 ".{hex}.{}.{}",
                 std::process::id(),
@@ -112,7 +111,6 @@ impl Blobs {
     pub fn copy_from(&self, from: &Blobs) -> (usize, usize) {
         let (mut copied, mut skipped) = (0, 0);
         for entry in std::fs::read_dir(&from.dir).into_iter().flatten().flatten() {
-            // Files are named by their SHA-256; anything else (a half-written `.…`) isn't one.
             let id = format!("b_{}", entry.file_name().to_string_lossy());
             if !valid_id(&id) {
                 continue;
@@ -185,10 +183,8 @@ impl Blobs {
             };
             let id = format!("b_{name}");
             let keep = if name.starts_with('.') {
-                // An upload cut short.
                 age < CLAIM_WITHIN
             } else if !valid_id(&id) || refs.skills.contains(&id) {
-                // Not ours to sweep, or a skill's.
                 true
             } else if refs.unsent.contains(&id) {
                 age < KEEP_UNSENT
@@ -332,10 +328,8 @@ mod tests {
         crate::skills::put(&store, crate::skills::tests_skill("review", &skill.id)).unwrap();
         let exists = |b: &Blob| blobs.size(&b.id).unwrap().is_some();
 
-        // Just uploaded: everything stays.
         let now = SystemTime::now();
         assert_eq!(blobs.sweep(&store, now).unwrap(), 0);
-        // An hour on, what boat has and what nothing refers to go.
         assert_eq!(
             blobs
                 .sweep(&store, now + CLAIM_WITHIN + Duration::from_secs(1))
@@ -344,7 +338,6 @@ mod tests {
         );
         assert!(exists(&sending) && exists(&unsent) && exists(&skill));
         assert!(!exists(&taken) && !exists(&loose));
-        // A week on, prompts never sent let go of theirs; a skill's stays while it's chosen.
         assert_eq!(
             blobs
                 .sweep(&store, now + KEEP_UNSENT + Duration::from_secs(1))
@@ -359,7 +352,6 @@ mod tests {
                 .unwrap(),
             1
         );
-        // Uploading it again counts from then.
         let again = blobs.put(b"skill").unwrap();
         assert_eq!(
             blobs.sweep(&store, now + Duration::from_secs(1)).unwrap(),

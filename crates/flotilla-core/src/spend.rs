@@ -177,7 +177,6 @@ fn read_file(path: &Path, cursor: &Cursor) -> Option<FileRead> {
         line.clear();
         match r.read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => break,
-            // Still being written: the next read starts with it.
             Ok(_) if line.last() != Some(&b'\n') => break,
             Ok(n) => read.to += n as u64,
         }
@@ -246,10 +245,8 @@ pub fn claude(v: &Value) -> Vec<Record> {
         cache_read: count(&u["cache_read_input_tokens"]),
         cache_write: count(&u["cache_creation_input_tokens"]),
         output: count(&u["output_tokens"]),
-        // Anthropic counts thinking in output and doesn't give it apart.
         reasoning: 0,
     };
-    // Of the cache writes, those kept an hour.
     let hour = |u: &Value, t: &TokenTotals| {
         count(&u["cache_creation"]["ephemeral_1h_input_tokens"]).min(t.cache_write)
     };
@@ -595,19 +592,15 @@ mod tests {
         let text = std::fs::read_to_string(format!("{DATA}/{}", from(MAIN))).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         let half = lines.len() / 2;
-        // The first turn: half of the session, the first subagent.
         server.write(&conv, MAIN, &(lines[..half].join("\n") + "\n"));
         server.put(&conv, SUB1, &from(SUB1));
         let first = server.read();
         assert!(first > 0);
-        // The second turn: the rest, and the second subagent.
         server.append(&conv, MAIN, &(lines[half..].join("\n") + "\n"));
         server.put(&conv, SUB2, &from(SUB2));
         assert_eq!(first + server.read(), 8);
         assert_eq!(server.read(), 0);
         assert_eq!(server.totals(), haiku(8, t(16, 107_961, 30_589, 788, 0)));
-        // Of the 30,589 cache writes, 11,756 were kept an hour ($0.20 a million, not five
-        // minutes' $0.125): $0.006181, not the $0.005299 all at five minutes' rate.
         let claude: f64 = 16. * 0.1e-6
             + 107_961. * 0.01e-6
             + (30_589. - 11_756.) * 0.125e-6
@@ -623,7 +616,6 @@ mod tests {
         const RUN: &str = "a1ba490d-5359-4bfc-a174-265fd7496167";
         let server = Server::new("own");
         let conv = server.conversation.clone();
-        // Recorded on the server on 2026-12-04: three replies of its own, one of a subagent's.
         server.put(
             &conv,
             &format!("{RUN}.jsonl"),
@@ -631,7 +623,6 @@ mod tests {
         );
         let sub = format!("{RUN}/subagents/agent-a685e604dab9a82d4.jsonl");
         server.put(&conv, &sub, &format!("server/{sub}"));
-        // Another thread's conversation.
         server.put("server-2", SESSION, CLAUDE);
         let (reading, new) = server.read_all();
         assert_eq!(new, 4);
@@ -643,8 +634,6 @@ mod tests {
                 .iter()
                 .all(|f| Path::new(&f.path).starts_with(&own))
         );
-        // 2 + 2 + 2 in (and the subagent's 2), 5,993 + 6,329 read from the cache, 5,993 + 336 +
-        // 3,883 (an hour) + 3,207 (five minutes, the subagent's) written to it, 138 out.
         assert_eq!(server.totals(), haiku(4, t(8, 12_322, 13_419, 138, 0)));
         let hour_writes = 5_993. + 336. + 3_883.;
         let want = 8. * 0.1e-6
@@ -653,15 +642,12 @@ mod tests {
             + hour_writes * 0.2e-6
             + 138. * 0.5e-6;
         assert!((server.cost() - want).abs() < 1e-12, "{}", server.cost());
-        // The other thread's read counts its own: four replies (each line a content block,
-        // its usage repeated).
         let c = cursor(&server.store, "t2", "server-2");
         let (records, c) = records(&read(&server.project("server-2"), &c), c);
         assert_eq!(
             keep(&server.store, "t2", &records, &c, &server.rates, NOW).unwrap(),
             4
         );
-        // A conversation with no records yet: nothing.
         assert_eq!(
             read(&server.project("server-3"), &Cursor::default()),
             Reading::default()
@@ -699,16 +685,11 @@ mod tests {
         let server = Server::new("each");
         let conv = server.conversation.clone();
         server.put(&conv, SESSION, CLAUDE);
-        // Four replies, each written once per content block (its usage repeated), and the
-        // reply being written as it was copied is left for the next read.
         assert_eq!(server.read(), 4);
         let want = haiku(4, t(8, 80_006, 7_855, 1_254, 0));
         assert_eq!(server.totals(), want);
-        // Read again: nothing has grown, so nothing's read or counted.
         assert_eq!(server.read(), 0);
         assert_eq!(server.totals(), want);
-        // The line being written is finished, and another reply follows half written: the
-        // finished one counts, once.
         server.append(&conv, SESSION, r#"ens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4},"id":"msg_mid"},"timestamp":"2026-11-01T13:25:21.000Z"}"#);
         server.append(&conv, SESSION, "\n{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_next\",\"usa");
         assert_eq!(server.read(), 1);
@@ -756,7 +737,6 @@ mod tests {
             &std::fs::read_to_string(format!("{DATA}/prices/litellm.json")).unwrap(),
         )
         .unwrap();
-        // A read with the first fetch failing: read, but nothing counted or moved on.
         let c = cursor(&server.store, "t1", &conv);
         assert_eq!(records(&read(&server.project(&conv), &c), c).0.len(), 1);
         assert!(prices.for_counting_with(NOW, || None).is_none());
@@ -767,7 +747,6 @@ mod tests {
                 ..Cursor::default()
             }
         );
-        // The next read, a minute on, with the prices fetched: counted, at Haiku 5.5's 100k tier.
         let rates = prices
             .for_counting_with(NOW + 60_000, || Some(doc.clone()))
             .unwrap();
@@ -775,7 +754,6 @@ mod tests {
         server.rates = (*rates).clone();
         assert_eq!(server.read(), 1);
         assert!((server.cost() - 0.1025).abs() < 1e-12, "{}", server.cost());
-        // Fetched, the table is used as it is.
         assert!(
             prices
                 .for_counting_with(NOW + 120_000, || panic!("fetched again"))
@@ -789,8 +767,6 @@ mod tests {
         server.put("server-1", SESSION, CLAUDE);
         assert_eq!(server.read(), 4);
         let before = server.totals();
-        // The thread's next conversation, with a session resumed from the last one (its
-        // replies copied): read from the start, and none of it is new.
         server.conversation = "server-2".into();
         server.put("server-2", SESSION, CLAUDE);
         server.put("server-2", "resumed.jsonl", CLAUDE);
@@ -800,11 +776,9 @@ mod tests {
             2,
             "the last conversation's files are let go"
         );
-        // A file made again at the same path, with other replies, is read from its start.
         server.write("server-2", SESSION, "{\"type\":\"assistant\",\"timestamp\":\"2026-11-01T13:30:00Z\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_new\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}\n");
         assert_eq!(server.read(), 1);
         assert_eq!(server.totals()[0].2, before[0].2 + 1);
-        // A file gone is let go.
         std::fs::remove_file(server.project("server-2").join("resumed.jsonl")).unwrap();
         assert_eq!(server.read(), 0);
         assert_eq!(cursor(&server.store, "t1", "server-2").files.len(), 1);
@@ -849,13 +823,11 @@ mod tests {
             })
             .collect();
         assert_eq!(rows.len(), 2, "{rows:?}");
-        // Base: 80k in at $0.10, 40k from the cache at $0.01, 2k out at $0.50 a million.
         assert_eq!((rows[0].0, rows[0].1), (2, 120_000));
         assert!(
             (rows[0].2 - (80_000. * 0.1e-6 + 40_000. * 0.01e-6 + 2_000. * 0.5e-6)).abs() < 1e-12,
             "{rows:?}"
         );
-        // Past 100k: 150k in at $0.50, 50k from the cache at $0.05, 1k out at $2.50.
         assert_eq!((rows[1].0, rows[1].1), (1, 200_000));
         assert!(
             (rows[1].2 - (150_000. * 0.5e-6 + 50_000. * 0.05e-6 + 1_000. * 2.5e-6)).abs() < 1e-12,
@@ -883,7 +855,6 @@ mod tests {
             ),
             ("claude:msg_1:req_1", Speed::Fast, t(10, 20, 30, 40, 0), 12)
         );
-        // An hour's writes are no more than the writes.
         assert_eq!(
             (
                 r[1].model.as_str(),
@@ -941,7 +912,6 @@ mod tests {
             .find(|h| h.model == "claude-haiku-5-5")
             .unwrap();
         assert_eq!((haiku.requests, haiku.hour_ms % BUCKET_MS), (1, 0));
-        // 50k in at $0.10 and out at $0.50 a million (below its 100k tier).
         assert!((haiku.cost.unwrap().total() - 0.03).abs() < 1e-9);
         assert_eq!(
             v.hours
@@ -951,7 +921,6 @@ mod tests {
                 .cost,
             None
         );
-        // Deleting the thread keeps what it spent.
         store.delete_thread("t1").unwrap();
         assert_eq!(view(&store, &rates, None, NOW).unwrap().hours.len(), 2);
         assert_eq!(
@@ -989,7 +958,6 @@ mod tests {
             -(9 * 60 + 30),
         ] {
             let offset_ms = offset * min;
-            // Local midnight, in UTC.
             let midnight = day + DAY_MS - offset_ms;
             let store = Store::open_in_memory().unwrap();
             keep(

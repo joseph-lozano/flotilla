@@ -186,7 +186,6 @@ fn serve(stream: TcpStream, sessions: &Mutex<HashMap<String, Session>>, tools: &
                         "error": {"code": -32700, "message": e.to_string()}})),
                 ),
             },
-            // No server-sent stream: every answer comes back with its request.
             ("GET", "/mcp", Some(_)) => respond(&mut w, "405 Method Not Allowed", None),
             ("DELETE", "/mcp", Some(_)) => respond(&mut w, "200 OK", None),
             _ => respond(&mut w, "404 Not Found", None),
@@ -221,8 +220,6 @@ pub(super) fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Valu
         }
         "ping" => Ok(json!({})),
         "tools/list" => {
-            // Every tool loaded up front, not behind Claude Code's tool search: they're the
-            // only tools it has.
             let mut tools = super::tools::list(session.hand_offs);
             for t in tools.as_array_mut().into_iter().flatten() {
                 t["_meta"] = json!({"anthropic/alwaysLoad": true});
@@ -232,7 +229,6 @@ pub(super) fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Valu
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            // Claude Code names the call on every one: an ask stands in for it in the thread.
             let call = params
                 .pointer("/_meta/claudecode~1toolUseId")
                 .and_then(Value::as_str);

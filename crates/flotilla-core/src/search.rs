@@ -95,7 +95,6 @@ fn words_phrase(words: &[String]) -> Option<String> {
 fn shown(kind: HitKind, text: &str, parent: Option<&str>) -> (Option<String>, String) {
     use flotilla_model::{orchestrate, side};
     let (from, body): (Option<String>, Cow<str>) = 'shown: {
-        // Flotilla's own reads the same as a prompt or as a steer (into a running turn).
         if kind != HitKind::Prompt && !(kind == HitKind::Steer && orchestrate::by_flotilla(text)) {
             break 'shown (None, text.into());
         }
@@ -199,7 +198,6 @@ impl Candidate {
                     references: refs.clone(),
                 })
                 .collect(),
-            // What you last wrote, else when it began.
             activity: Some(self.prompted.unwrap_or(self.created_ms)),
             opens: self.opens.as_ref(),
         }
@@ -244,7 +242,6 @@ impl Store {
         let query = query.join(" ");
         let folded = search::fold_query(&query);
         let threads = self.candidates()?;
-        // Ties keep this order: the newest thread first, then by id, the same every time.
         let mut order: Vec<(&String, &Candidate)> = threads.iter().collect();
         order.sort_by(|(a, x), (b, y)| y.created_ms.cmp(&x.created_ms).then(a.cmp(b)));
         let ranked = search::rank(order, |(id, c), typos| {
@@ -270,7 +267,6 @@ impl Store {
         }
         let shown: HashSet<&str> = titles.iter().map(|h| h.thread.as_str()).collect();
         let messages = self.message_hits(&query, &folded, &threads, &shown, now, limit)?;
-        // Titles first, but a fifth of the room stays for messages.
         let room = messages.len().min(limit / 5);
         titles.truncate(limit - room);
         titles.extend(messages);
@@ -348,9 +344,6 @@ impl Store {
         };
         let mut rows = self.message_rows(&tokens, listed)?;
         let mut seen: HashSet<i64> = rows.iter().map(|r| r.id).collect();
-        // A delivery is also found by who it's from ("From <a thread>"), which its text may not
-        // have: if a word could be from that, Flotilla's deliveries in hand-offs' threads (an
-        // answer brought to the parent, the task handed to the child) are read too.
         let froms: String = std::iter::once("From")
             .chain(
                 parents
@@ -382,9 +375,6 @@ impl Store {
                     .filter(|r| !listed.contains(r.thread.as_str()) && seen.insert(r.id)),
             );
         }
-        // Each thread's best message, and how many matched that well: a thread that keeps using
-        // the word ranks above a passing mention, and weaker hits ("Trust" for "rust") never add
-        // to a whole word's count.
         let mut best: HashMap<String, Best> = HashMap::new();
         for row in rows {
             let (Some(kind), Some(text)) = (HitKind::of_message(&row.kind), row.body.as_deref())
@@ -452,7 +442,6 @@ impl Store {
                     hits: b.hits,
                     at: b.row.at,
                     picked_at: search::MessageRank::picked(c.opens.as_ref(), folded, now),
-                    // Use counts what you last wrote, not when it began.
                     boost: search::usage_boost(c.prompted, c.opens.as_ref(), now),
                 };
                 (rank, b)
@@ -465,7 +454,6 @@ impl Store {
             .into_iter()
             .map(|(_, b)| {
                 let body: Vec<char> = b.body.chars().collect();
-                // The match's place in what's shown, past who it's from.
                 let lead = b.from.as_ref().map_or(0, |f| f.chars().count() + 1);
                 let snippet = search::snippet(&body, b.found.offset.saturating_sub(lead));
                 let marks = search::byte_ranges(&snippet, &search::token_ranges(&snippet, query));
@@ -509,7 +497,6 @@ impl Store {
                 .query_map([&shown], read_row)?
                 .collect::<rusqlite::Result<_>>()?);
         };
-        // Where the newest CANDIDATES end, if the index has more.
         let cut: Option<i64> = self.conn().query_row(&format!("SELECT rowid FROM message_search WHERE message_search MATCH ?1 ORDER BY rowid DESC LIMIT 1 OFFSET {}", CANDIDATES - 1), [&fts], |r| r.get(0)).optional()?;
         let select = |index: &str, older: bool| {
             format!(
@@ -724,7 +711,6 @@ mod tests {
                 [("t".into(), HitKind::Text, Some(0))],
                 "{q:?} in {body:?}"
             );
-            // And a message without it isn't.
             write(
                 &store,
                 "t",
@@ -756,7 +742,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Rename ThreadSearchService before shipping"]
         );
-        // "ab" alone can't use the index; with a longer word it narrows what that found.
         assert!(found(&store, "ab").is_empty());
         assert_eq!(found(&store, "renam be").len(), 1);
         assert!(found(&store, "renam ab").is_empty());
@@ -764,7 +749,6 @@ mod tests {
 
     #[test]
     fn of_equal_matches_the_newest_said_first_not_the_newest_written() {
-        // An imported history lands after newer messages in row order.
         let store = with(&[("recent", "Recent"), ("imported", "Imported")]);
         write(
             &store,
@@ -799,7 +783,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("about", 12), ("mention", 1)]
         );
-        // "lark" inside "Clark" is weaker: it never adds to a whole word's count.
         let store = with(&[("clarks", "Notes"), ("larks", "Plans")]);
         let mut rows = vec![(0, "prompt", "Lark once", NOW - 57 * MIN)];
         rows.extend((1..=31).map(|k| (k, "text", "Clark the plan", NOW - 57 * MIN)));
@@ -868,7 +851,6 @@ mod tests {
             .record_open("picked", NOW - MIN, Some("plover"))
             .unwrap();
         assert_eq!(threads(&store, "plover", Some(1)), ["picked"]);
-        // Its pick is the same for everyone that asks: the server keeps it.
         assert_eq!(store.opens().unwrap()["picked"].picks[0].query, "plover");
     }
 
@@ -944,9 +926,7 @@ mod tests {
                 NOW - 55 * MIN,
             ),
         );
-        // Past the newest 10,000: the words apart aren't read (T3 stops there)...
         assert!(threads(&store, "ci kestrel", None).is_empty());
-        // ...but the words as typed, together, are found however old (Flotilla's).
         assert_eq!(threads(&store, "kestrel ci", None), ["old"]);
     }
 
@@ -982,11 +962,9 @@ mod tests {
         for q in ["검색 기능", "がんばって", "部署", "fts", "enable"] {
             assert_eq!(threads(&store, q, None), ["s"], "{q}");
         }
-        // "res" inside "addresses" doesn't hide the accented word after it.
         let mut res = threads(&store, "res", None);
         res.sort();
         assert_eq!(res, ["addresses", "s"]);
-        // A word beats the same letters inside a longer word, even in an older message.
         let store = with(&[("rust", "Notes"), ("trust", "Build")]);
         write(
             &store,
@@ -1028,10 +1006,7 @@ mod tests {
             ["start"],
             "with one slot, the best title keeps it"
         );
-        // Nothing matches exactly: one typo is forgiven.
         assert_eq!(threads(&store, "tokesn", None), ["start"]);
-        // Titled threads are left out in the query, before the read stops: a thread found only by
-        // an older message still comes, behind a titled one with all but one of the newest hits.
         let store = with(&[("message", "Unrelated"), ("titled", "Grebe")]);
         write(
             &store,
@@ -1061,7 +1036,6 @@ mod tests {
                 })
                 .unwrap();
         }
-        // The newest first, then by id; a fresh map each search mustn't reorder them.
         for _ in 0..20 {
             assert_eq!(threads(&store, "fix", None), ["c", "a", "b"]);
             assert_eq!(threads(&store, "fix", Some(1)), ["c"]);
@@ -1078,11 +1052,9 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(threads(&store, "goldbug", None), ["b", "a"], "opened often");
-        // Opens of a thread that's gone aren't kept; a deleted thread takes its own.
         store.record_open("gone", NOW, Some("x")).unwrap();
         store.delete_thread("b").unwrap();
         assert!(store.opens().unwrap().is_empty());
-        // The sidebar carries them, and when you last wrote.
         store.record_open("a", NOW, Some("gold")).unwrap();
         write(
             &store,
@@ -1245,7 +1217,6 @@ mod tests {
             store.search_at("c9", None, NOW).unwrap().is_empty(),
             "not by its id"
         );
-        // Into a running turn, it went as a steer: it reads the same.
         let steered = "[flotilla] Agents answered (1):\n\n### \"Sleep then ready\" (f72a1419-dbb3-47cd-a19c-d30eb2255730) finished:\n\nready and waiting";
         let answer = orchestrate::wake_text(
             "c",
@@ -1317,7 +1288,6 @@ mod tests {
             vec![("a".into(), HitKind::Text, Some(0))]
         );
         assert_eq!(found(&store, "start OR zebra"), vec![]);
-        // A huge query is cut to its first words, on a character.
         let huge = format!("{} {}", "start ".repeat(5000), "é".repeat(5000));
         assert_eq!(
             found(&store, &huge),
@@ -1524,7 +1494,6 @@ mod rebuilds {
                 .collect()
         };
         assert_eq!(words, want, "the word index too");
-        // And each by its own text: every message is found by a word of its own.
         let mut st = conn
             .prepare(&format!(
                 "SELECT id, {} FROM messages m WHERE {} IS NOT NULL",
@@ -1564,10 +1533,8 @@ mod rebuilds {
         let store = store_with(30);
         in_step(&store);
         let before = ids(&store);
-        // Nothing new: nothing written.
         store.rebuild_messages("t1").unwrap();
         assert_eq!(ids(&store), before);
-        // A reply edited (boat rewrites a response), and a turn added: those rows only.
         let mut edited = turn(4, "reply 4: now with exponential backoff", None);
         edited.truncate(2);
         store.apply_events("t1", &edited[1..], false).unwrap();
@@ -1611,7 +1578,6 @@ mod rebuilds {
     #[test]
     fn a_message_put_in_earlier_shifts_the_rest_and_the_index_follows() {
         let store = store_with(10);
-        // An event boat reports late, timed before the rest: everything after moves down one.
         let late = RawEvent::from_value(
             serde_json::json!({"id": "late", "taskId": "task-0", "type": "response", "timestamp": 1_793_000_000_500i64, "conversationId": "c", "data": {"content": "a late remark about zebras", "model": "m"}}),
         );
@@ -1620,7 +1586,6 @@ mod rebuilds {
         in_step(&store);
         let hits = store.search("zebras", None).unwrap();
         assert_eq!(hits.iter().map(|h| h.seq).collect::<Vec<_>>(), [Some(1)]);
-        // Every later message is found where it is now.
         for k in 1..10usize {
             let hits = store.search(&format!("prompt number {k}"), None).unwrap();
             let seqs: Vec<Option<i64>> = hits
@@ -1659,13 +1624,11 @@ mod rebuilds {
                 .collect();
             store.apply_events("t1", &events, false).unwrap();
             store.rebuild_messages("t1").unwrap();
-            // Holes in the ids, as deletes leave them, for VACUUM to close if it could.
             store
                 .conn()
                 .execute("DELETE FROM messages WHERE seq % 7 = 3", [])
                 .unwrap();
             in_step(&store);
-            // An older messages version: dropped and made again on open, index too.
             store.kv_set("messages_version", "5").unwrap();
         }
         let store = Store::open(&db).unwrap();
@@ -1679,7 +1642,6 @@ mod rebuilds {
                 .count(),
             1
         );
-        // A database from before the word index: it's made from the messages on open.
         store.conn().execute_batch("DROP TRIGGER message_words_insert; DROP TRIGGER message_words_update; DROP TRIGGER message_words_delete; DROP TABLE message_words;").unwrap();
         drop(store);
         let store = Store::open(&db).unwrap();
@@ -1689,7 +1651,6 @@ mod rebuilds {
             .execute("DELETE FROM messages WHERE seq % 5 = 1", [])
             .unwrap();
         drop(store);
-        // `flotilla import` copies with VACUUM INTO: ids (and so the index) come through.
         let target = dir.join("imported").join("flotilla.db");
         Store::import(&db, &target, false).unwrap();
         let copy = Store::open(&target).unwrap();

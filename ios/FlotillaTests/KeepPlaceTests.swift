@@ -16,7 +16,6 @@ import Testing
         let keep = keep(["m1": -20, "m2": 30, "m3": 300])
         keep.note()
         #expect(keep.anchor?.id == "m2", "the first row whose top is on screen")
-        // A page went in above and pushed it down 40 pt: scrolled down as much.
         #expect(keep.correction("m2", 70) == 190)
         #expect(keep.correction("m3", 340) == nil, "only the row kept")
         #expect(keep.correction("m2", 30.2) == nil, "not moved")

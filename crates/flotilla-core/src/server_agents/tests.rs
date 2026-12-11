@@ -167,7 +167,6 @@ fn a_turn_becomes_boat_shaped_events() {
     assert_eq!(inner["content"], "Cargo.toml\nsrc");
     assert_eq!(events["msg_2"]["data"]["content"], "Two entries.");
 
-    // And `normalize` reads them as it reads boat's.
     let mut raw: Vec<RawEvent> = events.into_values().map(RawEvent::from_value).collect();
     raw.sort_by_key(|e| e.timestamp);
     let messages = crate::normalize::normalize("t1", &raw, &[]);
@@ -220,7 +219,6 @@ fn events_page_like_boat_and_survive_a_restart() {
                 "data": {"content": format!("reply {i}")}}),
             );
         }
-        // A newer version of an event replaces it.
         let mut e = c.event("e1").unwrap().clone();
         e["data"]["content"] = json!("reply 1, again");
         c.put(e);
@@ -253,7 +251,6 @@ fn events_page_like_boat_and_survive_a_restart() {
     assert_eq!(events.len(), 2);
     assert!(!has_more);
 
-    // Read back from its folder.
     let again = agents(dir.path());
     let EventsPage::Page { events, .. } = again.events_page(&conv_id, None, 10, None).unwrap()
     else {
@@ -328,7 +325,6 @@ fn your_skills_go_in_claude_codes_folder_and_change_with_settings() {
     let db = dir.path().join("flotilla.db");
     let store = crate::store::Store::open(&db).unwrap();
     let a = Arc::new(ServerAgents::new(&db, BoatClient::new("k".into()).unwrap()));
-    // A skill folder, packed as a client packs it.
     let pack = |name: &str, body: &str| {
         let src = dir.path().join(format!("src-{name}"));
         std::fs::create_dir_all(src.join(name)).unwrap();
@@ -362,7 +358,6 @@ fn your_skills_go_in_claude_codes_folder_and_change_with_settings() {
         std::fs::read_to_string(skills.join("deploy/SKILL.md")).unwrap(),
         "# Deploy"
     );
-    // Claude Code's own skill of another name is left alone; one removed in Settings goes.
     std::fs::create_dir_all(skills.join("mine")).unwrap();
     crate::skills::remove(&store, "deploy").unwrap();
     pack("review", "# Review");
@@ -380,7 +375,6 @@ fn only_the_repos_skills_commands_and_subagents_come_from_the_vm() {
         format!(".claude/skills/deploy/SKILL.md\t{}", b("# Deploy")),
         format!(".claude/commands/ping.md\t{}", b("ping")),
         format!(".claude/agents/reviewer.md\t{}", b("review")),
-        // Anything else of the repo's, or a way out of the working folder, isn't written.
         format!(".claude/settings.json\t{}", b("{\"hooks\":{}}")),
         format!(".claude/skills/../../../../etc/x\t{}", b("no")),
         format!("/etc/passwd\t{}", b("no")),
@@ -829,7 +823,6 @@ fn a_renewal_keeps_the_vms_own_auto_stop() {
     assert!(auto_stop::renew(&boat, "bx_1", || true).unwrap().is_none());
     assert_eq!(*log.lock().unwrap(), ["GET /sandboxes/bx_1"]);
 
-    // One the agent gave two hours keeps them, counted from now.
     let (url, log) = boat_with_a_vm(json!(7200));
     let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
     let sb = auto_stop::renew(&boat, "bx_1", || true).unwrap().unwrap();

@@ -14,8 +14,6 @@ import Testing
         guard case .success(.hits(let hits))? = Reply.result(answer) else { Issue.record("not hits"); return }
         #expect(hits.count == 2, "a kind this phone doesn't know is left out")
         #expect(hits[0].kind == .title && hits[0].seq == nil && hits[0].markedRanges.map { String(hits[0].snippet[$0]) } == ["retry"])
-        // "…é ✓ the " is 14 bytes: the mark at 14..<19 is "retry"; one past the end, and one
-        // inside the ellipsis's bytes, are dropped.
         #expect(hits[1].seq == 157 && hits[1].at == nil && hits[1].hits == 4)
         #expect(hits[1].markedRanges.map { String(hits[1].snippet[$0]) } == ["retry"])
         #expect(hits[1].id == "t1:157" && hits[0].id == "t1:title")
@@ -122,10 +120,8 @@ import Testing
         #expect(!Search.findsMessages("df -h"), "short words only narrow")
         #expect(!Search.findsMessages("ls"))
         #expect(!Search.findsMessages(" "))
-        // A control character (a NUL) only separates words, as on the server.
         #expect(Search.messageTokens("retry\u{0}loop\u{1}x").words == ["retry", "loop", "x"])
         #expect(Search.foldQuery("Retry\u{0}Loop") == "retry loop")
-        // Quotes inside control characters still come off, as on the server.
         #expect(Search.foldQuery("\u{0}\"retry\"\u{0}") == "retry")
         #expect(Search.messageTokens("\u{0}\"retry\"\u{0}").words == ["retry"])
     }

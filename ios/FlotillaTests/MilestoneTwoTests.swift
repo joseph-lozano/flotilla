@@ -34,12 +34,10 @@ import Testing
         #expect(found("SPI") == ["spike"])
         #expect(rows.first { $0.value == "spike" }?.inUse == true)
         #expect(rows.first { $0.value == "#4" }?.disabled == true)
-        // A PR's branch merges into its base; a plain branch into the default branch.
         #expect(BranchChoice.onBranch(Self.project, lists: lists, value: "fix-login") == OnBranch(name: "fix-login", base: "next"))
         #expect(BranchChoice.onBranch(Self.project, lists: lists, value: "spike") == OnBranch(name: "spike", base: "main"))
         #expect(BranchChoice.onBranch(Self.project, lists: lists, value: "") == nil)
         #expect(BranchChoice.onBranch(Self.project, lists: lists, value: "#4") == nil)
-        // Before the lists load, a chosen branch shows; then a note.
         let early = BranchChoice.rows(Self.project, lists: nil, inUse: [], chosen: OnBranch(name: "fix-login", base: "main"))
         #expect(early.map(\.value) == ["", "fix-login", "#loading"])
         let failed = BranchChoice.rows(Self.project, lists: .failure(ServerError("gh isn't signed in")), inUse: [], chosen: nil)
@@ -89,12 +87,10 @@ import Testing
         #expect(dropped.map(\.token) == ["token-da", "token-dc"], "handed on, to revoke this phone with")
         #expect(Keychain.token(server: a.id) == nil && Keychain.token(server: c.id) == nil, "the others' tokens are gone")
         #expect(Keychain.token(server: b.id) == "token-db")
-        // Written as one server: read again, nothing more goes.
         #expect(d.data(forKey: "pairedServers") == nil)
         let again = PairedServer.load(d)
         #expect(again.server == b && again.dropped.isEmpty)
 
-        // None in use: none kept, every token gone.
         d.set(try JSONEncoder().encode(List(all: [a], current: nil)), forKey: "pairedServers")
         #expect(Keychain.set("token-da", server: a.id))
         let none = PairedServer.load(d)
@@ -112,7 +108,6 @@ import Testing
         #expect(model.shows(ours))
         model.opened(ours)
         #expect(model.path == ["t1"])
-        // Not paired: nothing is ours.
         let unpaired = AppModel(server: nil, token: nil)
         #expect(!unpaired.shows(ours))
         unpaired.opened(ours)

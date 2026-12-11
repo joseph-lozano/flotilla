@@ -84,19 +84,14 @@ final class FlotillaUITests: FlotillaUITestCase {
         hold.tap()
         sleep(2)
         XCTAssertFalse(app.staticTexts["Merging…"].exists, "a tap mustn't merge")
-        // Held part way, a few times, while the host takes screenshots.
         for _ in 0..<4 {
             hold.press(forDuration: 0.9)
             usleep(400_000)
         }
         XCTAssertFalse(app.staticTexts["Merging…"].exists, "a press let go early mustn't merge")
-        // Pressed, then slid up onto the messages and held there past the hold's end: backing
-        // out of the press never merges.
         let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
         hold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.2, thenDragTo: away, withVelocity: .fast, thenHoldForDuration: 1.6)
-        // A merge asked for would show as "Merging…", or as an alert at once (an offline server
-        // refuses it).
         XCTAssertFalse(app.staticTexts["Merging…"].waitForExistence(timeout: 1), "a press that slides off mustn't merge")
         XCTAssertFalse(app.alerts.firstMatch.exists, "a press that slides off mustn't ask to merge")
         XCTAssertTrue(hold.exists, "Hold to merge, still there to hold")
@@ -160,7 +155,6 @@ final class FlotillaUITests: FlotillaUITestCase {
         composer.tap()
         composer.typeText(text)
         app.buttons["send"].tap()
-        // Out of the way of the reply.
         app.buttons["send"].swipeDown()
         for i in 0..<45 {
             usleep(1_000_000)

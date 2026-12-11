@@ -119,7 +119,6 @@ def main():
             public(db)
     if "--empty" in sys.argv:
         empty(db)
-    # What the scrub missed, anywhere: no database is left to use.
     left = leaks(db)
     if left:
         db.close()
@@ -127,15 +126,11 @@ def main():
             if os.path.exists(path + suffix):
                 os.remove(path + suffix)
         sys.exit(f"a real machine's name is still in {', '.join(f'{t}.{c} ({n})' for t, c, n in left)}: add a stand-in for it")
-    # Nothing left out stays in the file's free pages either.
     db.commit()
     db.execute("VACUUM")
     print(f"threads: {db.execute('SELECT count(*) FROM threads').fetchone()[0]} in {path}")
 
 
-# What the recordings may say about real machines, and what each reads as instead: boat VM
-# hostnames, any tailnet's name, and the machine names listed (one a line) in
-# ~/.config/flotilla-dev/scrub or $DEV_DB_SCRUB (comma-separated), which stay out of the repo.
 def _names():
     path = os.path.expanduser("~/.config/flotilla-dev/scrub")
     listed = open(path).read().splitlines() if os.path.exists(path) else []
@@ -249,9 +244,6 @@ def delegate(db):
     start = side.get("started_ms") or 1793452680000
     end = side.get("ended_ms") or start + 30000
     task = side["task"] + "\n\n(Another agent handed you this task; your final message goes back to it.)"
-    # Its task and answer as boat-shaped events (Codex's), as `--stress` writes its thread:
-    # messages are derived, and the server rebuilds them from the events when it opens the
-    # database.
     conv, turn = "c_codexrev", "task-codexrev"
     for table in ("events", "turns", "messages"):
         db.execute(f"DELETE FROM {table} WHERE thread_id=?", (CODEX_REVIEW,))
@@ -314,7 +306,6 @@ def agent_usage(db, out):
     CREATE INDEX IF NOT EXISTS agent_usage_seen_at ON agent_usage_seen (at);
     DELETE FROM agent_usage;
     """)
-    # (harness, model, speed, days it ran in 30, tokens a day: input, cache read, cache write, output, reasoning)
     models = [
         ("claude-code", "claude-opus-5-5", "standard", 22, (600_000, 18_000_000, 900_000, 180_000, 0)),
         ("claude-code", "claude-opus-5-5", "fast", 4, (200_000, 6_000_000, 300_000, 60_000, 0)),
@@ -455,7 +446,6 @@ def ask(db, answered):
                    (ASK, key, eid, task, kind, ts, json.dumps(raw)))
     db.execute("INSERT INTO turns (thread_id, prompt_id, status, done, settled, done_at, created_at) VALUES (?, ?, 'finished', 1, 1, '2026-11-01T22:12:26.000Z', '2026-11-01T22:12:16.000Z')", (ASK, task))
     if answered:
-        # The answer as it went (`ask::reply_text`), and the agent's turn on it, as boat showed them.
         nxt = "task-ask-2"
         result = {"content": json.dumps({"type": "bash_output", "pending": False, "command": "printf DONE > /home/user/beta.txt", "description": "", "content": "(no output, exit 0)", "error": False}), "is_error": False, "tool_use_id": "exec-bddd06e3", "type": "tool_result"}
         more = [
@@ -537,8 +527,6 @@ def stress(db, turns):
                 tool(task, "Grep", {"pattern": "backoff", "path": "/home/user/slug"},
                      {"type": "generic_tool", "pending": False, "toolName": "Grep", "output": "\n".join(f"src/retry_{i}.py:{i * 3}: backoff" for i in range(12))})
         if t % 10 == 5:
-            # Huge: a 400 KB log, a 2,000-line read, a 120 KB file written with multibyte text
-            # across the 32 KB cut.
             log = "\n".join(f"[{i:06d}] retry attempt {i % 7} for job {i} backed off {i % 30}s — ok ✓" for i in range(5200))
             tool(task, "Bash", {"command": "cat logs/retry.log", "description": "Read the retry log"},
                  {"type": "bash_output", "pending": False, "command": "cat logs/retry.log", "content": log, "error": False})
@@ -550,7 +538,6 @@ def stress(db, turns):
         event("response", f"ev-text-{t}", task, {"content": f"Turn {t + 1} done. The retry loop now backs off exponentially, capped at 30 s; "
               + " ".join(words) + f" — {t + 1} of {turns}.", "is_reverted": False, "model": "claude-sonnet-5"})
     db.executemany("INSERT OR REPLACE INTO events (thread_id, key, event_id, task_id, type, timestamp, raw_json, settled, received_at) VALUES (?,?,?,?,?,?,?,?,?)", rows)
-    # Messages are derived: the server rebuilds them all when it opens the database.
     db.execute("DELETE FROM kv WHERE key='messages_version'")
     db.commit()
     print(f"added the stress thread {STRESS}: {turns} turns, {len(rows)} events")

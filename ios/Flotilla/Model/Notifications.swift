@@ -65,7 +65,6 @@ final class Notifications {
 
     static func forLaunch() -> any NotificationPermission {
         #if DEBUG
-        // UI tests: `-FlotillaNotifications allowed|denied|notAsked`, whatever's asked.
         let given: UNAuthorizationStatus? = switch UserDefaults.standard.string(forKey: "FlotillaNotifications") {
         case "allowed": .authorized
         case "denied": .denied

@@ -1,19 +1,4 @@
 #!/bin/zsh
-# The hand-offs demo: an agent handing a task to another (each in its own VM) and being woken
-# with the answer, the composer's / $ @ menu, attachment tiles, and your instructions and
-# skills in every VM, narrated by Marin (script/demo/handoffs-demo.tsv) into
-# ~/Movies/Flotilla/flotilla-handoffs.mp4.
-#
-#   script/demo/handoffs-demo.sh live      start the hand-off for real (a Claude thread asks a
-#                                          Codex one), into $D/live.db
-#   script/demo/handoffs-demo.sh voice     voice the narration in one take (OpenRouter's Marin)
-#   script/demo/handoffs-demo.sh record    record the takes offline, from $D/live.db and
-#                                          seeded copies of it
-#   script/demo/handoffs-demo.sh build     narrate and assemble each take, then join them
-#
-# Recorded as Flotilla Dev (FLOTILLA_DEV=1): its VMs are labelled flotilla=dev, so the release
-# app doesn't pick them up. FLOTILLA_DEMO=1 hides the Dev tag. Build first:
-#   cargo build --release -p flotilla-app --features snapshot --target-dir target/demo
 set -eu
 root=${0:A:h:h:h}
 D=${FLOTILLA_HANDOFFS_DIR:-/tmp/flotilla-handoffs}
@@ -22,7 +7,6 @@ APP=$root/target/demo/release/flotilla-app
 narrate=(uv run --quiet --python 3.13 --with mlx-audio==0.4.2 --with soundfile python $root/script/demo/narrate.py)
 TAKES=(handoff menu attach settings close)
 
-# A copy of the live run's database, with `sql` run on it, for one take.
 seed() {
   local db=$D/$1.db
   rm -f $db $db-wal $db-shm
@@ -54,9 +38,7 @@ live() {
 
 record() {
   local prompt="Ask a Codex agent to check the kernel version with uname -r, then tell me what it is in one sentence."
-  # 1. The hand-off: the prompt typed, then the thread it made, the child, and the answer.
   offline handoff $(seed handoff) "wait:3000;step:new-thread;wait:1200;rec:start:15;caption:Agents hand off work;glide:730,360,600;type:$prompt;wait:900;glide:1065,426,500;wait:700;open:Codex agent;wait:1200;glide:600,210,700;wait:3800;caption:A thread of its own;glide:140,97,700;wait:1800;click:140,97;wait:3200;glide:520,53,600;wait:800;click:520,53;wait:1500;caption:Woken with the answer;glide:600,400,700;wait:5600;rec:stop"
-  # 2. The menu, on a thread whose VM listed this repo's skills and files.
   local files=$(git -C $root ls-files | jq -R -s -c 'split("\n") | map(select(length > 0))')
   local mentions=$(jq -n -c --argjson files "$files" '{root: "/home/user/flotilla", files: $files, entries: [
     {kind: "skill", name: "boat", description: "Use the boat CLI to manage sandboxes, ports and previews", harness: "claude-code", insert: "/boat", shadowed: false},
@@ -67,7 +49,6 @@ record() {
   local db=$(seed menu)
   sqlite3 $db "insert or replace into kv(key,value,updated_at) select 'mentions:' || id, '${mentions//\'/\'\'}', 'x' from threads;"
   offline menu $db "wait:3000;open:Codex agent;wait:1200;rec:start:15;caption:Skills and commands;glide:520,700,600;type:/;wait:2200;key:down;wait:900;key:down;wait:1400;key:escape;wait:400;type:;wait:300;caption:Mention a file;type:Look at @thre;wait:2400;key:down;wait:900;key:enter;wait:2600;rec:stop"
-  # 3. Attachments: a few files of each kind.
   local F=$D/files
   rm -rf $F && mkdir -p $F
   cp $D/live/woken.png "$F/Screenshot 2026-10-30 at 11.41.12 PM.png"
@@ -79,12 +60,10 @@ record() {
   local attach=""
   for f in "Screenshot 2026-10-30 at 11.41.12 PM.png" photo.jpg notes.md main.rs data.csv firmware.bin; do attach+="step:attach:$F/$f;wait:700;"; done
   offline attach $(seed attach) "wait:3000;open:Codex agent;wait:1200;rec:start:15;caption:Attachments;glide:520,700,600;${attach}glide:400,600,700;wait:3000;rec:stop"
-  # 4. Settings: your instructions and skills.
   local skills=$(jq -n -c --arg h $HOME '[$h + "/.claude/skills/file-pr", $h + "/.claude/skills/break-ui"]')
   offline settings $(seed settings "insert or replace into kv(key,value,updated_at) values('user_instructions','Use pnpm, not npm.
 Run the tests before you say you''re done.','x'),('user_skills','$skills','x');") \
     "wait:3000;step:settings;wait:1200;scroll:640,400,-470;wait:600;rec:start:15;caption:Yours, in every VM;glide:600,200,700;wait:2600;glide:560,425,600;wait:600;click:372,425;wait:2400;key:escape;wait:1500;rec:stop"
-  # 5. The threads side by side.
   offline close $(seed close) "wait:3000;open:Codex agent;wait:1500;rec:start:15;caption:Flotilla;glide:140,100,700;wait:2400;glide:140,210,600;wait:3200;rec:stop"
 }
 

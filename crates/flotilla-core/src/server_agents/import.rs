@@ -71,7 +71,6 @@ pub fn import(source: &Path, target: &Path) -> Imported {
             got.kept += 1;
             continue;
         }
-        // Made whole beside it, then moved in: a cut-off copy is never taken for one.
         let part = to.join(format!(".importing-{id}"));
         let _ = std::fs::remove_dir_all(&part);
         let copied = copy_tree(&from.join(&id), &part).and_then(|()| std::fs::rename(&part, &dest));
@@ -191,13 +190,10 @@ mod tests {
             mac.insert_thread(&thread("t1", Some("server-a"))).unwrap();
             mac.insert_thread(&thread("t2", Some("server-gone")))
                 .unwrap();
-            // From before agents ran on the server: nothing of it is beside the database.
             mac.insert_thread(&thread("t3", Some("conv_boat"))).unwrap();
         }
         let (from, to) = (dir_beside(&mac_db), dir_beside(&box_db));
-        // Without the folder, every conversation on the server is missing.
         assert_eq!(missing(&mac_db).unwrap(), ["server-a", "server-gone"]);
-        // Run on the Mac, under its own path.
         conversation(
             &from,
             "server-a",
@@ -205,11 +201,9 @@ mod tests {
             "s-a",
             "/Users/me/Library/Application Support/Flotilla/server-agents/server-a/work",
         );
-        // One already on the box, from an earlier import, gone on since.
         conversation(&from, "server-b", "t9", "s-b", "/Users/me/x/server-b/work");
         std::fs::create_dir_all(to.join("server-b")).unwrap();
         std::fs::write(to.join("server-b/events.jsonl"), "newer\n").unwrap();
-        // Claude Code's own files on the Mac don't come.
         std::fs::write(from.join("claude/.claude.json"), "{}").unwrap();
         std::fs::write(from.join("claude/settings.json"), "{}").unwrap();
         assert_eq!(missing(&mac_db).unwrap(), ["server-gone"]);
@@ -232,7 +226,6 @@ mod tests {
         );
         assert!(!to.join("claude/.claude.json").exists());
         assert!(!to.join("claude/settings.json").exists());
-        // Under the name Claude Code gives the box's path, with its subagents.
         let work = std::path::absolute(&to).unwrap().join("server-a/work");
         let own = to
             .join("claude/projects")
@@ -241,9 +234,7 @@ mod tests {
         assert!(own.join("s-a/subagents/agent-a.jsonl").is_file());
         let found = sessions::find(&to.join("claude"), &work, "s-a").unwrap();
         assert_eq!(found.project(), own);
-        // The source is as it was.
         assert!(from.join("server-a/events.jsonl").is_file());
-        // Again: nothing more comes, nothing is overwritten.
         let again = import(&mac_db, &box_db);
         assert_eq!((again.conversations, again.kept), (0, 2));
         let _ = std::fs::remove_dir_all(&root);

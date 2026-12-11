@@ -26,7 +26,6 @@ final class LimitsUITests: FlotillaUITestCase {
         sleep(1)
         shot("60-threads-agent-limits")
         gauge.tap()
-        // The usage sheet, on its Agents tab.
         let sheet = app.descendants(matching: .any)["agentsUsage"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Claude"].exists && app.staticTexts["ChatGPT · Pro"].exists, "each account")

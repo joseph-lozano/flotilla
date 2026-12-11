@@ -1,6 +1,3 @@
-// Writes test/vectors.json: what a server's encryption must give, made with Node's own
-// ChaCha20-Poly1305 and HMAC so the Rust (ring) and Swift (CryptoKit) code is checked against
-// a third implementation. Run: node script/make-vectors.mjs
 import { createCipheriv, createHmac } from "node:crypto";
 import { writeFileSync } from "node:fs";
 

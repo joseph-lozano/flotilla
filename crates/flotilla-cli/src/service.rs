@@ -7,7 +7,6 @@
 //! server looks for them on PATH only. On a Mac the app runs Flotilla while it's open, so
 //! there's no service there (yet).
 
-// The unit is written only on Linux, and tested everywhere.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
@@ -219,7 +218,6 @@ mod linux {
     fn systemctl(args: &[&str]) -> Result<(bool, String), String> {
         let mut cmd = Command::new("systemctl");
         cmd.arg("--user").args(args);
-        // An SSH session may not have it; the user's manager is there all the same.
         if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
             use std::os::unix::fs::MetadataExt;
             let uid = std::fs::metadata("/proc/self")
@@ -299,7 +297,6 @@ mod linux {
             .and_then(|p| p.canonicalize())
             .map_err(|e| format!("Where is this flotilla? {e}"))?;
         let db = i.data_dir.join("flotilla.db");
-        // Another Flotilla on this database (not this service's) would keep it from starting.
         if let Some(h) = flotilla_core::lock::holder(&db)
             && !active()
         {
@@ -329,7 +326,6 @@ mod linux {
             .map_err(|e| format!("{}: {e}", unit.display()))?;
         must(&["daemon-reload"])?;
         must(&["enable", unit_name()])?;
-        // Starts it, or puts a changed unit into effect.
         must(&["restart", unit_name()])?;
         println!("Installed {} ({})", unit_name(), unit.display());
         println!(
@@ -364,7 +360,6 @@ mod linux {
                 word(&i.secrets_dir)
             );
         }
-        // Started at boot, and kept after logging out, only with lingering on.
         let (_, linger) = Command::new("loginctl")
             .args(["show-user", &user(), "--property=Linger"])
             .output()
@@ -381,8 +376,6 @@ mod linux {
                 user()
             );
         }
-        // Up when it holds the database and listens; down if it isn't active a moment on, or
-        // never gets there.
         let started = Instant::now();
         loop {
             if flotilla_core::lock::holder(&db)
@@ -506,8 +499,6 @@ mod tests {
             &unit_text(Path::new("/usr/local/bin/flotilla"), &i, "/usr/bin"),
             &i.data_dir
         ));
-        // systemd expands `${USER}` in ExecStart: a folder named that is written so it isn't,
-        // and it's that folder the unit serves, not the user's.
         let mut dollar = install();
         dollar.data_dir = "/srv/${USER}".into();
         let unit = unit_text(Path::new("/usr/local/bin/flotilla"), &dollar, "/usr/bin");
@@ -516,7 +507,6 @@ mod tests {
             unit_serves(&unit, Path::new("/srv/${USER}"))
                 && !unit_serves(&unit, Path::new("/srv/you"))
         );
-        // A unit from before, which systemd read as the user's folder, isn't taken for it.
         assert!(!unit_serves(
             r#"ExecStart="/usr/local/bin/flotilla" serve --data-dir "/srv/${USER}" --port 7777"#,
             Path::new("/srv/${USER}")

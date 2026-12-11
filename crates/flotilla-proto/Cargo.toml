@@ -7,7 +7,6 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# `JsonSchema` for every wire type, to publish the protocol (`crate::schema`).
 schema = ["dep:schemars"]
 
 [dependencies]

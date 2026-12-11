@@ -163,7 +163,6 @@ public struct PairingCode: Sendable, Hashable, CustomStringConvertible, CustomDe
         self.link = link
     }
 
-    // Never in a log.
     public var description: String { "PairingCode(expires: \(expiresMs), …)" }
     public var debugDescription: String { description }
 }

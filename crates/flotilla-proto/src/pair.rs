@@ -127,7 +127,6 @@ pub fn read(text: &str) -> Result<Target, String> {
             .ok_or("The link doesn't say which server")?;
         decode(u).ok_or("The link's server isn't readable")?
     } else {
-        // A web pairing link's page.
         before
             .strip_suffix("/pair")
             .or_else(|| before.strip_suffix("/pair/"))
@@ -237,7 +236,6 @@ mod tests {
         );
         let dev = link(DEV_SCHEME, "http://127.0.0.1:7777", "ABCDEFGHJKMN");
         assert_eq!(read(&dev).unwrap().server, "http://127.0.0.1:7777");
-        // Typed by hand: any case, grouped, spaces around.
         assert_eq!(
             read("  flotilla://pair?u=http%3a%2f%2f127.0.0.1%3a7777#abcd-efgh-jkmn ")
                 .unwrap()
@@ -245,7 +243,6 @@ mod tests {
                 .as_deref(),
             Some("ABCDEFGHJKMN")
         );
-        // A web link, a bare address.
         assert_eq!(
             read("https://box.tail1.ts.net/pair#ABCDEFGHJKMN").unwrap(),
             Target {
@@ -316,7 +313,6 @@ mod tests {
             serde_json::from_str::<Scope>("\"assistant\"").unwrap(),
             Scope::Assistant
         );
-        // `agent`, an assistant's name before, isn't read.
         assert!(serde_json::from_str::<Scope>("\"agent\"").is_err());
     }
 

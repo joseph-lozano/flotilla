@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# For RelayPushUITests: once the test writes $READY, send a note about $THREAD the way the
-# server would, through the local relay (relay/script/local, with FAKE_APNS_OUT), and deliver
-# what the fake APNs got to the simulator. With `--unopened`, deliver the relay's neutral alert
-# with ciphertext sealed by a key the phone doesn't have.
-#
-# Delivered how: with APNS_KEY_FILE (an AuthKey_<KEY ID>.p8, with APNS_KEY_ID and APNS_TEAM_ID),
-# through Apple's sandbox to the simulator's real token, as the deployed relay would; that's the
-# only way the simulator runs the Notification Service Extension. Without, `xcrun simctl push`,
-# which shows the neutral alert as it came (the simulator never runs an extension for it).
-#   ios/script/relay-push.sh <sim> <ready file> <data dir> <thread> <fake APNs out dir> [--unopened]
 set -euo pipefail
 SIM=$1 READY=$2 DATA=$3 THREAD=$4 OUT=$5
 cd "$(dirname "$0")/../.."

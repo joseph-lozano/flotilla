@@ -91,14 +91,12 @@ fn marks_are_read_across_reads_and_after_a_line_without_its_newline() {
     ];
     let mut f = Follow::new("bx_1", 7, &scripts);
     let start = m("start 0");
-    // A mark split across two reads.
     let (a, b) = start.split_at(6);
     let look = f.fold(&status(true, None, &format!("$ npm ci\n{a}")));
     assert_eq!(look.started, Vec::<usize>::new());
     let look = f.fold(&status(true, None, &format!("{b}added 3 packages")));
     assert_eq!(look.started, [0]);
     assert_eq!(f.step(), Some("npm ci"));
-    // The script's last line has no newline: the end mark follows it on the same line.
     let look = f.fold(&status(
         true,
         None,
@@ -112,7 +110,6 @@ fn marks_are_read_across_reads_and_after_a_line_without_its_newline() {
     assert_eq!(f.step(), Some(".agents/setup"));
     let look = f.fold(&status(false, Some(0), &format!("done{}", m("end 1 0 0"))));
     assert_eq!(look.end, Some(Ok(())));
-    // The marks never show in the output.
     assert_eq!(
         f.output,
         "$ npm ci\nadded 3 packages$ .agents/setup\nCompiling\ndone"
@@ -154,7 +151,6 @@ fn a_failure_keeps_its_scripts_output_and_how_it_ended() {
     );
     assert!(row.finished_at.is_some());
 
-    // Timed out: no exit code, as when Flotilla stopped it.
     let mut f = Follow::new("bx_1", 7, &scripts);
     let look = f.fold(&status(
         false,
@@ -165,7 +161,6 @@ fn a_failure_keeps_its_scripts_output_and_how_it_ended() {
     assert_eq!((failure.exit_code, failure.timed_out), (None, true));
     assert_eq!(f.row(Some(&Err(failure))).state, "timed_out");
 
-    // Stopped without saying how its script ended.
     let mut f = Follow::new("bx_1", 7, &scripts);
     let look = f.fold(&status(false, None, &format!("{}half", m("start 0"))));
     let failure = look.end.unwrap().unwrap_err();
@@ -255,8 +250,6 @@ fn the_agent_waits_on_the_lock_the_chain_holds_until_it_ends() {
         return;
     }
     let home = Tmp::new();
-    // A script that leaves something running (its output still open) holds up neither the
-    // chain nor the lock.
     let scripts = [script("build", "sleep 30 & sleep 2; echo built", 60)];
     let launch = launcher(&chain(&scripts));
     let h = home.path().to_path_buf();
@@ -396,7 +389,6 @@ fn a_setup_done_within_the_wait_is_one_stage_per_script() {
     );
     assert!(matches!(waited, Waited::Ended(Ok(()))), "{waited:?}");
     assert_eq!(stages, ["npm ci", ".agents/setup"]);
-    // One command for the whole chain, under the lock.
     let posts: Vec<String> = seen
         .lock()
         .unwrap()
@@ -447,7 +439,6 @@ fn a_setup_past_the_wait_goes_on_and_its_failure_is_recorded() {
         panic!("{waited:?}")
     };
     assert_eq!(stages, ["npm ci"]);
-    // The thread shows it running, and its agent is told.
     going_on(&store, "t1", &follow).unwrap();
     let row = agents::hook_run(&store, Hook::Setup, "t1")
         .unwrap()
@@ -474,7 +465,6 @@ fn a_setup_past_the_wait_goes_on_and_its_failure_is_recorded() {
     );
     assert!(row.finished_at.is_some());
     assert!(!running(&store, "t1", "bx_1"));
-    // As a failure within the wait would be: the header's "Setup failed at …".
     let failure = crate::setup::thread_setup_failure(&store, "t1")
         .unwrap()
         .unwrap();
@@ -494,7 +484,6 @@ fn a_follower_whose_row_was_taken_over_stops_without_writing() {
     store.insert_thread(&thread("t1")).unwrap();
     let scripts = [script("npm ci", "npm ci", 60)];
     let follow = Follow::new("bx_1", 7, &scripts);
-    // Try again started setup over: another process holds the row.
     let mut other = Follow::new("bx_1", 8, &scripts).row(None);
     other.output = "theirs".into();
     agents::save(&store, Hook::Setup, "t1", Some(&other)).unwrap();
@@ -546,12 +535,10 @@ fn a_vm_stays_up_for_a_setup_that_goes_on() {
     let scripts = [script(".agents/setup", "x", 60)];
     let follow = Follow::new("bx_1", 7, &scripts);
     going_on(&store, "t1", &follow).unwrap();
-    // A turn's end, or a sync, sets this: not the idle stop while setup runs.
     assert_eq!(
         idle_ttl(&store, &t),
         Ttl::Seconds(crate::setup::RUN_TTL_SECONDS)
     );
-    // Keep running still wins.
     let kept = Thread {
         keep_running: true,
         ..t.clone()
@@ -586,11 +573,9 @@ fn a_row_cleared_or_taken_over_is_never_written_back() {
     let mut row = f.row(None);
     row.output = "more".into();
     assert!(save_ours(&store, "t1", &f, &row).unwrap());
-    // Try again (or the thread's deletion) cleared it.
     agents::save(&store, Hook::Setup, "t1", None).unwrap();
     assert!(!save_ours(&store, "t1", &f, &row).unwrap());
     assert_eq!(agents::hook_run(&store, Hook::Setup, "t1").unwrap(), None);
-    // A later start's row.
     let later = Follow::new("bx_1", 8, &scripts);
     going_on(&store, "t1", &later).unwrap();
     assert!(!save_ours(&store, "t1", &f, &row).unwrap());
@@ -644,7 +629,6 @@ fn a_background_follow_records_the_end_and_puts_the_auto_stop_back() {
 
 #[test]
 fn an_old_follow_whose_setup_was_started_again_leaves_the_auto_stop_alone() {
-    // The old chain runs on a while, then ends.
     let (base, _) = boat_running_setup(vec![
         read(true, None, &format!("{}building\n", m("start 0"))),
         read(true, None, "more\n"),
@@ -657,7 +641,6 @@ fn an_old_follow_whose_setup_was_started_again_leaves_the_auto_stop_alone() {
     let old = Follow::new("bx_1", 7, &scripts);
     going_on(&store, "bg-old", &old).unwrap();
     follow_in_background(&boat(&base), &store, "bg-old", old, None, done);
-    // Try again: a new setup, with its own row.
     let new = Follow::new("bx_1", 8, &scripts);
     going_on(&store, "bg-old", &new).unwrap();
     sleep(Duration::from_secs(5));

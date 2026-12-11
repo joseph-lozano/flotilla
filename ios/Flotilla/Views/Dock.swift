@@ -31,7 +31,6 @@ struct Dock: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
         .padding(.top, 4)
-        // Opaque, as in the mockup: the page stops at the dock, never showing under the composer.
         .background(Palette.background.ignoresSafeArea(edges: .bottom))
     }
 }
@@ -66,9 +65,7 @@ struct PRBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             line
-            // On a row of their own, so the pull request's line keeps its room.
             if !actions.isEmpty {
-                // In a row while they fit; else one under another, each read whole.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         ForEach(actions, id: \.0) { a in ask(a.0, a.1, a.2) }
@@ -86,7 +83,6 @@ struct PRBar: View {
     }
 
     private var line: some View {
-        // Large text: Hold to merge under the pull request, which keeps the width to say itself.
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
             Button {
@@ -95,7 +91,6 @@ struct PRBar: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(Text("#\(pr.number)").font(Typeface.mono(.footnote)).foregroundStyle(Palette.dim)) \(Text(pr.title).font(.footnote.weight(.semibold)).foregroundStyle(Palette.text))")
                         .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
-                    // One text, so at large sizes it wraps instead of cutting the state off.
                     status
                         .font(Typeface.meta)
                         .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
@@ -208,7 +203,6 @@ struct Composer: View {
                         ProviderLogo(provider: thread.provider)
                         Text(Format.modelName(provider: thread.provider, model: thread.model, catalog: model.catalog))
                             .foregroundStyle(Palette.text)
-                        // Large text: the model alone, so it isn't cut to a word.
                         if !textSize.isAccessibilitySize {
                             if let e = thread.effort, !e.isEmpty, e != "none" { Text(e).foregroundStyle(Palette.dim) }
                             if thread.fast { Text("fast").foregroundStyle(Palette.dim) }
@@ -221,9 +215,7 @@ struct Composer: View {
                 }
                 Spacer(minLength: 0)
                 if let context { ContextRing(context: context) }
-                // A scheduled prompt takes no files: those uploaded may be gone by then.
                 Button {
-                    // The composer's keyboard would stay up under the sheet.
                     focus.wrappedValue = false
                     later = ScheduleDraft(prompt: draft.wrappedValue, targets: [.thread(id)], to: thread?.title ?? "")
                 } label: {
@@ -276,7 +268,6 @@ struct Composer: View {
         .padding(.top, 11)
         .padding(.bottom, 9)
         .sheet(item: $later) { draft in
-            // Scheduled: the composer empties if it still holds what went.
             ScheduleSheet(draft: draft) { sent in
                 if (model.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == sent {
                     model.drafts[id] = nil

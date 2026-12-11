@@ -608,7 +608,6 @@ fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
     let at = |a: f32, b: f32, t: f32| {
         3. * a * (1. - t) * (1. - t) * t + 3. * b * (1. - t) * t * t + t * t * t
     };
-    // x(t) rises with t when x1 and x2 are in 0..1: bisect for the t that gives x.
     let (mut lo, mut hi) = (0f32, 1f32);
     for _ in 0..32 {
         let mid = (lo + hi) / 2.;
@@ -645,10 +644,8 @@ impl ThreadView {
             },
         );
         composer.update(cx, |c, cx| c.focus(window, cx));
-        // The arrows and clicks move the caret without an edit: the menu follows it too.
         let caret = cx.observe(&composer, |this, _, cx| this.caret_moved(cx));
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        // Scrolled up near the oldest row shown: the next page of older messages.
         let near = cx.observe(&scroller, |this, scroller, cx| {
             let s = scroller.read(cx);
             if this.older.0
@@ -863,15 +860,10 @@ impl ThreadView {
         let turn_started_ms = summary.as_ref().and_then(|s| s.turn_started_ms);
         self.thread = thread;
         self.summary = summary;
-        // A refresh took the PR away from a press under way (checks went red, another PR):
-        // let go, as the button may be gone and can't see the release.
         if self.hold.pressed.is_some() && self.mergeable_pr() != self.hold.pr {
             self.release_merge(cx);
         }
         self.messages = messages;
-        // An answer in the making goes once its question stops waiting (answered elsewhere, or
-        // passed); one on its way stays until the server says it went (it shows answered
-        // meanwhile, and comes back if it didn't go), and one in an older page stays.
         let waiting: HashSet<&str> = self
             .messages
             .iter()
@@ -990,7 +982,6 @@ impl ThreadView {
         self._subscriptions.push(sub);
         input.update(cx, |i, cx| i.focus(window, cx));
         if let Some(d) = self.ask_drafts.get_mut(ask) {
-            // One answer to a single-choice question: what's typed, not what was picked.
             if !multi && let Some(p) = d.picked.get_mut(q) {
                 p.clear();
             }
@@ -1169,7 +1160,6 @@ impl ThreadView {
             choice.apply(c, window, cx);
             c.focus(window, cx);
         });
-        // A folder stays open: list what's in it.
         if choice.folder {
             self.follow_composer(cx);
         }
@@ -1337,7 +1327,6 @@ impl ThreadView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOLD_TO_MERGE).await;
             let _ = this.update(cx, |v, cx| {
-                // Still the same press, on the same PR, and it can still merge: it's full.
                 if v.hold.pressed == Some(at) && v.mergeable_pr() == Some(pr) {
                     v.hold = Hold::default();
                     v.merging_since = Some(Instant::now());
@@ -1429,7 +1418,6 @@ impl ThreadView {
             .resume
             .as_ref()
             .filter(|r| Some(&r.sandbox) == t.sandbox_id.as_ref())?;
-        // While a wake waits for it, the thread may still show as starting.
         let waking = run.state == "running" && t.state == ThreadState::Starting;
         if !waking && !matches!(t.state, ThreadState::Idle | ThreadState::Running) {
             return None;
@@ -1637,7 +1625,6 @@ impl ThreadView {
         let open = pr.state == "OPEN";
         let conflicts = open && pr.mergeable.as_deref() == Some("CONFLICTING");
         let (fail, pend, n) = (pr.failing(), pr.pending(), pr.checks.len());
-        // A merged or closed PR's checks are history: no red "failing" for it.
         let checks = (n > 0 && open).then(|| {
             let (ic, c, label) = if fail > 0 {
                 (IconName::CircleX, theme.danger, format!("{fail} failing"))
@@ -1670,7 +1657,6 @@ impl ThreadView {
                     cx.notify();
                 }))
         });
-        // Where it stands, in words; problems in red.
         let standing: Option<(Hsla, String)> = match pr.state.as_str() {
             "MERGED" => Some((color, "Merged".into())),
             "CLOSED" => Some((theme.danger, "Closed".into())),
@@ -1691,8 +1677,6 @@ impl ThreadView {
             pr.base.clone()
         };
         let id = t.id.clone();
-        // Ask the agent: each fills the composer with a prompt to read over and send. With the
-        // VM gone, the prompt goes to a new thread on the branch instead.
         let blocked = self.prompt_blocked(t);
         let gone = t.vm_gone();
         let ask = |key: &'static str, label: &'static str, tooltip: &'static str| {
@@ -1786,7 +1770,6 @@ impl ThreadView {
                 .border_color(theme.border)
                 .bg(theme.secondary.opacity(0.6))
                 .rounded_t_lg()
-                // Only an open PR's checks: a merged or closed one has no toggle to fold them.
                 .when(open && self.checks_open && !list.is_empty(), |el| {
                     el.child(v_flex().gap(px(2.)).px_3().pt_2().pb_1().children(
                         list.into_iter().enumerate().map(|(i, c)| {
@@ -1899,7 +1882,6 @@ impl ThreadView {
         } else {
             self.hold.progress(Instant::now())
         };
-        // A fixed width, so the white label inside the fill lines up with the green one under it.
         let width = px(148.);
         let label = |color: Hsla| {
             h_flex()
@@ -1932,7 +1914,6 @@ impl ThreadView {
             .text_sm()
             .font_semibold()
             .child(label(theme.success))
-            // The fill advances in whole 4 px cells, a pixel bar rather than a smooth one.
             .child(
                 div()
                     .absolute()
@@ -2035,8 +2016,6 @@ impl ThreadView {
 
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
         let unsent = self.start_failed();
-        // Subagents' own messages go under their cards, shown while a card is open; its report
-        // follows the last of them (or the card, with none).
         let idents = subagents::idents(&self.messages);
         let plan = subagents::plan(
             &self.messages,
@@ -2045,10 +2024,6 @@ impl ThreadView {
             self.working(),
         );
         let hidden = hidden_answers(plan.items.iter().map(|p| &p.msg));
-        // A message gone to inside a subagent's card: the card opens, so it has a row. A prompt
-        // gone to opens too (a long one in full, the answers Flotilla brought on their line), so
-        // what was searched for is on screen.
-        // The message that took your answer to a question isn't shown: its card is gone to.
         if let Some((seq, at)) = self.target
             && hidden.contains(&seq)
             && let Some(ask) = plan
@@ -2073,7 +2048,6 @@ impl ThreadView {
                 self.expanded.insert(item.ident.clone());
             }
         }
-        // The final reply of each turn, among what's shown at the top level.
         let top: Vec<(usize, &Message)> = plan
             .items
             .iter()
@@ -2088,8 +2062,6 @@ impl ThreadView {
         .into_iter()
         .map(|k| top[k].0)
         .collect();
-        // The latest prompt, when no turn runs: the one an agent's sign-in failure can be tried
-        // again for.
         let retry_task: Option<String> = (!self.working())
             .then(|| {
                 top.iter()
@@ -2101,7 +2073,6 @@ impl ThreadView {
         let expanded = &self.expanded;
         let open =
             |p: usize| plan.items[p].card.is_some() && expanded.contains(&plan.items[p].ident);
-        // Where each open card's report goes: after its last message, or itself.
         let mut last_of: HashMap<usize, usize> = HashMap::new();
         for (i, p) in plan.items.iter().enumerate() {
             if p.card.is_some() {
@@ -2124,7 +2095,6 @@ impl ThreadView {
             .is_some_and(|t| matches!(t.state, ThreadState::Creating | ThreadState::Starting));
         let mut prompts = 0;
         let mut handoffs = HashMap::new();
-        // Each answered question's card says how the message that took the answer is going.
         let answers: HashMap<String, String> = plan
             .items
             .iter()
@@ -2146,9 +2116,6 @@ impl ThreadView {
             })
             .collect();
         for (i, p) in plan.items.iter().enumerate() {
-            // A thread this one handed work to: noted wherever its card sits (inside a folded
-            // subagent's too), and pinned while it works, its calls counted with the subagents'.
-            // Each card's own place: the call's for the first, numbered after it for the rest.
             let cards: Vec<(String, Rc<HandOff>)> = if p.msg.kind == "tool" {
                 self.handoffs(&p.msg)
                     .into_iter()
@@ -2188,15 +2155,12 @@ impl ThreadView {
             if p.owner.is_some_and(|o| !open(o)) {
                 continue;
             }
-            // Your answer to a question: its card shows it. (Its turn still starts here: the
-            // replies above end theirs, as `final_replies` reads it.)
             if hidden.contains(&p.msg.seq) {
                 prompts += usize::from(p.msg.kind == "prompt");
                 continue;
             }
             let mut msg = Box::new(p.msg.clone());
             prompts += usize::from(msg.kind == "prompt");
-            // The thread's first prompt: the first shown, with nothing older above it.
             let first_prompt = msg.kind == "prompt" && prompts == 1 && !self.older.0;
             msg.status = shown_status(
                 msg.status.take(),
@@ -2224,8 +2188,6 @@ impl ThreadView {
                             })
                     })
                     .map(|p| Rc::new(p.clone()));
-            // A call that handed work on: a card for each agent it started, and its answer under
-            // an open one.
             for (card_ident, h) in &cards {
                 let open_card = expanded.contains(card_ident);
                 rows.push(Row::Message {
@@ -2260,7 +2222,6 @@ impl ThreadView {
                         &cut_key(&msg),
                     ))
                 });
-                // Sent by a schedule: says so, with its timing while it's still there.
                 let scheduled = msg
                     .task_id
                     .as_ref()
@@ -2288,7 +2249,6 @@ impl ThreadView {
                     .filter(|_| msg.kind == flotilla_proto::ask::KIND)
                     .and_then(|id| answers.get(id))
                     .cloned();
-                // A sign-in notice's `actions`: Try again, for the latest prompt.
                 let retry = msg.status.as_deref() == Some(flotilla_model::normalize::SIGNIN_NOTICE)
                     && msg.task_id.is_some()
                     && msg.task_id == retry_task;
@@ -2317,7 +2277,6 @@ impl ThreadView {
                         .as_ref()
                         .and_then(|card| card.report.clone()),
                 ) {
-                    // Its last words, just shown above it, aren't said again.
                     let said = i != c
                         && plan.items[i].msg.kind == "text"
                         && plan.items[i]
@@ -2365,8 +2324,6 @@ impl ThreadView {
             .take_while(|(a, b)| a == b)
             .count();
         if first < old_len || signatures.len() != old_len {
-            // The same at the end too: older messages arriving go in above without moving
-            // what's on screen.
             let room = old_len.min(signatures.len()) - first;
             let last = signatures
                 .iter()
@@ -2376,7 +2333,6 @@ impl ThreadView {
                 .take_while(|(a, b)| a == b)
                 .count();
             let (old_end, new_count) = (old_len - last, signatures.len() - first - last);
-            // A row at the top that the splice replaces: its new place, to scroll back to.
             let (top, following) = {
                 let s = self.scroller.read(cx);
                 (s.logical_scroll_top().item_ix, s.is_following_tail())
@@ -2389,7 +2345,6 @@ impl ThreadView {
                 if s.item_count() != old_len || !s.splice(first..old_end, new_count, cx) {
                     s.reset(signatures.len(), cx);
                 } else {
-                    // Rows came in above the first: it's no longer first, nor as tall.
                     if first == 0 && old_end == 0 && new_count > 0 && old_len > 0 {
                         s.remeasure_items(new_count..new_count + 1, cx);
                     }
@@ -2401,8 +2356,6 @@ impl ThreadView {
         }
         self.signatures = signatures;
         self.rows = Rc::new(rows);
-        // The message gone to is here now: to the top, marked.
-        // (Its own row, else the folded calls it's among.)
         if let Some((seq, _)) = self.target
             && let Some((ix, ident)) = self
                 .rows
@@ -2437,8 +2390,6 @@ impl ThreadView {
                 s.scroll_to_item(ix, cx);
             });
         }
-        // Not here yet: waited for while its pages come, and a while after (a message gone
-        // since), so a page that brings it after a long wait still goes to it.
         if !self.older.1 && self.target.is_some_and(|(_, at)| at.elapsed() > TARGET_FOR) {
             self.target = None;
         }
@@ -2759,7 +2710,6 @@ impl ThreadView {
         self.composer.update(cx, |c, cx| {
             if current.trim().is_empty() {
                 c.set_value(prompt.to_string(), window, cx);
-                // At the end, so you can add to it before sending.
                 let end = prompt.split('\n').count().saturating_sub(1) as u32;
                 c.set_cursor_position(
                     gpui_kit::base::input::Position::new(end, u32::MAX),
@@ -2789,8 +2739,6 @@ impl ThreadView {
         };
         let quote = format!("{gap}{}\n\n", block_quote(text));
         let last_line = current.split('\n').count().saturating_sub(1) as u32;
-        // Typed in at the end rather than set: the caret ends up under the quote, ready to
-        // reply, and ⌘Z can take the quote back out.
         self.composer.update(cx, |c, cx| {
             c.set_cursor_position(
                 gpui_kit::base::input::Position::new(last_line, u32::MAX),
@@ -2828,7 +2776,6 @@ impl ThreadView {
     }
 
     fn show_subagent(&mut self, ident: String, cx: &mut Context<Self>) {
-        // A hand-off's card inside a folded subagent's: open that one too, or there's no row.
         if let Some(owner) = self
             .handoffs
             .values()
@@ -2860,7 +2807,6 @@ impl ThreadView {
         let muted = theme.muted_foreground;
         let now = now_ms();
         let n = self.pinned.len();
-        // One alone always shows; several are folded until opened.
         let open = n == 1 || self.pinned_open.unwrap_or(false);
         let row = |ident: &str, card: &SubCard, started: Option<i64>, cx: &mut Context<Self>| {
             let target = ident.to_string();
@@ -3029,8 +2975,6 @@ impl ThreadView {
     }
 
     fn toggle(&mut self, ident: String, cx: &mut Context<Self>) {
-        // Following the newest, an opening card would push its own header up and away: the
-        // view holds where it is, and the card grows downward.
         let (following, top) = {
             let s = self.scroller.read(cx);
             (s.is_following_tail(), s.logical_scroll_top())
@@ -3058,7 +3002,6 @@ impl ThreadView {
         if text.is_empty() {
             return;
         }
-        // A steer goes without the files; they wait for the next prompt.
         let files = if self.working() {
             Vec::new()
         } else {
@@ -3132,7 +3075,6 @@ impl ThreadView {
                     }))
                 });
                 window.close_dialog(cx);
-                // The URL takes a moment (longer if the VM resumes first): say it's coming.
                 let note = if stopped {
                     format!("Resuming the VM, then opening port {p}…")
                 } else {
@@ -3294,7 +3236,6 @@ impl ThreadView {
         let muted = theme.muted_foreground;
         let weak = cx.weak_entity();
         let id = t.id.clone();
-        // Handed its task by a thread that's there: it's listed inside that one's row.
         let commands = self
             .summary
             .as_ref()
@@ -3317,9 +3258,6 @@ impl ThreadView {
                 )
             });
 
-        // The VM's state is the pip by the title (its tooltip says it in words); words only for
-        // the turn running and what's broken. An idle VM's pip says it all (Keep running has
-        // its own button).
         let now = now_ms();
         let (dot, status, tip): (Hsla, Option<String>, String) = match t.state {
             _ if self.working() && self.interrupting => (
@@ -3378,7 +3316,6 @@ impl ThreadView {
             ),
         };
         let sep = || div().flex_none().text_color(muted.opacity(0.5)).child("·");
-        // Archived (and open still): it says so, with the way back.
         let archived = self
             .summary
             .as_ref()
@@ -3388,7 +3325,6 @@ impl ThreadView {
         } else {
             status
         };
-        // Nothing before the project needs no dot after it.
         let worded = status.is_some();
         let pip = div()
             .id("vm-state")
@@ -3397,14 +3333,9 @@ impl ThreadView {
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             });
-        let vm = h_flex()
-            .flex_none()
-            .children(status)
-            // Words or not, the line keeps its height: the header doesn't jump as a turn starts
-            // and ends.
-            .when(!worded, |el| {
-                el.child(div().w_0().overflow_hidden().child("\u{a0}"))
-            });
+        let vm = h_flex().flex_none().children(status).when(!worded, |el| {
+            el.child(div().w_0().overflow_hidden().child("\u{a0}"))
+        });
         let unarchive = archived.then(|| {
             let id = t.id.clone();
             Button::new("unarchive")
@@ -3419,9 +3350,6 @@ impl ThreadView {
                     ));
                 }))
         });
-        // Only what needs you: behind the default branch, or a PR that conflicts with its base.
-        // Neither means anything once the PR is merged or closed (a squash merge leaves the
-        // branch "behind" by its own commit).
         let pr_done = self
             .summary
             .as_ref()
@@ -3432,8 +3360,6 @@ impl ThreadView {
             .as_ref()
             .and_then(|(_, b, _)| *b)
             .filter(|n| *n > 0 && !pr_done);
-        // Beside the count: a prompt to rebase on the default branch, to read over and send. With
-        // the VM gone, it goes to a new thread on the branch instead (as the PR row's do).
         let catch_up = behind.zip(self.project.as_ref()).map(|(n, (_, _, into))| {
             let prompt = flotilla_model::fix::catch_up(into, n);
             let gone = t.vm_gone();
@@ -3619,7 +3545,6 @@ impl ThreadView {
         let weak = cx.weak_entity();
         let id = t.id.clone();
         let close = weak.clone();
-        // Something anyone can open: the button says so.
         let (icon, label) = if public.is_empty() {
             (IconName::Globe, "Preview")
         } else {
@@ -3887,7 +3812,6 @@ impl ThreadView {
     fn render_composer(&self, t: &Thread, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let expired = t.state == ThreadState::Expired;
-        // A project thread's first prompt waits for its repo; nothing else goes first.
         let starting = self.start_stages.is_some();
         let (tip, label) = if self.working() {
             ("Steer the running turn (Enter)", "Steer")
@@ -3918,7 +3842,6 @@ impl ThreadView {
             .relative()
             .mx_3()
             .mb_3()
-            // Room between the last reply's footer (copy, time) and the box.
             .mt_4()
             .rounded_lg()
             .border_1()
@@ -3968,21 +3891,18 @@ impl ThreadView {
                             }
                         },
                     ))
-                    // While the menu has rows, Enter and Tab pick one and Escape closes it.
                     .capture_action(cx.listener(
                         |this, e: &gpui_kit::component::input::Enter, window, cx| {
                             if !e.shift && !e.secondary && this.menu_ready(cx) {
                                 this.accept_mention(None, window, cx);
                                 cx.stop_propagation();
                             } else if !e.shift && !e.secondary && this.menu.is_open() {
-                                // Nothing to pick: Enter closes the menu rather than send the sign.
                                 this.menu.dismiss();
                                 cx.notify();
                                 cx.stop_propagation();
                             }
                         },
                     ))
-                    // Whole characters (an emoji family, a flag, an accented letter), not code points.
                     .capture_action(cx.listener(
                         |this, _: &gpui_kit::component::input::MoveLeft, window, cx| {
                             if this.composer.update(cx, |c, cx| {
@@ -4067,7 +3987,6 @@ impl ThreadView {
                     .gap_2()
                     .px_2()
                     .pb_2()
-                    // Kept in its place while a turn runs (a steer takes no files), so nothing shifts.
                     .child(
                         crate::attachments::button(
                             "attach",
@@ -4105,14 +4024,12 @@ impl ThreadView {
                                 .disabled(self.interrupting)
                                 .tooltip("Interrupt the running turn")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    // Say so at once: the turn only ends when the agent stops.
                                     this.interrupting = true;
                                     cx.notify();
                                     cx.emit(ThreadViewEvent::Act(Request::Interrupt(id.clone())));
                                 })),
                         )
                     })
-                    // A scheduled prompt takes no files: those uploaded may be gone by then.
                     .child(
                         Button::new("send-later")
                             .small()
@@ -4172,7 +4089,6 @@ impl Render for ThreadView {
         if self.hold.animating(Instant::now()) {
             window.request_animation_frame();
         }
-        // GitHub said merged (or the wait ran out): no more "Merging…".
         if self.merging_since.is_some()
             && (!self.merging()
                 || self
@@ -4189,9 +4105,6 @@ impl Render for ThreadView {
         let flash = self.flash_now(cx);
         if let Some((ident, _)) = &flash {
             window.request_animation_frame();
-            // The row gone to stays at the top while it's marked: a tall one (a long reply, the
-            // answers opened under their line) lays out short at first, the list finds itself at
-            // its end and follows the newest again, pinning the row's end, not its start.
             if let Some(ix) = self.rows.iter().position(|r| r.ident() == ident) {
                 self.scroller.update(cx, |s, cx| {
                     let top = s.logical_scroll_top();
@@ -4203,12 +4116,8 @@ impl Render for ThreadView {
                 });
             }
         }
-        // Rows space themselves (see render_row); drop the scroller's default gap.
         let mut row_style = StyleRefinement::default();
         row_style.padding.bottom = Some(px(0.).into());
-        // No padding on the list itself: with it, the furthest a scroll goes falls short of
-        // the end the list follows at, so it never followed again and Jump to latest stayed.
-        // The first and last rows carry that room instead.
         let mut list_style = StyleRefinement::default();
         (list_style.padding.top, list_style.padding.bottom) =
             (Some(px(0.).into()), Some(px(0.).into()));
@@ -4229,7 +4138,6 @@ impl Render for ThreadView {
             })
             .with_row_style(row_style)
             .with_list_style(list_style)
-            // Raised off the text it floats over.
             .with_jump_button_renderer({
                 let (bg, border) = (theme.popover, theme.border);
                 move |b| b.bg(bg).border_color(border).shadow_md()
@@ -4333,8 +4241,6 @@ fn render_row(
     };
     let menu_view = view.clone();
     let body: AnyElement = match row {
-        // A column, as a finished message is: in a row the text has no width to wrap at, and
-        // each paragraph ran off the right edge until the turn ended.
         Row::Partial { id, text } => v_flex()
             .child(
                 TextView::markdown(
@@ -4371,7 +4277,6 @@ fn render_row(
             handoff: Some(h),
             ..
         } => {
-            // Running while the thread it started works.
             let m = Message {
                 pending: h.running,
                 ..(**m).clone()
@@ -4406,17 +4311,12 @@ fn render_row(
             answer,
             ..
         } => match m.kind.as_str() {
-            // Flotilla's own, as a prompt or, into a running turn, a steer: the same either way.
-            // (A server from before it marked them marks none: its prompts are known by their
-            // text, as they were.)
             _ if flotillas(m)
                 && m.text
                     .as_deref()
                     .and_then(flotilla_model::side::parse_report)
                     .is_some() =>
             {
-                // The agents it started in its VM answered together: their answers are in their
-                // cards; here, one line marking when they came in.
                 let text = m.text.clone().unwrap_or_default();
                 let members = flotilla_model::side::parse_report(&text).unwrap_or_default();
                 let first = members
@@ -4459,7 +4359,6 @@ fn render_row(
                     .and_then(flotilla_model::orchestrate::parse_couldnt_start)
                     .is_some() =>
             {
-                // A thread it handed work to couldn't start: one line saying so, without the id.
                 let text = m.text.clone().unwrap_or_default();
                 let (title, _, why) =
                     flotilla_model::orchestrate::parse_couldnt_start(&text).unwrap_or_default();
@@ -4471,7 +4370,6 @@ fn render_row(
                     .and_then(flotilla_model::orchestrate::parse_unreadable)
                     .is_some() =>
             {
-                // A request of the agent's that came through cut short: it's asked to make it again.
                 flotilla_line(UNREADABLE_LINE.to_string(), &theme)
             }
             _ if flotillas(m)
@@ -4480,8 +4378,6 @@ fn render_row(
                     .and_then(flotilla_model::orchestrate::parse_answer)
                     .is_some() =>
             {
-                // A thread it handed work to answered: the answer is in that one's card, as a
-                // subagent's report is; here, one line marking when it came in.
                 let text = m.text.clone().unwrap_or_default();
                 let (title, child, how, answer) =
                     flotilla_model::orchestrate::parse_answer(&text).unwrap_or_default();
@@ -4514,8 +4410,6 @@ fn render_row(
             "prompt" => {
                 let not_kept = m.text.as_deref() == Some(PROMPT_NOT_KEPT);
                 let text = m.text.clone().unwrap_or_default();
-                // A child's answer, sent here by Flotilla, or a child's task, from its parent:
-                // from that thread, not from you.
                 let from_child = flotilla_model::orchestrate::parse_answer(&text)
                     .map(|(title, id, how, answer)| {
                         (
@@ -4575,7 +4469,6 @@ fn render_row(
                                         .into_any_element()
                                 }
                                 None => match scheduled.as_deref() {
-                                    // Sent by a schedule, not typed just then: which, and a way to it.
                                     Some((id, timing)) => {
                                         let (id, open_view) = (id.clone(), view.clone());
                                         h_flex()
@@ -4607,7 +4500,6 @@ fn render_row(
                     .when(!m.attachments.is_empty(), |el| {
                         el.child(h_flex().flex_wrap().gap_1p5().pt_1().children(
                             m.attachments.iter().enumerate().map(|(i, name)| {
-                                // The same file as sent from here; by place first, as two can share a name.
                                 let file = files
                                     .get(i)
                                     .filter(|f| f.name == *name)
@@ -4630,7 +4522,6 @@ fn render_row(
                     } else {
                         div()
                             .relative()
-                            // A child's answer is the agent's own writing: markdown.
                             .child(match &from_child {
                                 Some(_) => TextView::markdown(
                                     SharedString::from(format!("answer-{ident}")),
@@ -4640,7 +4531,6 @@ fn render_row(
                                 .into_any_element(),
                                 None => div().child(text).into_any_element(),
                             })
-                            // Long prompts start cut short, fading out above the toggle.
                             .when(clipped, |el| {
                                 el.max_h(px(LONG_PROMPT_HEIGHT)).overflow_hidden().child(
                                     div()
@@ -4843,7 +4733,6 @@ fn render_row(
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(shown);
-                        // What was cut, and Show all / Copy all, above it: in reach however long it is.
                         el.children(whole.as_deref().map(|w| {
                             cut_footer(
                                 m,
@@ -4872,8 +4761,6 @@ fn render_row(
                 if m.status.as_deref() != Some(flotilla_model::normalize::SIGNIN_NOTICE) {
                     notice.into_any_element()
                 } else {
-                    // Under it: sign in again, then (the latest prompt's, nothing running: its
-                    // `actions`) try that prompt again.
                     let retry = m.task_id.clone().filter(|_| *actions).map(|id| {
                         let view = view.clone();
                         Button::new(SharedString::from(format!("retry-{ident}")))
@@ -4915,7 +4802,6 @@ fn render_row(
             }
         },
     };
-    // Right-click a reply, prompt or steer: copy the selection or the whole message.
     let body = match row {
         Row::Message { msg: m, ident, .. }
             if matches!(m.kind.as_str(), "text" | "prompt" | "steer")
@@ -4932,7 +4818,6 @@ fn render_row(
         }
         _ => body,
     };
-    // A new turn gets room above it; runs of tool calls stay tight.
     let (top, bottom) = match row {
         Row::Message { msg, .. } if msg.kind == "prompt" => (px(14.), px(6.)),
         Row::Message { sub: Some(_), .. } => (px(4.), px(2.)),
@@ -4941,8 +4826,6 @@ fn render_row(
         Row::Message { msg, .. } if msg.kind == flotilla_proto::ask::KIND => (px(8.), px(8.)),
         _ => (px(4.), px(4.)),
     };
-    // A run of calls ends with room under it: its line, folded, or its last call, open (under
-    // the rail, which ends with the call).
     let after = matches!(
         row,
         Row::Calls {
@@ -4951,9 +4834,7 @@ fn render_row(
         } | Row::Message { fold_end: true, .. }
     )
     .then_some(px(8.));
-    // A subagent's own calls and report hang off its card, on a rail under its chevron.
     let nested = matches!(row, Row::Message { nested: true, .. } | Row::Report { .. });
-    // Gone to from search: the selection's lavender behind it, for a moment.
     let tint = marked.map(|a| theme.selection.opacity(a));
     if nested {
         return div()
@@ -5136,7 +5017,6 @@ fn subagent_card(
     } else {
         div().into_any_element()
     };
-    // Closed: a line on how it's going.
     let line: Option<AnyElement> = if open {
         None
     } else if running {
@@ -5452,7 +5332,6 @@ fn block_quote(text: &str) -> String {
 /// The row under a message, shown on hover: copy it, and when it was sent.
 /// Send again and Discard, under a message a quit cut short that boat never got.
 fn unsent_actions(m: &Message, view: &WeakEntity<ThreadView>) -> Option<AnyElement> {
-    // The stored send's id (a steer's row key carries a prefix; its task id doesn't).
     let id = m.task_id.clone().filter(|k| {
         k.starts_with(flotilla_model::lifecycle::UNSENT_PREFIX)
             && m.status.as_deref() == Some(flotilla_model::normalize::NOT_SENT)
@@ -5594,7 +5473,6 @@ fn tool_text(m: &Message, all: bool) -> String {
                 plus.join("\n")
             )
         }
-        // Plain text (kept as a JSON string), or an `output`.
         _ => match (&r, r.get("output")) {
             (Value::String(o), _) | (_, Some(Value::String(o))) => o.clone(),
             (_, Some(o)) => serde_json::to_string_pretty(o).unwrap_or_default(),
@@ -5770,7 +5648,6 @@ fn preview_menu(
             });
         }
     };
-    // How long it's public, Copy link and Make private, under a row.
     let public_line = |key: usize, link: &PublicLink| {
         let left = link
             .left(now)
@@ -5794,7 +5671,6 @@ fn preview_menu(
                     .text_color(theme.warning)
                     .child(left),
             )
-            // Its URL isn't known until boat has answered (boat down as it was made public).
             .when(!url.is_empty(), |el| {
                 el.child(
                     Button::new(("public-copy", key))
@@ -5844,7 +5720,6 @@ fn preview_menu(
             thread: thread.to_string(),
             name: name.clone(),
         };
-        // The primary link opens with Open; extra portals are their titles.
         let mut links = run.links.clone();
         if links.is_empty()
             && let Some(url) = &run.preview
@@ -5954,7 +5829,6 @@ fn preview_menu(
             )
             .children(public.map(|l| public_line(i, l)))
     });
-    // Other ports made public (Preview… on a port): Open (waking the VM if it's stopped).
     let others: Vec<&PublicLink> = public
         .iter()
         .filter(|l| !runs.iter().any(|r| r.port == l.port))
@@ -6144,13 +6018,11 @@ mod tests {
                 "[Called Bash once, Read once, 0 failed]",
             ]
         );
-        // Opened: its calls under it.
         open.insert("calls:m1".to_string());
         assert_eq!(
             shown(&fold_calls(rows(), &mut open, None, true))[..4],
             ["[Called Bash 3 times, 1 failed]", "  m1", "  m2", "  m3"]
         );
-        // A search hit in a folded run opens it; going back to a place doesn't.
         let mut open = HashSet::new();
         fold_calls(rows(), &mut open, Some(8), false);
         assert!(open.is_empty());
@@ -6162,7 +6034,6 @@ mod tests {
     fn ease_out_is_strong_and_ends_where_it_should() {
         assert!(ease_out(0.).abs() < 1e-3);
         assert!((ease_out(1.) - 1.).abs() < 1e-3);
-        // A strong ease-out: most of the way there early on.
         assert!(ease_out(0.25) > 0.7, "{}", ease_out(0.25));
         assert!(
             (0..=10)
@@ -6199,13 +6070,11 @@ mod tests {
     #[test]
     fn a_closed_card_previews_what_its_report_says_not_its_labels() {
         use super::report_preview;
-        // Labels over code: the code's first line.
         let labelled = "1. `uname -a`:\n```\nLinux box 6.8.0 x86_64\n```\n\n2. `df -h /`:\n```\n/dev/vda1 79G\n```";
         assert_eq!(
             report_preview(labelled).as_deref(),
             Some("Linux box 6.8.0 x86_64")
         );
-        // Prose wins over code, past a heading and a label.
         let prose = "## Summary\nStep 1 (`ls ~`):\n```\nDesktop\n```\nStep 2 (`sleep 16`): completed with no output.";
         assert_eq!(
             report_preview(prose).as_deref(),
@@ -6215,7 +6084,6 @@ mod tests {
             report_preview("Found 3 call sites.").as_deref(),
             Some("Found 3 call sites.")
         );
-        // Nothing but labels: the first, as before.
         assert_eq!(report_preview("Done:").as_deref(), Some("Done:"));
         assert_eq!(report_preview("  \n"), None);
     }
@@ -6233,9 +6101,7 @@ mod tests {
         let none = HashSet::new();
         let shown: HashSet<String> = ["a".to_string(), "b".to_string()].into();
         let copying: HashSet<String> = ["b".to_string()].into();
-        // Fetched for Copy all only: still cut.
         assert_eq!(shown_whole(&wholes, &none, &none, "a"), Whole::Cut);
-        // Show all: whole (Show less takes it out of `shown` again).
         assert_eq!(
             shown_whole(&wholes, &shown, &none, "a"),
             Whole::Text("all".into())
@@ -6288,7 +6154,6 @@ mod tests {
     fn prompt_states_say_what_they_wait_for() {
         use super::{WAITING_FOR_SERVER, shown_status};
         let s = |v: &str| Some(v.to_string());
-        // A new thread's first prompt waits for its VM, not behind anything.
         assert_eq!(
             shown_status(s("queued"), true, false, false, false),
             s("starting")
@@ -6301,7 +6166,6 @@ mod tests {
             shown_status(s("queued"), false, false, false, false),
             s("queued")
         );
-        // Sent while the server's out of reach: held here for it.
         assert_eq!(
             shown_status(s("sending"), false, false, false, true),
             s(WAITING_FOR_SERVER)
@@ -6310,7 +6174,6 @@ mod tests {
             shown_status(s("sending"), false, false, false, false),
             s("sending")
         );
-        // A failed start never sent it, whatever the connection.
         assert_eq!(
             shown_status(s("sending"), true, false, true, true),
             s(flotilla_model::normalize::NOT_SENT)

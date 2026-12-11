@@ -46,10 +46,8 @@ pub fn start(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
         cx.background_executor()
             .timer(Duration::from_millis(1500))
             .await;
-        // The first row under the first group header, in window coordinates.
         let row = point(px(140.), px(108.));
         for step in STEPS {
-            // Synthetic input goes to the window, outside any entity update.
             let _ = cx.update(|window, cx| match *step {
                 "hover" => {
                     window.dispatch_event(
@@ -142,7 +140,6 @@ fn live(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
                 }
             }};
         }
-        // Wait (up to `secs`) until the selected thread's activity satisfies `want`.
         macro_rules! wait_for {
             ($secs:expr, $want:expr) => {{
                 let mut ok = false;
@@ -164,15 +161,12 @@ fn live(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
             }};
         }
 
-        // Give the first sync time to load projects, as a person typing would.
         cx.background_executor().timer(Duration::from_secs(10)).await;
-        // Through the new-thread page, as a user would: type, then send.
         let _ = this.update_in(cx, |app, window, cx| app.snapshot_new_thread(
             "Remember the codeword PLUM. Run `uname -sm` with Bash, then write a short paragraph (about 80 words) about sailing boats.",
             window,
             cx,
         ));
-        // The thread opens before boat has made its VM.
         if let Ok(Ok(img)) = cx.update(capture) {
             let _ = img.save(dir.join("live-0a-opened.png"));
             eprintln!("[live] saved live-0a-opened (the next frame after Send)");
@@ -186,7 +180,6 @@ fn live(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
 
         let Ok(Some(id)) = this.update(cx, |app, _| app.selected().map(String::from)) else { return };
 
-        // Archive from the sidebar: the thread moves down at once, then its VM stops.
         let _ = this.update_in(cx, |app, window, cx| {
             app.collapsed.remove(&Activity::Archived);
             app.run_command(id.clone(), crate::thread_menu::ThreadCommand::Archive, window, cx);
@@ -204,7 +197,6 @@ fn live(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
         eprintln!("[live] archived and stopped: {stopped}");
         shot!("live-4-archived");
 
-        // A follow-up to the stopped VM: it shows at once, then the VM resumes and boat takes it.
         let follow_up = "Reply with just the word PONG.";
         let sent = Instant::now();
         let _ = this.update_in(cx, |app, window, cx| app.send_message(id.clone(), follow_up.to_string(), Vec::new(), window, cx));
@@ -228,7 +220,6 @@ fn live(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
             }
         });
 
-        // Delete: the VM and its disk on boat, and the thread here.
         let _ = this.update(cx, |app, _| {
             if let Some(s) = app.summaries.iter().find(|s| s.thread.id == id) {
                 eprintln!("[live] thread title now: {:?}; reply preview: {:?}", s.thread.title, s.last_reply);
@@ -311,7 +302,6 @@ fn capture(window: &mut Window, _: &mut App) -> Result<image::RgbaImage> {
             "an X visual of depth {} isn't supported",
             got.depth
         );
-        // 32 bits a pixel, blue first: BGRX.
         let rgba = got
             .data
             .as_chunks::<4>()
@@ -327,7 +317,6 @@ fn capture(window: &mut Window, _: &mut App) -> Result<image::RgbaImage> {
 /// Settings' summary status with a model that fails, then with the default, then the model
 /// list as a user opens it. No VM needed.
 fn summary(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
-    // The summary model dropdown in Settings, in window coordinates.
     let model_select = point(px(SUMMARY_SELECT.0), px(SUMMARY_SELECT.1));
     cx.spawn_in(window, async move |this, cx| {
         macro_rules! shot {
@@ -358,7 +347,6 @@ fn summary(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaApp>) {
                 .await;
             shot!(name);
         }
-        // Reopened, Settings lists the catalog's Claude models with the saved one chosen.
         let _ = this.update_in(cx, |app, window, cx| {
             window.close_all_dialogs(cx);
             app.open_settings(window, cx);
@@ -504,7 +492,6 @@ fn external_delete(dir: PathBuf, window: &mut Window, cx: &mut Context<FlotillaA
             }
         }
         report!("before");
-        // Delete the VM behind Flotilla's back.
         let Ok(Some(sandbox)) = this.update(cx, |app, _| {
             let sel = app.selected().map(String::from);
             app.summaries
@@ -563,15 +550,12 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                     let needle = arg.to_string();
                     let _ = this.update_in(cx, |app, window, cx| app.snapshot_open(&needle, window, cx));
                 }
-                // How many rows the open thread shows, and its oldest message's seq.
                 "rows" => {
                     let _ = this.update(cx, |app, cx| {
                         let (rows, first) = app.snapshot_rows_first(cx);
                         eprintln!("[script] rows: {rows}, oldest seq shown {first:?}");
                     });
                 }
-                // Open a thread and time it: until its view has arrived and its rows are built,
-                // then the first frame drawn with them (`[script] opened … in …`).
                 "open-timed" => {
                     let needle = arg.to_string();
                     let started = Instant::now();
@@ -588,22 +572,18 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                     let _ = cx.update(|window, cx| window.draw(cx).clear(cx));
                     eprintln!("[script] opened {needle:?} in {:.0} ms: {rows} rows built in {:.0} ms, first frame drawn", started.elapsed().as_secs_f64() * 1000., shown.as_secs_f64() * 1000.);
                 }
-                // Type a prompt on the new-thread page and send it.
                 "newthread" => {
                     let prompt = arg.to_string();
                     let _ = this.update_in(cx, |app, window, cx| app.snapshot_new_thread(&prompt, window, cx));
                 }
-                // As if the engine saw a turn end on this thread.
                 "finished" => {
                     let needle = arg.to_string();
                     let _ = this.update_in(cx, |app, window, cx| app.snapshot_finished(&needle, window, cx));
                 }
-                // As if the server sent an alert that this thread's turn finished.
                 "alert" => {
                     let needle = arg.to_string();
                     let _ = this.update_in(cx, |app, window, cx| app.snapshot_alert(&needle, window, cx));
                 }
-                // Move the pointer smoothly: `glide:x,y,ms` (default 400 ms).
                 "glide" => {
                     let Some(to) = point_of(arg) else { continue };
                     let ms: f32 = arg.split(',').nth(2).and_then(|m| m.trim().parse().ok()).unwrap_or(400.);
@@ -617,7 +597,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                             app.demo_pointer = Some((position, None));
                             cx.notify();
                         });
-                        // Outside the update: hover handlers update the app themselves.
                         let _ = cx.update(|window, cx| {
                             window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
                         });
@@ -625,8 +604,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                     }
                     pointer = to;
                 }
-                // Hover at a point without drawing the demo pointer, for still screenshots:
-                // `hover:x,y` (hover cards and highlights show, with no pointer over them).
                 "hover" => {
                     let Some(position) = point_of(arg) else { continue };
                     pointer = position;
@@ -651,7 +628,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         r.paused_total += p.elapsed().as_secs_f64();
                     }
                 }
-                // Type into New thread's prompt a few characters at a time.
                 "type" => {
                     let chars: Vec<char> = arg.chars().collect();
                     for end in (0..=chars.len()).step_by(3).chain([chars.len()]) {
@@ -660,12 +636,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         cx.background_executor().timer(Duration::from_millis(30)).await;
                     }
                 }
-                // Wait (up to `secs`, default 600) until the app shows `what`: `idle` (the open
-                // thread's turn is over), `asked` (its agent asked a question that waits),
-                // `checks-fail` / `checks-pass` (its PR's checks),
-                // `woken` (a child's answer arrived and its turn is over), `pr` (it has a PR), `conflicts` / `mergeable`, `merged`, `setup-running` / `setup-done` / `setup-failed` (the newest setup run of
-                // the first project), `repos` (Add project's list arrived), `subagents` (some are
-                // running in the open thread).
                 "until" => {
                     let (what, secs) = arg.split_once(',').map(|(w, s)| (w, s.trim().parse().unwrap_or(600))).unwrap_or((arg, 600u64));
                     let what = what.to_string();
@@ -688,14 +658,11 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                 }
                 "rec" => {
                     recorder.borrow_mut().on = false;
-                    // Let the last frame land, then write the timings ffmpeg needs.
                     cx.background_executor().timer(Duration::from_millis(400)).await;
                     if let Err(e) = recorder.borrow().write(&dir) {
                         eprintln!("[script] rec: {e}");
                     }
                 }
-                // Press without letting go, and let go: `press:x,y` … `release:x,y`, for a
-                // press-and-hold (shots in between catch it part-way).
                 "press" | "release" => {
                     let Some(position) = point_of(arg) else { continue };
                     pointer = position;
@@ -714,7 +681,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         }
                     });
                 }
-                // Drag with the button held: `drag:x1,y1,x2,y2[,ms]` (default 400 ms).
                 "drag" => {
                     let n: Vec<f32> = arg.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     let [x1, y1, x2, y2] = n[..4.min(n.len())] else { continue };
@@ -752,7 +718,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         app.demo_pointer = Some((position, pressed));
                         cx.notify();
                     });
-                    // `sclick`: a ⇧-click.
                     let modifiers = Modifiers { shift: cmd == "sclick", ..Modifiers::default() };
                     let _ = cx.update(|window, cx| {
                         window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
@@ -767,7 +732,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         }
                     });
                 }
-                // Scroll the wheel at a point: `scroll:x,y,dy` (dy in points, negative scrolls down).
                 "scroll" => {
                     let Some(position) = point_of(arg) else { continue };
                     let dy: f32 = arg.split(',').nth(2).and_then(|d| d.trim().parse().ok()).unwrap_or(-200.);
@@ -781,7 +745,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                     }
                 }
                 "key" => {
-                    // `parse` wants a static str; a leaked step string is fine in a dev harness.
                     let Ok(keystroke) = Keystroke::parse(Box::leak(arg.to_string().into_boxed_str())) else { continue };
                     let _ = cx.update(|window, cx| {
                         window.dispatch_event(PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
@@ -789,8 +752,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                     });
                 }
                 "wait" => cx.background_executor().timer(Duration::from_millis(arg.parse().unwrap_or(500))).await,
-                // Check something now (see `FlotillaApp::snapshot_expect`): the run fails if it
-                // isn't so.
                 "expect" => {
                     let what = arg.to_string();
                     let Ok(met) = this.update_in(cx, |app, window, cx| app.snapshot_expect(&what, window, cx)) else { return };
@@ -800,7 +761,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         failed.push(what);
                     }
                 }
-                // Paste text where the focus is, as ⌘V (Ctrl+V off a Mac) would.
                 "paste" => {
                     let text = arg.to_string();
                     let paste = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
@@ -809,12 +769,10 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                         window.dispatch_keystroke(Keystroke::parse(paste).unwrap(), cx);
                     });
                 }
-                // One of the app's named snapshot steps (see `FlotillaApp::snapshot_step`).
                 "step" => {
                     let name = arg.to_string();
                     let _ = this.update_in(cx, |app, window, cx| app.snapshot_step(&name, window, cx));
                 }
-                // Print the open thread's composer text and caret (line, column).
                 "composer" => {
                     let _ = this.update_in(cx, |app, window, cx| eprintln!("[script] composer (text, caret, focused): {:?}", app.snapshot_composer(window, cx)));
                 }
@@ -826,7 +784,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                     let mode = if cmd == "dark" { gpui_kit::component::ThemeMode::Dark } else { gpui_kit::component::ThemeMode::Light };
                     let _ = cx.update(|window, cx| gpui_kit::component::Theme::change(mode, Some(window), cx));
                 }
-                // Capture this frame as it is, for catching an animation part-way.
                 "fastshot" => match cx.update(capture) {
                     Ok(Ok(img)) => {
                         let _ = img.save(dir.join(format!("{arg}.png")));
@@ -846,7 +803,6 @@ fn script_run(dir: PathBuf, script: String, window: &mut Window, cx: &mut Contex
                 }
                 other => eprintln!("[script] unknown step {other:?}"),
             }
-            // Opening a thread loads it; other steps say how long to wait themselves.
             if cmd == "open" {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
             }
@@ -944,7 +900,6 @@ fn record(
         let mut n = 0u32;
         while recorder.borrow().on {
             let started = Instant::now();
-            // Keep the pointer's press flash short even when nothing else redraws.
             let _ = this.update(cx, |_, cx| cx.notify());
             if recorder.borrow().paused.is_some() {
                 cx.background_executor().timer(period).await;

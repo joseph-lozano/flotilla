@@ -178,7 +178,6 @@ struct AskCard: View {
             if let at = picked[i].firstIndex(of: label) { picked[i].remove(at: at) } else { picked[i].append(label) }
         } else {
             picked[i] = [label]
-            // One answer: the option, not what was typed.
             if typed[i] != nil { typed[i] = "" }
         }
     }

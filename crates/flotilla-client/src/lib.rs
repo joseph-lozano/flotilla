@@ -330,7 +330,6 @@ impl Session {
                     end
                 }
                 Err(Failed::Lost(e)) => End::Lost(e),
-                // Its token is no good: no try will work until it's paired again.
                 Err(Failed::Unpaired(reason)) => {
                     if let Outcome::Refuse(_, Some(event)) = self.core.refuse(reason) {
                         (self.deliver)(event);
@@ -348,7 +347,6 @@ impl Session {
                     }
                 }
             }
-            // Wait before the next try, taking what the app sends meanwhile.
             let wait = backoff(attempt);
             attempt = attempt.saturating_add(1);
             let until = tokio::time::Instant::now() + wait;
@@ -396,8 +394,6 @@ impl Session {
         let welcome_due = tokio::time::Instant::now() + WELCOME_WITHIN;
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.tick().await;
-        // When each view was last asked for again, and how often lately; and the views said
-        // once not to read.
         let mut asked_again: HashMap<ViewKey, (Instant, u32)> = HashMap::new();
         let mut unreadable: HashSet<ViewKey> = HashSet::new();
         loop {
@@ -411,7 +407,6 @@ impl Session {
                             return (End::Stop, synced);
                         }
                     };
-                    // Before the welcome the session keeps it; then it goes straight out.
                     for up in self.core.app(msg) {
                         if let Err(e) = send(&mut sink, &up).await {
                             return (End::Lost(e), synced);
@@ -449,8 +444,6 @@ impl Session {
                             let mut ups = ups.into_iter();
                             while let Some(up) = ups.next() {
                                 if let Err(e) = send(&mut sink, &up).await {
-                                    // The one being written may have gone; what's after it
-                                    // waits for the next connection, in order.
                                     *unsent = ups.collect();
                                     return (End::Lost(e), false);
                                 }
@@ -469,15 +462,12 @@ impl Session {
                         Outcome::Resync(view, why) => {
                             eprintln!("[client] asking for {} again: {why}", view.name());
                             self.count(|s| s.resyncs += 1);
-                            // One that keeps not fitting isn't asked for over and over: the
-                            // connection is let go, and tried again after a wait.
                             let (since, n) = asked_again.entry(view.clone()).or_insert((Instant::now(), 0));
                             if since.elapsed() > RESYNC_WINDOW {
                                 (*since, *n) = (Instant::now(), 0);
                             }
                             *n += 1;
                             if *n > RESYNC_MAX {
-                                // Not counted as synced, so the waits before trying again grow.
                                 return (End::Lost(format!("The server's {} view kept not fitting", view.name())), false);
                             }
                             if let Err(e) = send(&mut sink, &Up::Resync { view }).await {
@@ -489,8 +479,6 @@ impl Session {
                                 eprintln!("[client] can't read the {} view this server sends (update Flotilla): {why}", view.name());
                             }
                         }
-                        // The server won't take this client: say why once, and keep trying
-                        // slowly.
                         Outcome::Refuse(reason, event) => {
                             if let Some(event) = event {
                                 (self.deliver)(event);
@@ -732,7 +720,6 @@ fn http(
         let mut response = Vec::new();
         match tokio::time::timeout(Duration::from_secs(30), s.read_to_end(&mut response)).await {
             Ok(Ok(_)) => {}
-            // A TLS server that closes without saying so, after the whole answer.
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {
             }
             Ok(Err(e)) => return Err(e.to_string()),

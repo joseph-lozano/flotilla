@@ -58,7 +58,6 @@ fn environment_name(repo: &RepoInfo, taken: &[String], prefix: &str) -> String {
             })
             .collect::<String>()
     };
-    // A repo already named flotilla-something doesn't need the prefix twice.
     let name = clean(&repo.name);
     let first = if name.to_lowercase().starts_with(prefix) {
         name.clone()
@@ -70,8 +69,6 @@ fn environment_name(repo: &RepoInfo, taken: &[String], prefix: &str) -> String {
     if let Some(n) = candidates.iter().find(|n| fits(n)) {
         return n.clone();
     }
-    // A random suffix, not -2, -3…: boat keeps a deleted environment's name taken without
-    // listing it, so numbered names run out after a few removals and re-adds.
     let base: String = candidates[0].chars().take(57).collect();
     loop {
         let n = format!("{base}-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
@@ -102,8 +99,6 @@ pub fn add_project(
         ))
     })?;
     let mut taken: Vec<String> = boat.environments()?.into_iter().map(|e| e.name).collect();
-    // boat keeps a deleted environment's name taken without listing it (a project removed
-    // and added again): try the next name.
     let mut tries = 0;
     let env = loop {
         let name = environment_name(repo, &taken, crate::flavor::environment_prefix());
@@ -115,8 +110,6 @@ pub fn add_project(
             r => break r?,
         }
     };
-    // New environments start with every flag on (GitHub access included); say so anyway, in
-    // case boat's defaults change.
     let setup = boat
         .update_environment(
             &env.id,
@@ -162,7 +155,6 @@ pub fn remove_project(boat: &BoatClient, store: &Store, project_id: &str) -> Res
     if store.project(project_id)?.is_none() {
         return Ok(());
     }
-    // First: setup runs stop and can't publish, so what's read below is all there is.
     store.set_removing(project_id, true)?;
     let r = remove_marked(boat, store, project_id);
     if r.is_err() {
@@ -175,15 +167,12 @@ fn remove_marked(boat: &BoatClient, store: &Store, project_id: &str) -> Result<(
     let Some(p) = store.project(project_id)? else {
         return Ok(());
     };
-    // A setup run still going has a VM of its own (it then stops on its own).
     let running: Vec<String> = store
         .setup_runs(project_id, 20)?
         .into_iter()
         .filter(|r| r.state == "running")
         .filter_map(|r| r.sandbox_id)
         .collect();
-    // One another boat key made (an imported database's) can't be deleted with this one: it's
-    // left, stopped, rather than keeping the project.
     let gone = |e: &crate::BoatError| e.status() == Some(404) || e.is("api_key_action_forbidden");
     let owner = crate::owner::Owner::load(store)?;
     for sb in [&p.template_sandbox_id, &p.prev_template_sandbox_id]
@@ -197,8 +186,6 @@ fn remove_marked(boat: &BoatClient, store: &Store, project_id: &str) -> Result<(
             Err(e) => return Err(e.into()),
         }
     }
-    // And any other VM a setup run left (an old one a publish couldn't delete, a run cut short
-    // before its VM was saved): every VM labelled for this project, that's this Flotilla's.
     for sb in boat
         .list_sandboxes(&[(crate::setup::SETUP_LABEL, project_id)])?
         .into_iter()
@@ -259,7 +246,6 @@ mod tests {
             environment_name(&repo("a", "we b+c"), &[], "flotilla"),
             "flotilla-we-b-c"
         );
-        // A dev build's: a flotilla-something repo still gets the dev prefix.
         assert_eq!(
             environment_name(&repo("acme", "web"), &[], "flotilla-dev"),
             "flotilla-dev-web"

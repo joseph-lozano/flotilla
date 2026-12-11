@@ -109,8 +109,6 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-// ---- characters ----
-
 /// A letter or a digit, of any script (`\p{L}\p{N}`).
 pub fn alnum(c: char) -> bool {
     if c.is_ascii() {
@@ -324,8 +322,6 @@ pub fn fold_query(query: &str) -> String {
         .join(" ")
 }
 
-// ---- titles ----
-
 /// A match of a whole word.
 const WHOLE_WORD: f64 = 1.;
 /// A title that is the whole query lifts a whole word to this.
@@ -391,14 +387,11 @@ fn match_token(
 ) -> Option<TokenMatch> {
     let first = *token.first()?;
     let mut best: Option<TokenMatch> = None;
-    // A token that opens with punctuation (".ts") brings its own boundary.
     let own_boundary = !alnum(first) && !symbol(first);
     let len = field.text.len();
     let mut found = index_of(&field.text, token, 0);
     while let Some(i) = found {
         if field.starts[i] || own_boundary {
-            // Whole when it ends where a word ends: "t3c" is a start of "t3code"; ".ts" is whole
-            // in "index.ts" but a start in "parser.tsx".
             let end = i + token.len();
             let whole = end >= len || field.starts[end] || !alnum(field.text[end]);
             let mut run_end = end;
@@ -421,8 +414,6 @@ fn match_token(
         }
         found = index_of(&field.text, token, i + 1);
     }
-    // Words typed together are exact, so they count without typos: a strong match elsewhere
-    // mustn't hide "VS Code" for "vscode".
     if best.as_ref().is_none_or(|b| b.score <= MID_WORD)
         && primary
         && let Some(joined) = joined_words(field, token)
@@ -432,30 +423,23 @@ fn match_token(
     if best.as_ref().is_some_and(|b| b.score > MID_WORD) || !typos || token.len() < 3 {
         return best;
     }
-    // Numbers skip typos to keep pull requests apart; words with digits ("t3code") don't.
     if token.iter().any(|&c| letter(c)) {
         for i in 0..len {
             if !field.starts[i] {
                 continue;
             }
-            // People rarely mistype the first letter, so a typo keeps it, unless it swaps the
-            // first two of a longer word ("ing" isn't "nig…").
             let f = field.text[i];
             let kept = f == token[0]
                 || (token.len() > 3 && f == token[1] && field.text.get(i + 1) == Some(&token[0]));
             if !kept {
                 continue;
             }
-            // The whole run, across camelCase joins: "githbu" is "GitHub".
             let mut run_end = i + 1;
             while run_end < len && alnum(field.text[run_end]) {
                 run_end += 1;
             }
             let word = &field.text[i..run_end];
-            // Short tokens forgive a swapped pair or one missing letter ("srv" for "serv…"); any
-            // other edit of a three- or four-letter word matches too much ("cron", "con…").
             let short = token.len() <= 4;
-            // The same length first, so "githbu" marks all of "GitHub".
             let lengths: &[usize] = if short {
                 &[token.len(), token.len() + 1]
             } else {
@@ -657,8 +641,6 @@ fn match_fields(query: &str, fields: &[Weighted], typos: bool) -> Option<FieldsM
     })
 }
 
-// ---- use and picks ----
-
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Recent use and opens both halve every two weeks.
 pub const HALF_LIFE_MS: i64 = 14 * DAY_MS;
@@ -687,7 +669,6 @@ pub struct Opens {
     pub picks: Vec<SearchPick>,
 }
 
-// A score is never NaN.
 impl Eq for Opens {}
 
 /// A query a thread was opened for from a search, as [`picked_query`] has it, and when.
@@ -720,7 +701,6 @@ fn decay(age_ms: i64) -> f64 {
 /// The opens after one at `at`; `query`, the search it was picked from, if any.
 pub fn record_open(previous: Option<&Opens>, at: i64, query: Option<&str>) -> Opens {
     let pick = picked_query(query.unwrap_or(""));
-    // Picks that no longer count aren't kept.
     let earlier: Vec<SearchPick> = previous
         .map(|p| {
             p.picks
@@ -789,8 +769,6 @@ pub fn usage_boost(activity: Option<i64>, opens: Option<&Opens>, now: i64) -> f6
     let opened = opens.map_or(0., |o| o.score * decay(now - o.at));
     (1. + recency + 0.5 * (1. + opened).log2()).min(USE_LIMIT)
 }
-
-// ---- threads ----
 
 /// A thread as search sees it.
 #[derive(Debug, Clone, Default)]
@@ -900,7 +878,6 @@ fn match_reference(query: &str, subject: &Subject) -> bool {
     refs.into_iter().any(|r| {
         let r = r.to_lowercase();
         match r.find(query) {
-            // A pasted link may go on past the reference: ".../pull/22889/files".
             _ if anywhere && query.starts_with(&r) && not_cut(query, r.len()) => true,
             Some(at) if anywhere => not_cut(&r, at + query.len()),
             Some(0) => true,
@@ -1041,7 +1018,6 @@ pub fn score_thread(
         })
     } else {
         let h = hint(&fq, subject, typos);
-        // Several words, none in a field that explains them: a coincidence.
         if h.is_none() && fq.contains(' ') {
             return None;
         }
@@ -1156,7 +1132,6 @@ pub fn rank_groups<G, T, M: Ranked>(
     if !found.iter().flatten().flatten().any(|m| m.strong()) {
         found = pass(true);
     }
-    // Each group's class and place, for ordering them.
     type Placed<G, T, M> = (u8, usize, G, Vec<(T, M)>);
     let mut out: Vec<Placed<G, T, M>> = Vec::new();
     for (order, ((g, items), matches)) in groups.into_iter().zip(found).enumerate() {
@@ -1218,7 +1193,6 @@ const KEYWORD_QUERY_MIN: usize = 4;
 /// `query` (folded) against a name and its keywords. Keywords count less, so they can't lift a
 /// group above a matching name; a short query needs whole keywords.
 pub fn score_terms(query: &str, name: &str, keywords: &[&str], typos: bool) -> Option<TermsMatch> {
-    // Filler words ("the ci") don't make a short query long.
     let meaningful: Vec<&str> = query.split(' ').filter(|t| !FILLER.contains(t)).collect();
     let meaningful = meaningful.join(" ");
     let short = if meaningful.is_empty() {
@@ -1234,7 +1208,6 @@ pub fn score_terms(query: &str, name: &str, keywords: &[&str], typos: bool) -> O
         weight: 1.,
         ..Default::default()
     }];
-    // An alias typed in full ("pr") is deliberate, above a mere start of the name.
     fields.extend(keywords.iter().map(|k| Weighted {
         value: k,
         weight: if short { 0.8 } else { 0.6 },
@@ -1265,8 +1238,6 @@ pub fn byte_ranges(text: &str, ranges: &[(usize, usize)]) -> Vec<[u32; 2]> {
         .filter(|[a, b]| a < b)
         .collect()
 }
-
-// ---- messages ----
 
 /// A two-letter substring of a message is noise rather than a match: words this long (in
 /// characters) are looked up in the index (it holds every run of three).
@@ -1323,7 +1294,6 @@ pub fn finds_messages(query: &str) -> bool {
 
 fn starts_word_at(text: &[char], i: usize) -> bool {
     let c = text[i];
-    // A token that opens with punctuation (".ts") brings its own boundary.
     if !alnum(c) && !symbol(c) {
         return true;
     }
@@ -1352,8 +1322,6 @@ fn hex_id(run: &[char]) -> bool {
 /// count ("cafe" in "7cafe52bb8"), though a pasted SHA's start does.
 fn find_message_token(text: &[char], folded: &[char], token: &[char]) -> Option<(Vec<usize>, f64)> {
     let (mut quality, mut at) = (0., Vec::new());
-    // The letters-and-digits run around a hit, kept for later hits in it: finding it again per
-    // hit is quadratic in a long run ("0000" in a hex dump).
     let mut run: Option<(usize, usize, bool)> = None;
     let mut found = index_of(folded, token, 0);
     while let Some(i) = found {
@@ -1546,7 +1514,6 @@ impl MessageMatcher {
         let (mut quality, mut places) = (1f64, Vec::with_capacity(self.tokens.len()));
         for t in &self.tokens {
             let mut found = find_message_token(text, &plain, &t.token);
-            // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
             if found.as_ref().is_none_or(|f| f.1 != 1.)
                 && !t.folded.is_empty()
                 && (t.non_ascii || text_non_ascii)
@@ -1566,8 +1533,6 @@ impl MessageMatcher {
             }
             places.push(at);
         }
-        // Written together as typed: the snippet starts there. Apostrophes are straight in the
-        // query, and straightening keeps places.
         let together = phrase_at(&self.phrase, &straight(&plain)).or_else(|| {
             (self.non_ascii || text_non_ascii)
                 .then(|| {
@@ -1584,8 +1549,6 @@ impl MessageMatcher {
                 offset,
             });
         }
-        // Else the shortest stretch holding every word: the snippet starts there, and words
-        // close together rank above words far apart.
         let (offset, length) = shortest_span(&places);
         Some(MessageMatch {
             quality: if self.long > 1 && length <= NEAR_SPAN {
@@ -1609,7 +1572,6 @@ pub fn snippet(text: &[char], at: usize) -> String {
     {
         start += space + 1;
     }
-    // Running whitespace together shortens it, so read more of it.
     let raw_end = text.len().min(start + 2 * (SNIPPET + 2));
     let mut shown: Vec<char> = Vec::new();
     let mut k = start;
@@ -1648,7 +1610,6 @@ pub fn token_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
     let mut tokens: Vec<(Vec<char>, bool)> = Vec::new();
     for t in message_tokens(query).long {
         let folded: Vec<char> = fold_query(&t).chars().collect();
-        // Some fold to nothing ("´´´"), which would match everywhere.
         if folded.is_empty() {
             continue;
         }

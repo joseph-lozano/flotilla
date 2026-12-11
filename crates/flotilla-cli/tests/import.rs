@@ -41,10 +41,8 @@ fn an_import_leaves_the_source_saying_it_moved() {
         Some(moved.server.as_str()),
         flotilla_core::owner::recorded_id(&server.join("flotilla.db")).as_deref()
     );
-    // The source's lock was let go.
     assert_eq!(flotilla_core::lock::holder(&mac_db), None);
 
-    // No server on it, and no command that drives the engine; reading still works.
     let serve = flotilla(&[
         "serve",
         "--offline",
@@ -66,7 +64,6 @@ fn an_import_leaves_the_source_saying_it_moved() {
             .status
             .success()
     );
-    // The server's own copy didn't move anywhere.
     assert_eq!(
         flotilla_core::owner::moved(&server.join("flotilla.db")),
         None
@@ -121,8 +118,6 @@ fn reading_beside_another_process_changes_nothing() {
             "{args:?}"
         );
     }
-    // Its folder, named as the data directory, is the same database; naming the database as
-    // well is refused (they'd be two places), and nothing is made.
     let out = flotilla(&["threads", "--data-dir", dir.to_str().unwrap()]);
     assert!(
         out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Fix the retry"),
@@ -143,7 +138,6 @@ fn reading_beside_another_process_changes_nothing() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(!elsewhere.exists());
-    // Its messages at another version: refused, and not rebuilt.
     store.kv_set("messages_version", "0").unwrap();
     let out = flotilla(&["--db", db_arg, "threads"]);
     assert!(
@@ -214,8 +208,6 @@ fn an_import_brings_the_agents_conversations() {
     assert!(!server.join("flotilla.db").exists());
     assert_eq!(flotilla_core::owner::moved(&mac_db), None);
 
-    // The folder, copied beside it: the conversation, and its session as Claude Code named it
-    // on the Mac.
     let from = mac.join("server-agents");
     std::fs::create_dir_all(from.join("server-c1/work")).unwrap();
     std::fs::write(

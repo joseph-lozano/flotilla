@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const MIGRATIONS: &[&str] = &[
-    // 1: the M1 schema. `messages` is derived and lives outside migrations (see ensure_messages).
     r#"
     CREATE TABLE projects (
       id TEXT PRIMARY KEY,               -- boat environment id
@@ -63,25 +62,18 @@ const MIGRATIONS: &[&str] = &[
 
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
     "#,
-    // 2: when this Mac last showed each thread, for "Waiting on you". Local-only.
     r#"
     CREATE TABLE thread_views (thread_id TEXT PRIMARY KEY, viewed_at TEXT NOT NULL);
     "#,
-    // 3: archived threads (sorted to the bottom of the sidebar). Local-only.
     r#"
     CREATE TABLE thread_archive (thread_id TEXT PRIMARY KEY, archived_at TEXT NOT NULL);
     "#,
-    // 4: model-written title and reply summaries. `source` is what was summarised (the
-    // reply's event key), so a stale summary is never shown for a newer reply. Local-only.
     r#"
     CREATE TABLE summaries (
       thread_id TEXT NOT NULL, kind TEXT NOT NULL,  -- title|reply
       source TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL,
       PRIMARY KEY (thread_id, kind));
     "#,
-    // 5: "project" now means a GitHub repo. The old `projects` (boat environments) become
-    // `environments`. Projects keep their settings and setup scripts here (local only), plus
-    // the prepared VM new threads copy, each setup run, and each thread's branch and PR.
     r#"
     ALTER TABLE projects RENAME TO environments;
     ALTER TABLE threads RENAME COLUMN project_id TO environment_id;
@@ -126,26 +118,19 @@ const MIGRATIONS: &[&str] = &[
       linked_by TEXT NOT NULL DEFAULT 'auto',  -- auto|user
       checked_at TEXT NOT NULL);
     "#,
-    // 6: a pull request's branches, for the prompts that ask the agent to fix it.
     r#"
     ALTER TABLE thread_prs ADD COLUMN head TEXT;
     ALTER TABLE thread_prs ADD COLUMN base TEXT;
     "#,
-    // 7: when a pull request last changed on GitHub, for reading quiet ones less often.
     r#"
     ALTER TABLE thread_prs ADD COLUMN updated_at TEXT;
     "#,
-    // 8: the files sent with a prompt (JSON: path, name and size; never their contents).
     r#"
     ALTER TABLE sent_prompts ADD COLUMN attachments TEXT;
     "#,
-    // 9: the client-made ids of requests already acted on (`thread.new`'s thread id,
-    // `thread.send`'s `local-` id), so one sent again is a no-op even after a restart.
     r#"
     CREATE TABLE receipts (id TEXT PRIMARY KEY, at TEXT NOT NULL);
     "#,
-    // 10: the devices paired with this server and the codes that pair them (`devices`): only
-    // the hashes of tokens and codes, never them. Times are ms.
     r#"
     CREATE TABLE devices (
       id TEXT PRIMARY KEY, token_hash TEXT NOT NULL,
@@ -158,9 +143,6 @@ const MIGRATIONS: &[&str] = &[
       consumed_ms INTEGER, revoked_ms INTEGER,
       device_id TEXT);                   -- the device it paired
     "#,
-    // 11: thread titles for search (`crate::search`), kept by triggers whoever writes `threads`.
-    // Keyed by the thread's id, not its rowid: `INSERT OR REPLACE` and VACUUM can't strand one.
-    // Curly apostrophes go straight, as `search::fold` makes a query's.
     r#"
     CREATE VIRTUAL TABLE thread_search USING fts5(thread_id UNINDEXED, title, tokenize='trigram remove_diacritics 1');
     INSERT INTO thread_search (thread_id, title) SELECT id, replace(replace(title, '’', ''''), '‘', '''') FROM threads;
@@ -176,14 +158,7 @@ const MIGRATIONS: &[&str] = &[
       DELETE FROM thread_search WHERE thread_id = old.id;
     END;
     "#,
-    // 12: how often and recently each thread was opened, and what for from a search
-    // (`flotilla_proto::search::Opens`; `picks` is its JSON), for ranking search.
     "CREATE TABLE thread_opens (thread_id TEXT PRIMARY KEY, opened_at INTEGER NOT NULL, score REAL NOT NULL, picks TEXT NOT NULL DEFAULT '[]');",
-    // 13: what the agents spent (`crate::spend`): each hour's tokens by harness, model and
-    // speed (`reported`: the harness gave the requests' cost, summed in `reported_usd`), and a
-    // hash of every request counted, so none is counted twice. Kept 92 days; a deleted
-    // thread's stay (they were spent). `IF NOT EXISTS`: `dev-db.py --agent-usage` may have
-    // made them already.
     r#"
     CREATE TABLE IF NOT EXISTS agent_usage (
       hour INTEGER NOT NULL,             -- ms since the epoch, on the hour (UTC)
@@ -194,11 +169,6 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE IF NOT EXISTS agent_usage_seen (key INTEGER PRIMARY KEY, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS agent_usage_seen_at ON agent_usage_seen (at);
     "#,
-    // 14: scheduled prompts (`flotilla_proto::schedule`): what was set, as JSON where it's a
-    // wire type, and how its runs go. `failing`: why its runs fail while they do, so that's
-    // said once. `plan_ms`: when its timing or pausing last changed (an edit of its prompt or
-    // target leaves it), so a run under way can tell whether it was called off. A prompt a
-    // schedule sent names it. Times are ms.
     r#"
     CREATE TABLE schedules (
       id TEXT PRIMARY KEY,
@@ -215,16 +185,10 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX schedules_thread ON schedules (thread_id);
     ALTER TABLE sent_prompts ADD COLUMN schedule TEXT;
     "#,
-    // 15: what each paired device may do (`flotilla_proto::Scope`: `full`, or `agent` for an
-    // assistant through `flotilla mcp`), and what a pairing code lets the device it pairs do.
     r#"
     ALTER TABLE devices ADD COLUMN scope TEXT NOT NULL DEFAULT 'full';
     ALTER TABLE pairing_codes ADD COLUMN scope TEXT NOT NULL DEFAULT 'full';
     "#,
-    // 16: what the agents spent, by context tier too (`crate::prices::RateTable::tier`: the
-    // threshold past which a request's prompt is at higher rates; 0 for none), and how many of
-    // the cache writes were kept an hour (some of `cache_write`). A key can't be changed in
-    // place: the table is made again, its rows at tier 0 and none kept an hour.
     r#"
     CREATE TABLE agent_usage_16 (
       hour INTEGER NOT NULL,             -- ms since the epoch, on the hour (UTC)
@@ -239,12 +203,9 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE agent_usage;
     ALTER TABLE agent_usage_16 RENAME TO agent_usage;
     "#,
-    // 17: the machine size a project's new threads start on (boat's name; NULL: its default).
     r#"
     ALTER TABLE projects ADD COLUMN machine_type TEXT;
     "#,
-    // 18: devices are called clients now (CONTEXT.md), and an assistant's scope `assistant`
-    // (`flotilla_proto::Scope`; it was `agent`). Migrations 10 and 15 keep the old names.
     r#"
     ALTER TABLE devices RENAME TO clients;
     ALTER TABLE pairing_codes RENAME COLUMN device_id TO client_id;
@@ -367,7 +328,6 @@ const CARRIED_KV: &[&str] = &[
     crate::owner::ADOPTED_KEY,
     "server_url",
     crate::tailscale::KEY,
-    // How notifications go: the relay (or `off`), and the APNs key's ids (the key is a secret).
     crate::push::RELAY_KEY,
     crate::push::KEY_ID_KEY,
     crate::push::TEAM_ID_KEY,
@@ -448,7 +408,6 @@ mod opening {
             }
             (made[0].clone(), made[1].clone())
         };
-        // Put it back as it was before 18: as 0.1.0 left it.
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
@@ -580,7 +539,6 @@ mod opening {
             rows.iter().map(|r| (r.0, r.1, r.2)).collect::<Vec<_>>(),
             [(5, 2_100, 1_050), (1, 120_000, 0)]
         );
-        // The old row's writes at five minutes' $0.125 a million, the new one's at an hour's $0.20.
         let base = 2_100. * 0.1e-6 + 1_000. * 0.125e-6 + 50. * 0.2e-6 + 510. * 0.5e-6;
         assert!((rows[0].3 - base).abs() < 1e-12, "{rows:?}");
         assert!(
@@ -602,7 +560,6 @@ mod opening {
         let reader = Store::open_read_only(&path).unwrap();
         assert_eq!(reader.threads().unwrap().len(), 1);
         assert!(reader.kv_set("x", "y").is_err());
-        // Another version's messages: refused, and left as they are.
         store.kv_set("messages_version", "0").unwrap();
         assert!(Store::open_read_only(&path).is_err());
         assert_eq!(
@@ -612,7 +569,6 @@ mod opening {
         store
             .kv_set("messages_version", &MESSAGES_VERSION.to_string())
             .unwrap();
-        // A database not yet migrated as far: refused, and not migrated.
         store
             .conn()
             .pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64)
@@ -623,7 +579,6 @@ mod opening {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, (MIGRATIONS.len() - 1) as i64);
-        // None there: none made.
         assert!(Store::open_read_only(&dir.join("none.db")).is_err());
         assert!(!dir.join("none.db").exists());
         let _ = std::fs::remove_dir_all(dir);
@@ -689,7 +644,6 @@ mod opening {
     fn upgrading_from_many_connections_at_once_runs_each_step_once() {
         for round in 0..10 {
             let (path, dir) = db(&format!("race{round}"));
-            // Half the time there already, from before any migration; half the time new.
             if round % 2 == 0 {
                 Connection::open(&path)
                     .unwrap()
@@ -777,7 +731,6 @@ mod schedule_tests {
             store.schedule("soon").unwrap().unwrap(),
             schedule("soon", Some(200))
         );
-        // A run: noted, counted, its next time written as read.
         let sent = Run {
             at_ms: 200,
             outcome: RunOutcome::Sent,
@@ -786,7 +739,6 @@ mod schedule_tests {
         };
         store.record_run("soon", &sent, true, None).unwrap();
         assert!(store.set_schedule_next("soon", Some(400), None, 1).unwrap());
-        // Retimed meanwhile (a new updated_ms, and a new plan): the edit's next time stands.
         store
             .put_schedule(
                 &Schedule {
@@ -808,8 +760,6 @@ mod schedule_tests {
             ),
             ("Check CI and docs", Some(250), Some(2))
         );
-        // A prompt-only edit read before the engine claimed a run: the claimed next time stays,
-        // and so does the plan.
         assert!(store.set_schedule_next("late", Some(350), None, 2).unwrap());
         store
             .put_schedule(
@@ -834,7 +784,6 @@ mod schedule_tests {
             (soon.next_ms, soon.runs, soon.last),
             (Some(400), 1, Some(sent.clone()))
         );
-        // Putting it again keeps how its runs went.
         store
             .put_schedule(
                 &Schedule {
@@ -845,8 +794,6 @@ mod schedule_tests {
             )
             .unwrap();
         assert_eq!(store.schedule("soon").unwrap().unwrap().runs, 1);
-        // Failing, then paused for it; a failure from a run claimed before the plan changed
-        // doesn't pause the new plan.
         let failed = Run {
             at_ms: 260,
             outcome: RunOutcome::Failed,
@@ -859,7 +806,6 @@ mod schedule_tests {
             .unwrap();
         let late = store.schedule("late").unwrap().unwrap();
         assert!(!late.paused && late.next_ms == Some(350));
-        // Nor one for a thread it no longer sends to.
         store
             .record_run(
                 "late",
@@ -874,7 +820,6 @@ mod schedule_tests {
             .unwrap();
         let late = store.schedule("late").unwrap().unwrap();
         assert!(late.paused && late.next_ms.is_none());
-        // Why its runs fail: news once.
         assert!(store.note_failing("late", Some("archived")).unwrap());
         assert!(!store.note_failing("late", Some("archived")).unwrap());
         assert_eq!(
@@ -882,8 +827,6 @@ mod schedule_tests {
             Some("archived")
         );
         assert!(store.note_failing("late", None).unwrap());
-        // Noted as sent, then busy after all: the run before it back, and waiting, even after an
-        // edit of only its prompt; not once it's been paused (or retimed) since it was claimed.
         let resumed = flotilla_proto::Run {
             at_ms: 400,
             ..sent.clone()
@@ -919,7 +862,6 @@ mod schedule_tests {
         assert!(!store.unsend_run("late", None, 88, 6, &resumed).unwrap());
         let late = store.schedule("late").unwrap().unwrap();
         assert!(late.paused && late.waiting_ms.is_none() && late.last == Some(resumed));
-        // A one-off done a while ago goes.
         store
             .record_run(
                 "done",
@@ -932,7 +874,6 @@ mod schedule_tests {
             )
             .unwrap();
         assert_eq!(store.delete_done_schedules(61).unwrap(), 1);
-        // The thread's go with it (the one sent elsewhere stays).
         store.delete_thread("t1").unwrap();
         assert_eq!(ids(&store), ["late"]);
     }
@@ -1025,7 +966,6 @@ mod preview_tests {
         );
         store.set_removing("p1", false).unwrap();
         assert!(store.set_template("p1", "bx_2", "bbb").is_ok());
-        // Forgotten only while it's still the one: a run may have published another.
         assert!(!store.forget_template("p1", "bx_1").unwrap());
         assert!(!store.template_gone("p1").unwrap());
         assert!(store.forget_template("p1", "bx_2").unwrap());
@@ -1051,7 +991,6 @@ mod preview_tests {
     #[test]
     fn behind_keeps_the_tip_it_counted_from() {
         let store = super::Store::open_in_memory().unwrap();
-        // Written before the tip was kept.
         store.kv_set("behind:t1", "aaa:bbb:2").unwrap();
         assert_eq!(
             store.behind("t1").unwrap(),
@@ -1074,7 +1013,6 @@ mod preview_tests {
             name: name.into(),
             is_default: id == "1",
         };
-        // The last two are Flotilla Dev projects', hidden from the release app (as tests are).
         store
             .replace_environments(&[
                 env("1", "base"),
@@ -1157,7 +1095,6 @@ fn new_summary(
         .max(created_ms)
         .max(asked_ms.unwrap_or(0));
     let turn_started_ms = turn_created.and_then(crate::util::iso_to_ms);
-    // Never shown here (e.g. synced from boat): treat as seen when it was created.
     let viewed_ms = viewed_at
         .and_then(crate::util::iso_to_ms)
         .unwrap_or(last_activity_ms);
@@ -1167,10 +1104,7 @@ fn new_summary(
         _ if turn_started_ms.is_some() || thread.state == ThreadState::Creating => {
             Activity::Working
         }
-        // A question waiting on you since it was last shown needs you, as a finished turn does
-        // (while the agent still works, it's working: what follows a turn reads it so).
         _ if asked_ms.is_some_and(|a| a > viewed_ms) => Activity::Unread,
-        // A VM gone wrong wants attention; a start that failed in front of you doesn't.
         ThreadState::Error if thread.sandbox_id.is_some() => Activity::Unread,
         _ if last_activity_ms > viewed_ms => Activity::Unread,
         _ => Activity::Idle,
@@ -1358,10 +1292,6 @@ fn rebuilds(path: Option<&Path>) -> u64 {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
-        // A database that isn't there, with its replacement whole beside it, is a rebuild cut off
-        // between its two moves: the replacement takes its place, with the gate held alone (and
-        // the state looked at again under it), so no other open is under way meanwhile and none
-        // can move a WAL that's the new database's.
         if !path.exists() && rebuilt_path(path).exists() {
             let _alone = gate_write(path);
             finish_swap(path)?;
@@ -1416,8 +1346,6 @@ impl Store {
 
     fn init(conn: Connection, path: Option<PathBuf>, generation: u64) -> Result<Store> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        // Switching a new file to WAL needs it alone for a moment, which SQLite doesn't wait
-        // for as it waits to write: another opening it at the same time is waited out here.
         let mut tries = 0;
         loop {
             match conn.pragma_update(None, "journal_mode", "WAL") {
@@ -1501,7 +1429,6 @@ impl Store {
     /// `messages` is derived from `events`: when [`MESSAGES_VERSION`] changes, drop it, recreate
     /// it and rebuild every thread. Rendering changes never need a real migration.
     fn ensure_messages(&self) -> Result<()> {
-        // Both the table and its search index at this version, or they're made again.
         let current = |c: &Connection| -> rusqlite::Result<bool> {
             let exists: bool = c.query_row("SELECT count(*) = 2 FROM sqlite_master WHERE type='table' AND name IN ('messages', 'message_search')", [], |r| r.get(0))?;
             let version: Option<String> = c
@@ -1517,8 +1444,6 @@ impl Store {
             c.query_row("SELECT count(*) = 1 FROM sqlite_master WHERE type='table' AND name = 'message_words'", [], |r| r.get(0))
         };
         if current(&self.conn)? {
-            // The word index, if it came after the rest: made from what's there (unless another
-            // process made it while this one waited for the lock).
             if !words(&self.conn)? {
                 let tx = self.write()?;
                 if !words(&tx)? {
@@ -1530,11 +1455,7 @@ impl Store {
             }
             return Ok(());
         }
-        // All of it in one transaction: dropped, made, every thread's messages written, and the
-        // version said, so no one reads (or makes again) half of it, and a stop part way leaves
-        // the old. Another process doing the same is waited out, however long it takes.
         let tx = self.write_waiting()?;
-        // Another process made them while this one waited for the lock.
         if current(&tx)? {
             drop(tx);
             return self.ensure_messages();
@@ -1565,8 +1486,6 @@ impl Store {
             }
         }
     }
-
-    // ---- kv ----
 
     /// Why a thread's start failed before it had a VM (shown with Try again), if it did.
     pub fn start_error(&self, thread_id: &str) -> Result<Option<String>> {
@@ -1701,8 +1620,6 @@ impl Store {
         Ok(())
     }
 
-    // ---- environments ----
-
     pub fn upsert_environment(&self, env: &boat::Environment) -> Result<()> {
         self.conn.execute(
             "INSERT INTO environments (id, name, is_default, updated_at) VALUES (?1, ?2, ?3, ?4)
@@ -1743,7 +1660,6 @@ impl Store {
             .into_iter()
             .map(|p| p.environment_name)
             .collect();
-        // Flotilla Dev's projects' too, in the release app.
         let dev = format!("{}-", crate::flavor::Flavor::Dev.environment_prefix());
         let other =
             |e: &Environment| !crate::flavor::is_dev() && e.name.to_lowercase().starts_with(&dev);
@@ -1773,8 +1689,6 @@ impl Store {
             .into_iter()
             .find(|p| p.id == name_or_id || p.name == name_or_id))
     }
-
-    // ---- projects (GitHub repos) ----
 
     const PROJECT_COLS: &str = "id, owner, repo, default_branch, environment_name, created_at, template_sandbox_id, template_sha,
         template_built_at, prev_template_sandbox_id, head_sha, head_etag, checked_at, machine_type";
@@ -2014,8 +1928,6 @@ impl Store {
         self.kv_set(&format!("start_stages:{thread_id}"), json.unwrap_or(""))
     }
 
-    // ---- pull requests ----
-
     /// Every thread's pull request: `(pr, linked by hand)`.
     pub fn pull_requests(&self) -> Result<std::collections::HashMap<String, (PullRequest, bool)>> {
         let mut st = self.conn.prepare(
@@ -2039,7 +1951,6 @@ impl Store {
                 additions: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
                 deletions: r.get::<_, Option<i64>>(10)?.unwrap_or(0),
                 updated_at: r.get(14)?,
-                // Only wanted the moment a merge is seen.
                 merged_at: None,
             };
             Ok((
@@ -2099,8 +2010,6 @@ impl Store {
             .execute("DELETE FROM thread_prs WHERE thread_id=?1", [thread_id])?;
         Ok(())
     }
-
-    // ---- setup runs (preparing the VM a project's threads copy) ----
 
     const RUN_COLS: &str = "id, project_id, kind, trigger, sha, sandbox_id, state, step, error, log, started_at, finished_at";
 
@@ -2274,8 +2183,6 @@ impl Store {
     pub fn removing(&self, project_id: &str) -> Result<bool> {
         Ok(self.kv_get(&removing_key(project_id))?.as_deref() == Some("1"))
     }
-
-    // ---- threads ----
 
     const THREAD_COLS: &str = "id, environment_id, environment_name, title, sandbox_id, conversation_id, provider, model, effort, fast,
         state, keep_running, archive_after, last_stopped_at, data_expired_at, created_at, updated_at, repo_project_id, branch, base_sha";
@@ -2466,7 +2373,6 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE {col}=?1"), [id])?;
         }
         tx.execute("DELETE FROM kv WHERE key=?1", [start_error_key(id)])?;
-        // What it was asked by a parent, and its own agents: nothing waits on it now.
         for key in [
             format!("orch:awaiting:{id}"),
             format!("parent:{id}"),
@@ -2478,7 +2384,6 @@ impl Store {
             "DELETE FROM kv WHERE substr(key, 1, length(?1)) = ?1",
             [format!("side:{id}:")],
         )?;
-        // Its hand-offs' key, outcomes, count and kept messages.
         let (keys, prefixes) = crate::orchestrate::thread_keys(id);
         for key in keys
             .into_iter()
@@ -2516,13 +2421,10 @@ impl Store {
             tx.execute("DELETE FROM kv WHERE key=?1", [key])?;
         }
         tx.execute("DELETE FROM thread_prs WHERE thread_id=?1", [id])?;
-        // What was scheduled for it has nowhere to go.
         tx.execute("DELETE FROM schedules WHERE thread_id=?1", [id])?;
         tx.commit()?;
         Ok(())
     }
-
-    // ---- views and activity ----
 
     /// Record that the thread is on screen now.
     pub fn mark_viewed(&self, thread_id: &str) -> Result<()> {
@@ -2793,8 +2695,6 @@ impl Store {
                     asked_ms,
                 )| {
                     let thread = threads.get(&id)?.clone();
-                    // A message still on its way (a VM booting for it, say) is the turn starting:
-                    // working from the moment it was sent, unless the start failed.
                     let sending = sending_since.filter(|_| !failed.contains(&id));
                     let mut s = new_summary(
                         thread,
@@ -2804,10 +2704,8 @@ impl Store {
                         archived,
                         asked_ms,
                     );
-                    // A model-written summary of the latest reply, else its first line.
                     s.last_reply =
                         reply_summary.or_else(|| last_reply.as_deref().and_then(preview_line));
-                    // Your answer to a question: what you chose (the question is the agent's).
                     let answered = answered
                         .and_then(|j| serde_json::from_str::<Vec<Vec<String>>>(&j).ok())
                         .map(|a| {
@@ -2832,8 +2730,6 @@ impl Store {
         out.sort_by_key(|s| std::cmp::Reverse(s.last_activity_ms));
         Ok(out)
     }
-
-    // ---- events ----
 
     /// The apply step of a poll, in one transaction: upsert every non-partial event by key,
     /// record turns from prompt events, and (when `complete`, i.e. this was a full read of
@@ -2915,7 +2811,6 @@ impl Store {
                     .collect::<rusqlite::Result<_>>()?
             };
             for key in unsettled.into_iter().filter(|k| !seen.contains(k)) {
-                // The only deletion ever made from `events`: superseded or removed unsettled rows.
                 tx.execute(
                     "DELETE FROM events WHERE thread_id=?1 AND key=?2 AND settled=0",
                     params![thread_id, key],
@@ -3010,8 +2905,6 @@ impl Store {
             if event.has_pending_tool() {
                 break;
             }
-            // The cursor pages the thread's conversation, so it can't name a reply boat filed in
-            // another (`sync::STRAY`).
             if event.raw.get(crate::sync::STRAY).is_some() {
                 continue;
             }
@@ -3021,8 +2914,6 @@ impl Store {
         }
         Ok(cursor)
     }
-
-    // ---- turns ----
 
     fn turn_row(r: &Row) -> rusqlite::Result<Turn> {
         Ok(Turn {
@@ -3093,8 +2984,6 @@ impl Store {
         )?;
         Ok(())
     }
-
-    // ---- sent prompts ----
 
     pub fn insert_sent_prompt(
         &self,
@@ -3269,8 +3158,6 @@ impl Store {
         Ok(())
     }
 
-    // ---- scheduled prompts ----
-
     /// Make a schedule, or replace what was set for the one with its id. How its runs went
     /// (its last run, count, whether it's failing) and whether it's paused stay. Its next run
     /// and a run waiting on its thread are written as given only when it's new or `retimed`;
@@ -3313,7 +3200,6 @@ impl Store {
             json(2)?.and_then(|j| serde_json::from_str(&j).ok()),
             json(3)?.and_then(|j| serde_json::from_str(&j).ok()),
         ) else {
-            // Written by a newer version: left out, not failing the list.
             return Ok(None);
         };
         Ok(Some(flotilla_proto::Schedule {
@@ -3532,8 +3418,6 @@ impl Store {
         Ok(done.len())
     }
 
-    // ---- sync state ----
-
     pub fn sync_state(&self, thread_id: &str) -> Result<SyncState> {
         Ok(self
             .conn
@@ -3561,14 +3445,10 @@ impl Store {
         Ok(())
     }
 
-    // ---- messages ----
-
     /// Re-derive the thread's messages from its events and sent prompts. Only rows that
     /// changed are written (a running turn changes its last few): a row whose mark is the
     /// same holds the same message, and its search entry stays as it is.
     pub fn rebuild_messages(&self, thread_id: &str) -> Result<()> {
-        // Read under the write lock: another rebuild (the server's after an answer, the
-        // reader's after a question) can't land between what this reads and what it writes.
         let tx = self.write()?;
         let messages = self.normalized(thread_id)?;
         Self::put_messages(&tx, thread_id, &messages)?;
@@ -3597,8 +3477,6 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?
         };
         {
-            // An update, not a replace, for a seq already there: it keeps its id, and the
-            // search index's triggers see it (a REPLACE's delete fires none).
             let mut st = tx.prepare(
                 "INSERT INTO messages (thread_id, seq, task_id, kind, text, status, model, tool_name, tool_summary,
                    tool_input_json, tool_result_json, tool_result_type, is_error, pending, event_key, timestamp, tool_id, attachments, mark, answer_to, from_flotilla)
@@ -3741,9 +3619,7 @@ impl Store {
     /// (`.rebuilt`), then the two moves: cut off between them, the next open finishes it, so a
     /// crash never leaves a database without what was carried.
     pub fn backup(path: &Path) -> Result<PathBuf> {
-        // No revoke from outside the server between reading the clients and carrying them.
         let _clients = crate::clients::hold(path)?;
-        // No connection opens, and no link goes public or private, until it's done.
         let _gate = gate_write(path);
         Self::prepare_rebuilt(path)?;
         let mut bak = PathBuf::from(format!("{}.bak", path.display()));
@@ -3756,7 +3632,6 @@ impl Store {
         }
         std::fs::write(swap_journal(path), bak.to_string_lossy().as_bytes())?;
         move_db(path, &bak)?;
-        // Every connection open before now has the old file (`stale`).
         *REBUILDS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3781,9 +3656,6 @@ impl Store {
         {
             let store = Store::open_unlocked(&building)?;
             store.carry(&carried)?;
-            // One file, no WAL beside it: what's carried can't be left behind in a move, and
-            // nothing of another database's WAL can be taken for its own (it's back in WAL mode
-            // once opened).
             let mode: String = store
                 .conn
                 .query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
@@ -3826,7 +3698,6 @@ impl Store {
                 "That's the database being imported into".into(),
             ));
         }
-        // Read only: the copy is what's changed, never the source.
         let from = Connection::open_with_flags(source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let version: i64 = from.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let flotilla = from.query_row(
@@ -3856,13 +3727,10 @@ impl Store {
         from.execute("VACUUM INTO ?1", params![copy.to_string_lossy()])?;
         drop(from);
         let result = (|| {
-            // No revoke from outside the server between reading the target's clients and
-            // carrying them.
             let _clients = crate::clients::hold(target)?;
             let into = Store::open(&copy)?;
             let threads = into.threads()?.len();
             let projects = into.projects()?.len();
-            // Its own id is adopted; who connected to it, and where it was reached, aren't ours.
             let source_id = into
                 .kv_get(crate::owner::SERVER_ID_KEY)?
                 .filter(|id| !id.is_empty());
@@ -3879,7 +3747,6 @@ impl Store {
                         crate::clients::SIGN_IN_PENDING.len() as i64
                     ],
                 )?;
-                // Nor is where it moved before: it's here now.
                 for key in CARRIED_KV.iter().chain([&crate::owner::MOVED_KEY]) {
                     tx.execute("DELETE FROM kv WHERE key = ?1", params![key])?;
                 }
@@ -3952,9 +3819,6 @@ impl Store {
                 kv.push((key.to_string(), v));
             }
         }
-        // What's public on boat stays known, and ends on time (`public`); a sign-in not finished
-        // still revokes the client it made.
-        // The paired phones' registrations go with their clients.
         for prefix in crate::public::CARRIED_PREFIXES
             .iter()
             .chain([&crate::clients::SIGN_IN_PENDING, &crate::push::TOKEN_PREFIX])

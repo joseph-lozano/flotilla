@@ -97,7 +97,6 @@ pub fn pack(skills: &[Skill]) -> Result<Vec<u8>, String> {
         return Ok(Vec::new());
     }
     let mut cmd = std::process::Command::new("tar");
-    // No macOS metadata: Linux's tar would warn about it, or unpack it as `._` files.
     cmd.env("COPYFILE_DISABLE", "1").args([
         "-czf",
         "-",

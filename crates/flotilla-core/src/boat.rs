@@ -198,7 +198,6 @@ impl Limits {
             .and_then(Value::as_i64)
         {
             Some(left) if !unlimited => Some(left),
-            // Boat blocking starts outranks a plan's having no count.
             _ if blocked => None,
             _ => Some(i64::MAX),
         }
@@ -248,7 +247,6 @@ impl Limits {
                 .map(|d| (d * 100.).round() as i64)
         };
         let flag = |path: &str| raw.pointer(path).and_then(Value::as_bool);
-        // A plan without extra starts (`available: false`) has nothing to show unless they're on.
         let extra_starts = raw
             .get("keepGoing")
             .filter(|_| {
@@ -425,8 +423,6 @@ impl BoatClient {
         Ok(self.send(Method::POST, path, Some(body), &[])?.body)
     }
 
-    // ---- account ----
-
     /// Whose the key is (`GET /me`): it works.
     pub fn me(&self) -> BoatResult<Value> {
         self.get("/me")
@@ -456,8 +452,6 @@ impl BoatClient {
             .body)
     }
 
-    // ---- sandboxes ----
-
     pub fn create_sandbox(
         &self,
         req: &CreateSandbox,
@@ -482,8 +476,6 @@ impl BoatClient {
             Some(&Value::Object(body)),
             &[("Idempotency-Key", idempotency_key)],
         )?;
-        // The create response shows `labels: {}` and `environment: null` even when both were
-        // set, so callers should read the sandbox back with GET before trusting those.
         sandbox_from(&resp.body)
     }
 
@@ -581,8 +573,6 @@ impl BoatClient {
         )?;
         hosted_url(&body, public)
     }
-
-    // ---- projects: environments, repos, forks, commands ----
 
     /// Make a named environment (all flags on, not safe for third parties). boat answers
     /// with the full list.
@@ -730,7 +720,6 @@ impl BoatClient {
                     failures = 0;
                     st
                 }
-                // A failed read: try again until the time's up, then stop the command.
                 Err(e) => {
                     failures += 1;
                     if failures >= 5 || started.elapsed() > timeout {
@@ -805,8 +794,6 @@ impl BoatClient {
         )?;
         Ok(())
     }
-
-    // ---- agents ----
 }
 
 /// `POST /host`'s URL, if boat hosted the port as asked (`access` is `public` or `private`;
@@ -954,8 +941,6 @@ mod tests {
             !limits(json!({"canStart": false, "starts": {"hour": {"remaining": 50}}}))
                 .spares_starts()
         );
-        // Starts that aren't counted (boat gives no `remaining`), or no count with nothing
-        // blocking them: plenty to spare, unless boat won't start one now.
         let unlimited = json!({"canStart": true, "starts": {"unlimited": true, "hour": {"used": 1, "limit": 60}}});
         assert!(limits(unlimited.clone()).spares_starts());
         assert_eq!(limits(unlimited).starts_left(), Some(i64::MAX));
@@ -996,14 +981,12 @@ mod tests {
         assert_eq!(u.vm_hours, Some((549, 556)));
         assert_eq!(u.renews.as_deref(), Some("2026-11-30T01:01:38.000Z"));
         assert_eq!(u.blocked, None);
-        // No `keepGoing` or `startWindowFull`: nothing about them.
         assert_eq!(
             (u.extra_starts, u.starts_free, u.read_ms),
             (None, None, None)
         );
         assert!(u.sizes_unavailable.is_empty());
 
-        // The sizes the plan doesn't start, and why.
         let raw = json!({"machineTypes": [
             {"available": true, "reason": null, "type": "small"},
             {"available": true, "reason": null, "type": "large"},
@@ -1019,7 +1002,6 @@ mod tests {
             )]
         );
 
-        // Unlimited starts aren't counted; a refusal says why.
         let raw = json!({"canStart": false, "startBlockedReason": "Payment failed", "starts": {"unlimited": true, "hour": {"used": 1, "limit": 60}}});
         let mut limits: Limits = serde_json::from_value(raw.clone()).unwrap();
         limits.raw = raw;
@@ -1027,7 +1009,6 @@ mod tests {
         assert_eq!((u.vms, u.hour, u.vm_hours), (None, None, None));
         assert_eq!(u.blocked.as_deref(), Some("Payment failed"));
 
-        // A full window says when starts free up; extra starts, on, with this month's so far.
         let raw = json!({
             "startWindowFull": {"cause": "hour", "freesAt": "2026-10-31T17:04:00.000Z"},
             "keepGoing": {"available": true, "enabled": true, "usedUnits": 7, "usedDollars": 0.29, "capDollars": 80, "capReached": false},
@@ -1046,7 +1027,6 @@ mod tests {
             })
         );
 
-        // Off, as boat reports it today; and a plan that doesn't offer them at all.
         let off = |available: bool| {
             let raw = json!({"keepGoing": {"available": available, "enabled": false, "usedUnits": 0, "usedDollars": 0, "capDollars": 80, "capReached": false}});
             let mut limits: Limits = serde_json::from_value(raw.clone()).unwrap();
@@ -1077,10 +1057,8 @@ mod tests {
             hosted_url(&public, true).unwrap(),
             "https://sub-3000.on.boat.dev"
         );
-        // Never taken as private while boat says public, or the other way round.
         assert!(hosted_url(&public, false).is_err());
         assert!(hosted_url(&private, true).is_err());
-        // Without `access`, the token says which it is.
         assert!(hosted_url(&json!({"url": "https://sub-3000.on.boat.dev"}), false).is_err());
         assert!(
             hosted_url(

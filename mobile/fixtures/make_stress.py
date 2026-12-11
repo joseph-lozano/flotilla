@@ -37,7 +37,6 @@ for i in range(40):
         row["turn_started_ms"] = real["last_activity_ms"] - i * 20_000
     rows.append(row)
 
-# Synthetic: an open PR that can merge, on the real thread.
 rows[0]["pr"] = [{
     "number": 42, "url": "https://github.com/example/slug/pull/42", "title": "Fix slugify's trailing hyphen and truncation",
     "head": "flot/fix-slugify", "base": "main", "state": "OPEN", "is_draft": False, "mergeable": "MERGEABLE",
@@ -49,7 +48,6 @@ sidebar["threads"] = rows
 (dst / "sidebar.json").write_text(json.dumps(sidebar, indent=1))
 (dst / "catalog.json").write_text(catalog)
 
-# The real thread's messages, 60 times over, renumbered.
 messages = []
 for r in range(60):
     for m in thread["messages"]:

@@ -3,7 +3,7 @@
 
 use super::*;
 
-const NOW: i64 = 1_792_713_600_000; // 2026-10-23
+const NOW: i64 = 1_792_713_600_000;
 const DAY: i64 = DAY_MS;
 
 /// A thread to rank: title, then what else it has.
@@ -127,13 +127,11 @@ fn camel_case_kebab_path_and_digit_boundaries_start_words() {
     assert_eq!(starts("Fix JSONSchema parsing", "sch"), Some(vec![(8, 11)]));
     assert_eq!(starts("Fix HTTPServer crash", "ser"), Some(vec![(8, 11)]));
     assert_eq!(starts("Rename index.ts", ".ts"), Some(vec![(12, 15)]));
-    // Whole only where a word ends: "githuba" doesn't fill "GitHubActions".
     assert!(score("githuba", &t("GitHubActions setup")).unwrap().quality < 1.);
     assert_eq!(
         rank_titles(".ts", &[t("Fix parser.tsx"), t("Rename index.ts")]),
         titles(&["Rename index.ts", "Fix parser.tsx"])
     );
-    // Short tokens never match inside a word.
     assert!(score("ci", &t("Decision log")).is_none());
 }
 
@@ -173,7 +171,6 @@ fn the_thread_picked_for_a_query_comes_first_when_it_is_typed_again() {
         rank_titles("rel", &threads),
         titles(&["Release checklist", "Relay pairing"])
     );
-    // A pick never lifts a match inside a word above a word match.
     assert_eq!(
         rank_titles(
             "auth",
@@ -184,14 +181,11 @@ fn the_thread_picked_for_a_query_comes_first_when_it_is_typed_again() {
         ),
         titles(&["Share auth across worktrees", "Fix oauth redirect"])
     );
-    // Two letters are too little to go on.
     assert_eq!(
         rank_titles("re", &threads),
         titles(&["Relay pairing", "Release checklist"])
     );
-    // Once the query leaves the pick behind, the better match wins again.
     assert_eq!(rank_titles("rela", &threads), titles(&["Relay pairing"]));
-    // An old pick fades.
     let stale = [
         t("Release checklist").opened(NOW - 90 * DAY, 1., &[("rel", NOW - 90 * DAY)]),
         t("Relay pairing").at(NOW),
@@ -200,7 +194,6 @@ fn the_thread_picked_for_a_query_comes_first_when_it_is_typed_again() {
         rank_titles("rel", &stale),
         titles(&["Relay pairing", "Release checklist"])
     );
-    // Opening an old pick some other way doesn't revive it over a newer pick.
     let reopened = [
         t("Release checklist").opened(NOW - DAY, 2., &[("rel", NOW - 30 * DAY)]),
         t("Relay pairing").opened(NOW - DAY, 1., &[("rel", NOW - DAY)]),
@@ -209,7 +202,6 @@ fn the_thread_picked_for_a_query_comes_first_when_it_is_typed_again() {
         rank_titles("rel", &reopened),
         titles(&["Relay pairing", "Release checklist"])
     );
-    // The latest pick for a query wins over an earlier one with a better title match.
     let repicked = [
         t("Deploy").opened(NOW - DAY, 1., &[("deploy", NOW - DAY)]),
         t("Deploy timeout on Railway").opened(NOW, 1., &[("deploy", NOW)]),
@@ -218,7 +210,6 @@ fn the_thread_picked_for_a_query_comes_first_when_it_is_typed_again() {
         rank_titles("deploy", &repicked),
         titles(&["Deploy timeout on Railway", "Deploy"])
     );
-    // A thread's exact pick counts even after a newer pick for a longer query.
     let exact = [
         t("Fix browser").opened(NOW, 2., &[("fix browser", NOW), ("fix", NOW - 2 * DAY)]),
         t("Fix sidebar").opened(NOW - DAY, 1., &[("fix", NOW - DAY)]),
@@ -227,7 +218,6 @@ fn the_thread_picked_for_a_query_comes_first_when_it_is_typed_again() {
         rank_titles("fix", &exact),
         titles(&["Fix sidebar", "Fix browser"])
     );
-    // A pick for a longer query doesn't pass the thread named by the query.
     let named = [
         t("Lakebed perf audit").opened(NOW, 1., &[("lakebed perf", NOW)]),
         t("Lakebed"),
@@ -305,7 +295,6 @@ fn one_typo_is_forgiven_only_when_nothing_matches_exactly() {
         rank_titles("22889", &[t("Stats").pr(22189, None)]),
         titles(&[])
     );
-    // Words with digits still forgive one.
     assert_eq!(
         rank_titles("t3coed", &[t("t3code perf audit"), t("Other")]),
         titles(&["t3code perf audit"])
@@ -314,7 +303,6 @@ fn one_typo_is_forgiven_only_when_nothing_matches_exactly() {
         rank_titles("oath2", &[t("Fix oauth2 redirect")]),
         titles(&["Fix oauth2 redirect"])
     );
-    // A typo beats a mid-word accident: "ilde" is "idle", not the middle of "Builder".
     assert_eq!(
         rank_titles(
             "ilde",
@@ -322,9 +310,7 @@ fn one_typo_is_forgiven_only_when_nothing_matches_exactly() {
         ),
         titles(&["De-risk idle tunnel cleanup", "Typesafe App Builder"])
     );
-    // "ing" isn't "Nightly": a three-letter typo keeps the first letter.
     assert_eq!(rank_titles("ing", &[t("Nightly build fix")]), titles(&[]));
-    // A short word may miss one letter while it's typed, but not change one.
     assert_eq!(
         rank_titles("srv", &[t("Server restart"), t("Other")]),
         titles(&["Server restart"])
@@ -334,18 +320,15 @@ fn one_typo_is_forgiven_only_when_nothing_matches_exactly() {
         titles(&["Fix sidebar lag"])
     );
     assert_eq!(rank_titles("cron", &[t("Config cleanup")]), titles(&[]));
-    // Filler words in a phrase aren't required, but alone they are.
     assert_eq!(
         rank_titles("fix the sidebar", &[t("Fix Sidebar Lag")]),
         titles(&["Fix Sidebar Lag"])
     );
     assert_eq!(rank_titles("the", &[t("Fix sidebar lag")]), titles(&[]));
-    // A straight apostrophe finds a curly one.
     assert_eq!(
         rank_titles("don't", &[t("Don’t merge yet")]),
         titles(&["Don’t merge yet"])
     );
-    // Typos count across camelCase joins.
     assert_eq!(
         rank_titles("githbu", &[t("GitHub API usage"), t("Other")]),
         titles(&["GitHub API usage"])
@@ -354,7 +337,6 @@ fn one_typo_is_forgiven_only_when_nothing_matches_exactly() {
         rank_titles("macso", &[t("Fix macOS window"), t("Other")]),
         titles(&["Fix macOS window"])
     );
-    // "enter" isn't "external" when the right thread is already there.
     assert_eq!(
         rank_titles("cmd enter", &[t("Fix Cmd+Enter"), t("Open links external")]),
         titles(&["Fix Cmd+Enter"])
@@ -380,7 +362,6 @@ fn words_that_only_meet_across_unrelated_fields_are_left_out() {
         .pr(22645, Some("fix model picker"))
         .pr(22649, Some("CI speedups"));
     assert!(score("fix ci", &scattered).is_none());
-    // The project explains its own words; one field explains the rest.
     let lakebed = t("Weekly notes")
         .project("lakebed")
         .pr(243, Some("perf: faster cold starts"));
@@ -410,7 +391,6 @@ fn which_field_matched_is_said_when_the_title_doesnt_show_it() {
             "{q}"
         );
     }
-    // Flotilla's own branch prefix isn't part of what the branch says.
     assert_eq!(
         score("cleanup", &s).unwrap().hint,
         Some(Hint {
@@ -455,7 +435,6 @@ fn whole_words_typed_together_but_not_scattered_letters() {
         titles(&["Fix UI bug in sidebar"])
     );
     assert_eq!(rank_titles("lint", &threads), titles(&[]));
-    // Short words before a mere start are a coincidence.
     assert_eq!(
         rank_titles("inth", &[t("Show skill names in thread overview")]),
         titles(&[])
@@ -472,24 +451,20 @@ fn whole_words_typed_together_but_not_scattered_letters() {
         rank_titles("\"sidebar lag\"", &[t("Fix sidebar lag")]),
         titles(&["Fix sidebar lag"])
     );
-    // A pasted query with a separate accent mark matches the composed title.
     assert_eq!(
         rank_titles("cafe\u{301}", &[t("Café menu")]),
         titles(&["Café menu"])
     );
-    // Three letters of the last word are enough, as it's typed.
     assert_eq!(
         rank_titles("gomod", &[t("Migrate to Go modules")]),
         titles(&["Migrate to Go modules"])
     );
-    // Joined words beat an earlier match inside a word.
     assert_eq!(
         score("vscode", &t("Fixvscode and VS Code"))
             .unwrap()
             .quality,
         0.6
     );
-    // A strong match elsewhere doesn't hide joined words.
     assert!(
         rank_titles(
             "vscode",
@@ -521,7 +496,6 @@ fn emoji_and_chinese_and_japanese_characters_match() {
     );
     assert!(score("搜索", &t("实现全文搜索")).is_some());
     assert!(score("検索", &t("新しい検索機能")).is_some());
-    // Thai and Lao too (Flotilla's: T3 reads them as spaced).
     assert!(score("ไทย", &t("ภาษาไทย")).is_some());
 }
 
@@ -559,7 +533,6 @@ fn a_word_and_the_start_of_the_next_typed_together_mark_each_part() {
         score("fixsid", &threads[0]).unwrap().ranges,
         vec![(0, 3), (4, 7)]
     );
-    // Initials aren't words typed together.
     assert_eq!(rank_titles("fsl", &threads), titles(&[]));
 }
 
@@ -603,7 +576,6 @@ fn pieces_of_references_with_a_number_match() {
         assert!(score(q, &s).is_some(), "{q}");
     }
     assert!(score("github.com", &s).is_none());
-    // A number is never cut short.
     for q in ["github.com/acme/t3code/pull/2288", "t3code#2288"] {
         assert!(score(q, &s).is_none(), "{q}");
     }
@@ -658,7 +630,6 @@ fn messages_rank_by_word_match_then_picks_then_quality_and_use() {
 
 #[test]
 fn a_thread_that_keeps_using_the_word_ranks_above_a_passing_mention() {
-    // 21 hits seven weeks back against one this week, opened today.
     let subjects = [
         (
             "mention",
@@ -739,7 +710,6 @@ fn inside_a_word_only_in_thread_titles_and_typos_only_in_names() {
     );
     assert!(terms("duckdb", "Search engine", &["duckduckgo"], true).is_none());
     assert!(terms("rust", "GitHub sharing", &["trusted"], false).is_none());
-    // Filler words don't make a short query long enough for keyword starts.
     assert!(terms("the ci", "Context window indicator", &["circle"], false).is_none());
 }
 
@@ -802,7 +772,6 @@ fn a_thread_named_for_the_query_lists_above_a_command_with_it_as_a_keyword() {
         ),
         ["threads", "actions"]
     );
-    // A command named for the query stays first; a pick reorders threads but never their group.
     assert_eq!(
         order(Item::Command("Reload MCP servers", vec![]), named),
         ["actions", "threads"]
@@ -873,7 +842,6 @@ fn opens_decay_quick_reopens_merge_and_the_latest_picks_are_kept() {
             }
         ]
     );
-    // Picks that no longer count are dropped when it's opened again.
     let old = Opens {
         at: NOW - 30 * DAY,
         score: 1.,
@@ -917,7 +885,6 @@ fn marks_map_folded_matches_back_and_skip_short_words() {
         token_ranges("Le Café résumé ci", "CAFE resume ci"),
         vec![(3, 7), (8, 14)]
     );
-    // A three-letter word only where it starts a word.
     assert_eq!(token_ranges("drafts, enableFTS", "fts"), vec![(14, 17)]);
     assert_eq!(token_ranges("Open handlers.ts", ".ts"), vec![(13, 16)]);
 }
@@ -950,13 +917,11 @@ fn short_words_must_start_a_word_and_words_inside_words_rank_lower() {
     assert_eq!(grade("We trust the build", "rust"), Some((0.3, 4)));
     assert_eq!(grade("Rust and trust", "rust"), Some((1., 0)));
     assert_eq!(grade("Use the sidebar", "\"sidebar\""), Some((1., 8)));
-    // Written together as typed ranks above apart, and the snippet starts there.
     let together = "Run the tests, then vp run dev to check";
     assert_eq!(
         grade(together, "vp run dev"),
         Some((1.25, index(together, "vp run dev")))
     );
-    // Near each other ranks above far apart.
     assert_eq!(
         grade("dev notes: vp is slow, run it", "vp run dev")
             .unwrap()
@@ -974,7 +939,6 @@ fn short_words_must_start_a_word_and_words_inside_words_rank_lower() {
     );
     assert_eq!(grade("Le Café open late", "cafe open").unwrap().0, 1.25);
     assert_eq!(grade("The cafe open late", "café open").unwrap().0, 1.25);
-    // The snippet starts where the words meet, not at an early one.
     let phrase = format!(
         "The plan. {}Since the last fix, the sidebar works",
         "More notes. ".repeat(10)
@@ -994,14 +958,11 @@ fn short_words_must_start_a_word_and_words_inside_words_rank_lower() {
             .collect::<String>()
             .starts_with("Lakebed page")
     );
-    // Only where a word counts: not "fix" in "prefix".
     let prefix = format!("fix {}prefix has CI", "unrelated words ".repeat(40));
     assert_eq!(grade(&prefix, "fix ci").unwrap().1, 0);
-    // A commit SHA is one word: "cafe" inside one doesn't match, its start does.
     assert_eq!(grade("see commit 7cafe52bb8", "cafe"), None);
     assert_eq!(grade("see commit 7cafe52bb8", "7cafe52"), Some((1., 11)));
     assert_eq!(grade("7cafe52bb8, then the cafe", "cafe").unwrap().0, 1.);
-    // A whole word beats a word's start: "mode" prefers "mode" to "model".
     assert_eq!(grade("model settings", "mode").unwrap().0, 0.8);
     assert_eq!(
         grade("The model and the mode switch", "mode"),
@@ -1009,11 +970,9 @@ fn short_words_must_start_a_word_and_words_inside_words_rank_lower() {
     );
     assert_eq!(grade("v12rc build", "rc").unwrap().0, 1.);
     assert_eq!(grade("Fix the CLIAdapter state", "ada").unwrap().0, 0.8);
-    // Words too short for the index must start a word too.
     assert_eq!(grade("Switch off the connection", "switch on"), None);
     assert_eq!(grade("Upgrade pnpm 512 today", "pnpm 12"), None);
     assert_eq!(grade("Upgrade to pnpm12 today", "pnpm 12").unwrap().0, 1.);
-    // A word too short to search only narrows; written together still counts.
     assert_eq!(grade("Fix circle rendering", "fix ci").unwrap().0, 1.);
     assert_eq!(grade("Fix CI failures", "fix ci").unwrap().0, 1.25);
     assert_eq!(grade("Upgrade pnpm 123 today", "pnpm 12").unwrap().0, 1.);
@@ -1027,7 +986,6 @@ fn words_are_found_through_case_and_accents_also_after_the_same_letters_inside_a
         15
     );
     assert_eq!(grade("Le CAFÉ ouvert", "cafe"), Some((1., 3)));
-    // An accented whole word beats a plain start earlier on.
     assert_eq!(
         grade("The cafeteria, then the Café", "cafe"),
         Some((1., 24))
@@ -1037,7 +995,6 @@ fn words_are_found_through_case_and_accents_also_after_the_same_letters_inside_a
         Some((1., 16))
     );
     assert_eq!(grade("明天部署到生产环境", "部署").unwrap().1, 2);
-    // Vietnamese and combining accents fold too.
     assert_eq!(
         grade("Properties: tiếng Việt support", "tie").unwrap().1,
         12
@@ -1046,7 +1003,6 @@ fn words_are_found_through_case_and_accents_also_after_the_same_letters_inside_a
         grade("Properties: tie\u{301}ng support", "tie").unwrap().1,
         12
     );
-    // A letter that grows when lower-cased doesn't shift later places.
     assert_eq!(grade("İ Enable fts and model", "fts").unwrap().1, 9);
     assert_eq!(grade("İ Enable fts and model", "model").unwrap().0, 1.);
     assert_eq!(grade("Trip to İstanbul", "İstanbul"), Some((1., 8)));
@@ -1082,9 +1038,7 @@ fn snippets_start_a_few_words_before_the_match_so_one_line_shows_it() {
     );
     let lead = cut.split("the NEEDLE").next().unwrap();
     assert!((2..=4).contains(&lead.matches("lead ").count()), "{cut}");
-    // Whitespace runs together only in what's shown, so the place still lands.
     assert!(snip(&format!("{}un café", "word\n\n  ".repeat(60)), "café").ends_with("un café"));
-    // Emphasis and code marks go, as the thread shows the text; underscores stay.
     assert_eq!(
         snippet(
             &"Use **bold** and `code` here".chars().collect::<Vec<_>>(),
@@ -1096,12 +1050,10 @@ fn snippets_start_a_few_words_before_the_match_so_one_line_shows_it() {
         snippet(&"Call __init__ first".chars().collect::<Vec<_>>(), 0),
         "Call __init__ first"
     );
-    // Short text still moves a late match into view.
     assert_eq!(
         snip(&format!("{}needle", "word ".repeat(20)), "needle"),
         "…word word word word needle"
     );
-    // A megabyte command still gives one short line.
     let huge = format!(
         "cat > big.txt <<'EOF'\n{}\nneedle\nEOF",
         "x".repeat(1 << 20)

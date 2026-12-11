@@ -1,9 +1,3 @@
-// simframes.swift <video> <outdir> [scale]
-// The frames of a `simctl io recordVideo` file, at their real times. Its H.264 has B-frames with
-// decode times far behind their presentation times, and ffmpeg's timestamp guess falls back to the
-// decode times part-way through, putting frames out of order. AVFoundation reads them right: this
-// writes each frame as a JPEG (scaled by `scale`, default 0.5) and `frames.txt`, an ffmpeg concat
-// list with each frame's duration, in presentation order.
 import AVFoundation
 import CoreImage
 import ImageIO

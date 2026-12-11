@@ -229,7 +229,6 @@ impl Demo {
                 result: Err(refused("branches")),
                 req,
             }),
-            // Nothing to look at, and no one waits on them.
             Cmd::Open(_)
             | Cmd::SyncNow
             | Cmd::PollNow(_)
@@ -249,7 +248,6 @@ impl Demo {
 
     fn act(&mut self, action: &Action, after: &mut Option<Event>) -> Result<Outcome, String> {
         match action {
-            // Archived as it started: it stays so and plays nothing, as a real start.
             Action::Launch { thread, req, local } => {
                 if !self.store()?.is_archived(thread).plain()? {
                     self.begin(thread, Some(local), &req.prompt, &req.attachments, true)?;
@@ -345,7 +343,6 @@ impl Demo {
             .clone();
         t.state = ThreadState::Running;
         store.update_thread(&t).plain()?;
-        // Your follow-up brings the thread back from the archive.
         if !first {
             store.set_archived(thread, false).plain()?;
         }
@@ -401,7 +398,6 @@ impl Demo {
             let task = self.turns[i].task.clone();
             if let Err(e) = self.step(i) {
                 eprintln!("[demo] {e}");
-                // Unless its end took it already.
                 if self.turns.get(i).is_some_and(|t| t.task == task) {
                     self.turns.remove(i);
                 }
@@ -418,7 +414,6 @@ impl Demo {
         let pace = self.pace;
         let store = self.store.as_ref().ok_or("no database")?;
         let t = &mut self.turns[i];
-        // Deleted or forgotten meanwhile: nothing more is written for it.
         if store.thread(&t.thread).ok().flatten().is_none() {
             self.turns.remove(i);
             return Ok(());
@@ -487,7 +482,6 @@ impl Demo {
         let t = self.turns.remove(i);
         let next = self.turns.iter().position(|n| n.thread == t.thread);
         let store = self.store.as_ref().ok_or("no database")?;
-        // A command cut short says so.
         if let Some(step @ Step::Run { .. }) = t.steps.get(t.at)
             && t.shown > 0
         {
@@ -770,8 +764,6 @@ pub fn reset(db: &Path) -> Result<(), String> {
             db.display()
         ));
     }
-    // Every table but the clients and kv, and the search indexes (kept by their tables'
-    // triggers).
     let conn = store.conn();
     let tables: Vec<(String, String)> = {
         let mut st = conn

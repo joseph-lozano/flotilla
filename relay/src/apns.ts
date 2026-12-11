@@ -1,6 +1,3 @@
-// APNs: the provider token (an ES256 JWT made from the team's key) and one notification.
-// The same rules as the server's own sender (crates/flotilla-core/src/push.rs).
-
 export const SANDBOX = "https://api.sandbox.push.apple.com";
 export const PRODUCTION = "https://api.push.apple.com";
 
@@ -210,7 +207,6 @@ async function post(env: ApnsEnv, n: Notification, providerJwt: string, nowSecs:
       const j = (await response.json()) as { reason?: unknown };
       if (typeof j.reason === "string") reason = j.reason;
     } catch {
-      // Not APNs' JSON.
     }
   } else {
     await response.body?.cancel();
@@ -276,7 +272,6 @@ export async function selftest(
     const j = JSON.parse(raw) as { reason?: unknown };
     if (typeof j.reason === "string") reason = j.reason;
   } catch {
-    // Not APNs' JSON: something between answered (an HTTP/1.1 refusal, a proxy's page).
   }
   const ok = reason !== null;
   const key = !real

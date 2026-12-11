@@ -806,12 +806,10 @@ public struct Catalog: Sendable, Hashable {
     public static func readable(_ id: String) -> String {
         var parts = (id.split(separator: "/").last ?? "").split(separator: "-").map(String.init)
         if parts.count > 1, parts[0].lowercased() == "claude" { parts.removeFirst() }
-        // A dated snapshot.
         if parts.count > 1, let last = parts.last, last.count == 8, last.allSatisfy(\.isNumber) { parts.removeLast() }
         var words: [String] = []
         for p in parts where !p.isEmpty {
             if let last = words.last, p.allSatisfy(\.isNumber), last.last?.isNumber == true, !last.contains(".") {
-                // "5", "5": 5.5.
                 words[words.count - 1] = "\(last).\(p)"
             } else if words.last == "GPT", p.first?.isNumber == true {
                 words[words.count - 1] = "GPT-\(p)"
@@ -914,7 +912,6 @@ public struct ServerSettings: Sendable, Hashable {
         defaults = ThreadSettings(json: j["defaults"])
         archiveOnMerge = j["archive_on_merge"]?.bool ?? true
         archiveIdleDays = j.optInt("archive_idle_days").map { Int($0) } ?? 0
-        // (JSON takes `nil` as `.null`: an Optional's none is spelled out.)
         let doctor: JSON? = if let d = j["doctor"], !d.isNull { d } else { .none }
         checks = try doctor.map { (d: JSON) throws(ReadError) in
             try d.list("checks").map { c in Diagnosis(check: c.optStr("check") ?? "", health: c.optStr("health") ?? "ok", says: c.optStr("says") ?? "", fix: c["fix"]?.array?.compactMap(\.string) ?? []) }
@@ -1026,7 +1023,6 @@ public enum ServerView: Sendable, Hashable {
             self = .clients(try data.list("clients").map { (d: JSON) throws(ReadError) in try ClientRow(json: d) })
         case .schedules:
             guard data.object != nil else { throw ReadError("not a schedules view") }
-            // One this version can't read is left out, not the whole view.
             self = .schedules(try data.list("schedules").compactMap { Schedule(json: $0) })
         case .project:
             guard data.object != nil else { throw ReadError("not a \(key.name) view") }

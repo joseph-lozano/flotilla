@@ -176,7 +176,6 @@ mod tests {
                 ..Child::default()
             }]
         );
-        // One still running, its meta being written, and a line half written: what's whole.
         let dir = s.subagents();
         std::fs::write(
             dir.join("agent-b2.meta.json"),
@@ -215,7 +214,6 @@ mod tests {
             )
         );
         assert_eq!(b.started_ms, iso_to_ms("2026-12-04T20:06:00.000Z"));
-        // No subagents folder: none.
         let none = Session {
             id: "other".into(),
             file: s.project().join("other.jsonl"),

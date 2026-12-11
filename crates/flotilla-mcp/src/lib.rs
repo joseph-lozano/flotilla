@@ -122,7 +122,6 @@ impl Mcp {
         };
         let id = obj.get("id").cloned();
         let Some(method) = obj.get("method").and_then(Value::as_str) else {
-            // A response to a request of ours: there are none.
             if obj.contains_key("result") || obj.contains_key("error") {
                 return None;
             }
@@ -216,7 +215,6 @@ impl Mcp {
             Ok(text) => {
                 Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": false }))
             }
-            // What went wrong, for the model to read and act on.
             Err(tools::Failed::Tool(why)) => {
                 Ok(json!({ "content": [{ "type": "text", "text": why }], "isError": true }))
             }
@@ -312,7 +310,6 @@ mod tests {
         mcp.running.lock().unwrap().insert(json!(7).to_string());
         mcp.cancel(&json!(7));
         assert!(mcp.cancelled.lock().unwrap().contains("7"));
-        // A request that's answered leaves nothing behind.
         assert!(
             mcp.handle_value(
                 json!({"jsonrpc": "2.0", "id": 8, "method": "ping"}),
