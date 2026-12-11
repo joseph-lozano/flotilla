@@ -69,10 +69,20 @@ pub fn idle_minutes(store: &Store) -> u32 {
         .unwrap_or(DEFAULT_IDLE_MINUTES)
 }
 
-/// The auto-stop to set on a thread's VM: never with "Keep running", else the idle stop.
+/// The auto-stop to set on a thread's VM: never with "Keep running", setup's long one while
+/// its setup runs on after the first prompt, else the idle stop.
 pub fn idle_ttl(store: &Store, thread: &Thread) -> Ttl {
     if thread.keep_running {
         Ttl::Never
+    } else if thread
+        .sandbox_id
+        .as_deref()
+        .is_some_and(|sb| crate::thread_setup::running(store, &thread.id, sb))
+    {
+        // Its setup went on past the first prompt: the VM stays up for it whether or not a
+        // turn runs, as it does while a start waits for setup. Back to the idle stop once it
+        // ends (`reset_ttl`).
+        Ttl::Seconds(crate::setup::RUN_TTL_SECONDS)
     } else {
         Ttl::Seconds(idle_minutes(store) * 60)
     }

@@ -58,6 +58,14 @@ fn has(cmd: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// The chain's tools as a VM has them: GNU `timeout`, and `tail` that follows a process.
+fn gnu_tools() -> bool {
+    std::process::Command::new("bash")
+        .args(["-c", "timeout 5 tail -n 0 -f --pid=$$ /dev/null"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
 /// Run `command` with bash in `home` (its HOME and folder), returning its stdout and exit code.
 fn bash(home: &Path, command: &str) -> (String, Option<i32>) {
     let out = std::process::Command::new("bash")
@@ -170,8 +178,8 @@ fn a_failure_keeps_its_scripts_output_and_how_it_ended() {
 
 #[test]
 fn the_chain_runs_each_script_in_order_and_stops_at_a_failure() {
-    if !has("timeout") {
-        eprintln!("skipped: no `timeout` here");
+    if !gnu_tools() {
+        eprintln!("skipped: no GNU `timeout` and `tail` here");
         return;
     }
     let home = Tmp::new();
@@ -215,8 +223,8 @@ fn the_chain_runs_each_script_in_order_and_stops_at_a_failure() {
 
 #[test]
 fn a_script_past_its_time_is_stopped_and_says_so() {
-    if !has("timeout") {
-        eprintln!("skipped: no `timeout` here");
+    if !gnu_tools() {
+        eprintln!("skipped: no GNU `timeout` and `tail` here");
         return;
     }
     let home = Tmp::new();
@@ -239,17 +247,14 @@ fn a_script_past_its_time_is_stopped_and_says_so() {
 
 #[test]
 fn the_agent_waits_on_the_lock_the_chain_holds_until_it_ends() {
-    if !has("timeout") || !has("flock") {
-        eprintln!("skipped: no `timeout` or `flock` here");
+    if !gnu_tools() || !has("flock") {
+        eprintln!("skipped: no GNU `timeout` and `tail`, or no `flock`, here");
         return;
     }
     let home = Tmp::new();
-    // A script that leaves something running in the background doesn't keep the lock.
-    let scripts = [script(
-        "build",
-        "(sleep 30 > /dev/null 2>&1 &); sleep 2; echo built",
-        60,
-    )];
+    // A script that leaves something running (its output still open) holds up neither the
+    // chain nor the lock.
+    let scripts = [script("build", "sleep 30 & sleep 2; echo built", 60)];
     let launch = launcher(&chain(&scripts));
     let h = home.path().to_path_buf();
     let run = std::thread::spawn(move || bash(&h, &launch));
@@ -523,4 +528,31 @@ fn the_agents_wait_command_is_the_one_its_note_gives() {
     assert!(AGENT_NOTE.contains(LOG));
     assert!(WAIT_COMMAND.contains(&format!("-w {AGENT_WAIT_SECONDS} {LOCK}")));
     assert!(WAIT_COMMAND.contains(STATUS));
+}
+
+#[test]
+fn a_vm_stays_up_for_a_setup_that_goes_on() {
+    use crate::boat::Ttl;
+    use crate::lifecycle::idle_ttl;
+    let store = Store::open_in_memory().unwrap();
+    let t = thread("t1");
+    store.insert_thread(&t).unwrap();
+    let idle = idle_ttl(&store, &t);
+    assert_ne!(idle, Ttl::Seconds(crate::setup::RUN_TTL_SECONDS));
+    let scripts = [script(".agents/setup", "x", 60)];
+    let follow = Follow::new("bx_1", 7, &scripts);
+    going_on(&store, "t1", &follow).unwrap();
+    // A turn's end, or a sync, sets this: not the idle stop while setup runs.
+    assert_eq!(
+        idle_ttl(&store, &t),
+        Ttl::Seconds(crate::setup::RUN_TTL_SECONDS)
+    );
+    // Keep running still wins.
+    let kept = Thread {
+        keep_running: true,
+        ..t.clone()
+    };
+    assert_eq!(idle_ttl(&store, &kept), Ttl::Never);
+    agents::save(&store, Hook::Setup, "t1", Some(&follow.row(Some(&Ok(()))))).unwrap();
+    assert_eq!(idle_ttl(&store, &t), idle);
 }

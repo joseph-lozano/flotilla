@@ -86,8 +86,13 @@ pub struct Script {
 
 /// The bash script that runs `scripts` in order from the repo's folder, each with its time
 /// limit, stopping at the first that fails. Each script's output (stdout and stderr together)
-/// goes to its own output and to [`LOG`]; around each, a [`MARK`] line says which started and
-/// how it ended (`end <i> <exit code> <1 if it timed out>`). [`STATUS`] says how it ended.
+/// goes to [`LOG`], which `tail --pid` copies to the chain's own output until the script ends;
+/// around each, a [`MARK`] line says which started and how it ended (`end <i> <exit code> <1 if
+/// it timed out>`). [`STATUS`] says how it ended.
+///
+/// Not `script | tee`: a pipe stays open while anything the script left running (a daemon, a
+/// watcher) holds it, and `tee` would wait for that, holding up setup until its time limit.
+/// boat itself doesn't wait for such leftovers, and neither does the chain.
 pub fn chain(scripts: &[Script]) -> String {
     let mut s = format!(
         "log={LOG}; status={STATUS}\n\
@@ -98,8 +103,12 @@ pub fn chain(scripts: &[Script]) -> String {
            printf '$ %s\\n' \"$2\" | tee -a \"$log\"\n  \
            printf '{m}start %s\\n' \"$1\"\n  \
            s=$SECONDS\n  \
-           timeout -k 10 \"$3\" bash -lc \"$4\" < /dev/null 2>&1 | tee -a \"$log\"\n  \
-           code=${{PIPESTATUS[0]}}\n  \
+           from=$(( $(wc -c < \"$log\") + 1 ))\n  \
+           timeout -k 10 \"$3\" bash -lc \"$4\" < /dev/null >> \"$log\" 2>&1 &\n  \
+           p=$!\n  \
+           tail -c \"+$from\" -f --pid=\"$p\" \"$log\"\n  \
+           wait \"$p\"\n  \
+           code=$?\n  \
            t=0\n  \
            if [ \"$code\" -ge 124 ] && [ $((SECONDS - s)) -ge \"$3\" ]; then t=1; fi\n  \
            printf '{m}end %s %s %s\\n' \"$1\" \"$code\" \"$t\"\n  \
