@@ -2,6 +2,17 @@
 
 Use the terms in [CONTEXT.md](CONTEXT.md), in code and in what users see.
 
+## No comments
+
+Don't write comments in code or config. Name things so the code says what it does, and put the why in the commit message or the pull request description.
+
+These are allowed:
+
+- Doc comments: `///` and `//!` in Rust, `///` in Swift and TypeScript, `/** */`, and Python docstrings. They're also the CLI's `--help` text and the protocol schema's descriptions.
+- Comments a tool reads: a shebang, `swift-tools-version`, a Dockerfile's parser directives, `shellcheck`/`noqa`/`@ts-`/`eslint-` directives, and the version after a GitHub Action pinned to a SHA.
+
+`script/lint-comments` fails on any other comment, and `script/lint-comments --fix` deletes them. `script/signoff` runs it as the `comments` check.
+
 ## Pull request descriptions
 
 When you open a pull request or update its description, follow [`.github/pull_request_template.md`](.github/pull_request_template.md). `gh pr create --body` doesn't apply it, so write the body from it yourself.

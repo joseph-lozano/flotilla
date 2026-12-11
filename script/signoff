@@ -4,7 +4,7 @@
 # (https://github.com/basecamp/gh-signoff), as the commit status signoff/<check>. The signoff
 # ruleset requires them for a pull request to merge:
 #
-#   gh signoff install rustfmt clippy clippy-snapshot tests docs
+#   gh signoff install rustfmt clippy clippy-snapshot tests docs comments
 #
 # A check that passes is marked green, one that fails red, saying so. A check for paths the
 # branch doesn't change is marked green without running, as CI's path filters would skip it.
@@ -26,6 +26,7 @@
 #   rustfmt, clippy, clippy-snapshot, tests (ci.yml): cargo fmt --check, clippy without and
 #                             with the snapshot feature, cargo test
 #   docs (docs.yml):          script/docs-md --check
+#   comments (comments.yml):  script/lint-comments, for any change
 #   swift (flotillakit.yml):  swift test, on a Mac only. It isn't required: off a Mac it's
 #                             skipped with a warning and nothing is posted, and flotillakit.yml
 #                             runs it on main after the merge.
@@ -110,6 +111,11 @@ if touches '^www/' '^script/docs-md$' '^\.github/workflows/docs\.yml$' '^script/
 else
   unaffected+=(docs)
 fi
+if touches '.'; then
+  steps+=(comments)
+else
+  unaffected+=(comments)
+fi
 if touches '^ios/FlotillaKit/' '^mobile/fixtures/' '^relay/test/vectors\.json$' \
   '^\.github/workflows/flotillakit\.yml$'; then
   if [[ $(uname -s) == Darwin ]] && command -v swift > /dev/null; then
@@ -126,6 +132,7 @@ run() {
     clippy-snapshot) cargo clippy --workspace --all-targets --locked --features flotilla-app/snapshot -- -D warnings ;;
     tests) cargo test --workspace --locked --no-fail-fast ;;
     docs) script/docs-md --check ;;
+    comments) script/lint-comments ;;
     swift) (cd ios/FlotillaKit && swift test) ;;
   esac
 }
