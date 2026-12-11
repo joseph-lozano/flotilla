@@ -237,7 +237,8 @@ impl<'a> Listing<'a> {
 
 /// Where each thread another handed work to is listed: under that one while it's there, as a
 /// tree. One archived or expired is under Archived on its own, as is one whose hand-offs come
-/// back round to itself (which can't happen, but would hide them all).
+/// back round to itself (which can't happen, but would hide them all). Under an archived one
+/// (brought back by itself), it's a row of its own: Archived starts folded, and would hide it.
 fn nesting<'a>(
     parents: &HashMap<String, String>,
     present: &HashMap<&'a str, &'a ThreadSummary>,
@@ -247,7 +248,10 @@ fn nesting<'a>(
         .filter(|(_, s)| !matches!(s.activity, Activity::Archived | Activity::Expired))
         .filter_map(|(id, _)| {
             let p = parents.get(*id)?;
-            present.get_key_value(p.as_str()).map(|(p, _)| (*id, *p))
+            present
+                .get_key_value(p.as_str())
+                .filter(|(_, p)| !matches!(p.activity, Activity::Archived | Activity::Expired))
+                .map(|(p, _)| (*id, *p))
         })
         .collect();
     let looped: Vec<&str> = nested
@@ -534,6 +538,25 @@ mod tests {
             assert_eq!(l.group(Idle)[0].hand_offs, 0);
             assert_eq!(l.row_for("c"), "c");
         }
+    }
+
+    /// Archiving a thread archives its hand-offs with it; one brought back by itself, under a
+    /// thread still archived, has a row of its own (Archived would hide it, folded), naming it.
+    #[test]
+    fn a_hand_off_of_an_archived_thread_has_a_row_of_its_own() {
+        let w = World::of(&[("p", Archived), ("c", Working), ("g", Idle)])
+            .handed("c", "p")
+            .handed("g", "c");
+        assert_eq!(
+            w.shown(),
+            vec![(Working, ids(&["c", "g"])), (Archived, ids(&["p"]))]
+        );
+        let l = w.listing();
+        let c = &l.group(Working)[0];
+        assert_eq!((c.depth, c.handed), (0, true));
+        assert_eq!(c.parent.map(|p| p.thread.id.as_str()), Some("p"));
+        assert_eq!(l.group(Working)[1].depth, 1);
+        assert_eq!(l.group(Archived)[0].hand_offs, 0);
     }
 
     #[test]

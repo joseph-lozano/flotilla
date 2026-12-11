@@ -3599,22 +3599,122 @@ impl FlotillaApp {
         let Some(id) = self.selected().map(String::from) else {
             return;
         };
-        let rows: Vec<(String, Activity)> = crate::sidebar::visible_rows(self);
+        // The threads it handed work to go with it: none of them is next.
+        let tree = self.hand_offs_under(&id);
+        let mut rows: Vec<(String, Activity)> = crate::sidebar::visible_rows(self);
+        rows.retain(|(r, _)| !tree.contains(r));
         let next = crate::sidebar::next_after_archive(&rows, &id);
         let archivable = self.summaries.iter().any(|s| {
             s.thread.id == id && !matches!(s.activity, Activity::Archived | Activity::Expired)
         });
+        let thread = id.clone();
+        let go = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if archivable {
+                this.archive(id.clone(), cx);
+            }
+            // Archiving is a move you asked for: rows held in place go where they belong.
+            this.held.clear();
+            match next.clone() {
+                Some(next) => this.open(next, false, window, cx),
+                None => {
+                    this.open_new_thread(window, cx);
+                }
+            }
+        };
         if archivable {
-            self.archive(id, cx);
+            self.archive_asking(&thread, window, cx, go);
+        } else {
+            go(self, window, cx);
         }
-        // Archiving is a move you asked for: rows held in place go where they belong.
-        self.held.clear();
-        match next {
-            Some(next) => self.open(next, false, window, cx),
-            None => {
-                self.open_new_thread(window, cx);
+    }
+
+    /// The threads `id` handed work to, the ones they handed work to, and so on: what's
+    /// archived with it (as `flotilla_core::orchestrate::hand_offs_under`).
+    fn hand_offs_under(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut at = 0;
+        let mut from = vec![id.to_string()];
+        while let Some(p) = from.get(at).cloned() {
+            at += 1;
+            for (c, q) in &self.parents {
+                if *q == p && c != id && !out.contains(c) {
+                    out.push(c.clone());
+                    from.push(c.clone());
+                }
             }
         }
+        out
+    }
+
+    /// Archive `id`, then `then` (open another thread). Its hand-offs are archived with it: with
+    /// some still at work (a turn running, or waiting on their own), ask first, as that stops
+    /// them.
+    fn archive_asking(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let at_work = self
+            .hand_offs_under(id)
+            .iter()
+            .filter(|c| {
+                self.summaries.iter().any(|s| {
+                    &s.thread.id == *c
+                        && (s.activity == Activity::Working
+                            || (s.activity == Activity::Idle && self.waiting.contains(*c)))
+                })
+            })
+            .count();
+        if at_work == 0 {
+            return then(self, window, cx);
+        }
+        let title = self
+            .summaries
+            .iter()
+            .find(|s| s.thread.id == id)
+            .map(|s| s.thread.title.clone())
+            .unwrap_or_default();
+        let (title, description) = match at_work {
+            1 => (
+                format!("Archive “{title}” and its hand-off?"),
+                "A thread it handed work to is still working. Archiving it stops that thread too; Unarchive brings them both back.".to_string(),
+            ),
+            n => (
+                format!("Archive “{title}” and its hand-offs?"),
+                format!("{n} threads it handed work to are still working. Archiving it stops them too; Unarchive brings them all back."),
+            ),
+        };
+        // The dialog gives focus back to what had it once it's gone, after its exit: by then
+        // the thread or page opened next has it. So nothing has it while the dialog is up, and a
+        // dialog cancelled gives it back here.
+        let had_focus = window.focused(cx);
+        window.blur(cx);
+        let this = cx.weak_entity();
+        let then = std::rc::Rc::new(then);
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (this, then, done) = (this.clone(), then.clone(), done.clone());
+            let (gone, had_focus) = (done.clone(), had_focus.clone());
+            alert
+                .title(title.clone())
+                .description(description.clone())
+                .confirm()
+                .ok_text("Archive")
+                .on_ok(move |_, window, cx| {
+                    done.set(true);
+                    let _ = this.update(cx, |app, cx| then(app, window, cx));
+                    true
+                })
+                .on_close(move |_, window, cx| {
+                    if !gone.get()
+                        && let Some(f) = &had_focus
+                    {
+                        window.focus(f, cx);
+                    }
+                })
+        });
     }
 
     fn undo_owns_cmd_z(&self) -> bool {
@@ -4869,12 +4969,18 @@ impl FlotillaApp {
                 self.ask(Request::MarkViewed(id));
             }
             ThreadCommand::Archive => {
-                // Archiving the open thread leaves it for New thread (Undo opens it again).
-                let open = self.selected() == Some(id.as_str());
-                self.archive(id, cx);
-                if open {
-                    self.open_new_thread(window, cx);
-                }
+                // Archiving the open thread (or one it's archived with) leaves it for New
+                // thread (Undo opens it again).
+                let open = self
+                    .selected()
+                    .is_some_and(|s| s == id || self.hand_offs_under(&id).iter().any(|c| c == s));
+                let thread = id.clone();
+                self.archive_asking(&thread, window, cx, move |this, window, cx| {
+                    this.archive(id.clone(), cx);
+                    if open {
+                        this.open_new_thread(window, cx);
+                    }
+                });
             }
             ThreadCommand::Unarchive => {
                 self.ask(Request::Unarchive(id));

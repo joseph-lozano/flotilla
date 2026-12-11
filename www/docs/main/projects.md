@@ -91,4 +91,4 @@ The bar shows the pull request's number and title (click to open it on GitHub), 
 
 ## Archive on merge
 
-When a thread's pull request merges, Flotilla archives the thread and says *#42 merged into main · Archived*, with **Undo**. It leaves the thread alone if a turn is running, if **Keep running** is on, or if you wrote in it or unarchived it after the merge. Turn this off in [Settings](settings.md#archiving) under **Archiving**.
+When a thread's pull request merges, Flotilla archives the thread and says *#42 merged into main · Archived*, with **Undo**. It leaves the thread alone if a turn is running, if it's waiting on a hand-off, if **Keep running** is on, or if you wrote in it or unarchived it after the merge. Turn this off in [Settings](settings.md#archiving) under **Archiving**.

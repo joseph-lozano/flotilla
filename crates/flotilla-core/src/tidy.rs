@@ -59,11 +59,14 @@ pub struct Seen<'a> {
     pub unarchived_ms: Option<i64>,
     /// A schedule that isn't paused sends to it: idle between its runs, not done.
     pub scheduled: bool,
+    /// It's waiting on an answer from a thread it handed work to, or one under it is at work:
+    /// archiving it would archive them with it, and stop them.
+    pub hand_off_at_work: bool,
 }
 
 /// Why a thread isn't archived by itself, whatever the rule: it's archived (or expired)
-/// already, at work (a turn running, its VM starting or stopping), kept running, or in the
-/// middle of an action.
+/// already, at work (a turn running, its VM starting or stopping, or a thread it handed work to
+/// at work), kept running, or in the middle of an action.
 fn held(t: &Seen) -> bool {
     let s = t.summary;
     matches!(
@@ -78,6 +81,7 @@ fn held(t: &Seen) -> bool {
             | ThreadState::Expired
     ) || s.thread.keep_running
         || t.busy
+        || t.hand_off_at_work
 }
 
 /// When the thread last did anything: its last event (or its start), or its coming back from
@@ -199,7 +203,26 @@ mod tests {
             handed: false,
             unarchived_ms: None,
             scheduled: false,
+            hand_off_at_work: false,
         }
+    }
+
+    /// A thread waiting on a hand-off, or with one under it at work, isn't archived by itself:
+    /// its hand-offs would go with it, and stop.
+    #[test]
+    fn a_thread_with_a_hand_off_at_work_is_left_alone() {
+        let s = summary(Activity::Idle, ThreadState::Stopped, 30);
+        let waiting = Seen {
+            hand_off_at_work: true,
+            ..seen(&s)
+        };
+        assert!(idle(&seen(&s), 7, NOW) && !idle(&waiting, 7, NOW));
+        let m = Merge {
+            merged_ms: Some(NOW),
+            seen_open: true,
+            last_prompt_ms: None,
+        };
+        assert!(merge_archives(&seen(&s), &m, NOW) && !merge_archives(&waiting, &m, NOW));
     }
 
     #[test]

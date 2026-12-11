@@ -1773,6 +1773,29 @@ impl State {
                 let r = store.set_archived(&thread, true);
                 let state = store.thread(&thread).ok().flatten().map(|t| t.state);
                 self.changes.merge(Changes::thread(&thread).with_sidebar());
+                // The threads it handed work to go with it, and theirs: under Archived at once,
+                // their turns stopped and their VMs put away as its is.
+                let tree = match &r {
+                    Ok(()) => flotilla_core::orchestrate::archive_hand_offs(store, &thread)
+                        .unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                };
+                for c in &tree {
+                    self.changes.merge(Changes::thread(c).with_sidebar());
+                    if self.offline() {
+                        continue;
+                    }
+                    if store.unsettled_turns(c).is_ok_and(|t| !t.is_empty()) {
+                        self.send_engine(Cmd::Act {
+                            action: Action::Interrupt(c.clone()),
+                            req: None,
+                        });
+                    }
+                    self.send_engine(Cmd::Act {
+                        action: Action::Archive(c.clone()),
+                        req: None,
+                    });
+                }
                 match r {
                     Err(e) => self.answer(&who, Err(e.plain())),
                     // Offline, it's archived all the same; no VM is stopped.
@@ -1789,9 +1812,16 @@ impl State {
                 }
             }
             Request::Unarchive(thread) => {
-                let r = store.set_archived(&thread, false);
+                // What was archived with it comes back with it (their VMs stay stopped until
+                // the next send, as its does).
+                let r = store
+                    .set_archived(&thread, false)
+                    .and_then(|()| flotilla_core::orchestrate::unarchive_hand_offs(store, &thread));
                 self.changes.merge(Changes::thread(&thread).with_sidebar());
-                self.answer(&who, wrote(r));
+                for c in r.as_deref().unwrap_or_default() {
+                    self.changes.merge(Changes::thread(c).with_sidebar());
+                }
+                self.answer(&who, wrote(r.map(|_| ())));
             }
             Request::Forget(thread) => {
                 // Its parent's card goes too, and its schedules.
@@ -5336,6 +5366,47 @@ mod tests {
                 .values()
                 .all(|s| s.conn.is_none() && s.gone_at.is_some())
         );
+    }
+
+    /// Archiving a thread archives the threads it handed work to with it, and theirs, each VM
+    /// put away; bringing it back brings them back. Another thread is left alone.
+    #[test]
+    fn archiving_a_thread_takes_the_threads_it_handed_work_to() {
+        let mut f = fixture("tree");
+        for t in ["p", "c", "g", "other"] {
+            f.store().insert_thread(&thread(t, None)).unwrap();
+        }
+        flotilla_core::orchestrate::set_parent(f.store(), "c", "p").unwrap();
+        flotilla_core::orchestrate::set_parent(f.store(), "g", "c").unwrap();
+        f.flush();
+        f.ask(1, Request::Archive(s("p")));
+        let out = f.flush();
+        assert_eq!(
+            answer(&out, 1),
+            None,
+            "answered once its own archive is done"
+        );
+        let mut put_away: Vec<String> = f
+            .cmds
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Act {
+                    action: Action::Archive(t),
+                    ..
+                } => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        put_away.sort();
+        assert_eq!(put_away, ["c", "g", "p"]);
+        let archived =
+            |f: &Fixture| ["p", "c", "g", "other"].map(|t| f.store().is_archived(t).unwrap());
+        assert_eq!(archived(&f), [true, true, true, false]);
+        f.ask(2, Request::Unarchive(s("p")));
+        assert_eq!(answer(&f.flush(), 2), Some(&Ok(Reply::Done)));
+        assert_eq!(archived(&f), [false; 4]);
     }
 
     /// A phone that asked for something, then spent a few minutes in the background, is told
