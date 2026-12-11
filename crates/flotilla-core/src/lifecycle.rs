@@ -2512,6 +2512,61 @@ impl Core {
 #[cfg(test)]
 mod tests {
 
+    /// An agent's tool call may wake its thread's VM unless the user meant it stopped, the
+    /// thread is archived or being deleted, or its VM is gone. A delete marks the thread
+    /// first, and puts it back as it was if the delete fails; a finished one leaves nothing.
+    #[test]
+    fn what_may_wake_a_vm_for_an_agent_and_a_delete_in_progress() {
+        use super::*;
+        let store = Store::open_in_memory().unwrap();
+        store
+            .insert_thread(&Thread {
+                id: "t".into(),
+                environment_id: None,
+                environment_name: None,
+                title: "t".into(),
+                sandbox_id: Some("bx_t".into()),
+                conversation_id: None,
+                provider: "claude-code".into(),
+                model: "sonnet".into(),
+                effort: None,
+                fast: false,
+                state: ThreadState::Idle,
+                keep_running: false,
+                archive_after: None,
+                last_stopped_at: None,
+                data_expired_at: None,
+                created_at: now_iso(),
+                updated_at: now_iso(),
+                repo_project_id: None,
+                branch: None,
+                base_sha: None,
+            })
+            .unwrap();
+        assert_eq!(agent_wake_refused(&store, "t", "bx_t"), None);
+        assert!(agent_wake_refused(&store, "t", "bx_other").is_some());
+        assert!(agent_wake_refused(&store, "gone", "bx_t").is_some());
+        store.kv_set(&deleting_key("t"), "1").unwrap();
+        assert!(
+            agent_wake_refused(&store, "t", "bx_t")
+                .unwrap()
+                .contains("deleted")
+        );
+        store.kv_delete(&deleting_key("t")).unwrap();
+
+        // A delete boat can't do (it can't be reached) leaves the thread, unmarked.
+        let down =
+            BoatClient::with_base("k".into(), "http://127.0.0.1:1", "http://127.0.0.1:1").unwrap();
+        let mut core = Core::new(down, store);
+        assert!(core.delete("t", None).is_err());
+        assert!(!deleting(&core.store, "t"));
+        assert_eq!(agent_wake_refused(&core.store, "t", "bx_t"), None);
+        // One that went through takes its mark with it.
+        core.store.kv_set(&deleting_key("t"), "1").unwrap();
+        core.store.delete_thread("t").unwrap();
+        assert!(!deleting(&core.store, "t"));
+    }
+
     /// A send of the user's that fails before their VM starts (a scheduled one the start gate
     /// or boat refuses, one now, a Resume), or a Stop that fails, leaves their stop as it was: a
     /// message they didn't send can't then start the VM.

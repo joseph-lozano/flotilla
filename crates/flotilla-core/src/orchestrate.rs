@@ -947,6 +947,13 @@ mod tests {
         store.set_archived("t", true).unwrap();
         assert!(!may_wake(&store, "t"), "archived");
         store.set_archived("t", false).unwrap();
+        store
+            .kv_set(&crate::lifecycle::deleting_key("t"), "1")
+            .unwrap();
+        assert!(!may_wake(&store, "t"), "being deleted");
+        store
+            .kv_delete(&crate::lifecycle::deleting_key("t"))
+            .unwrap();
         store.set_thread_state("t", ThreadState::Expired).unwrap();
         assert!(!may_wake(&store, "t"));
         assert!(!may_wake(&store, "gone"));
@@ -1162,6 +1169,9 @@ mod tests {
             store
                 .kv_set(&crate::lifecycle::stopped_by_user_key(t), "1")
                 .unwrap();
+            store
+                .kv_set(&crate::lifecycle::deleting_key(t), "1")
+                .unwrap();
         }
         store
             .kv_set("orch:req:7c11d703-6d90-4aba-a93a-a86fd03a90f7", "old")
@@ -1186,6 +1196,7 @@ mod tests {
         assert_eq!(
             left,
             [
+                "deleting:t10",
                 "orch:held:t10:…",
                 "orch:req:t10:7c11d703-6d90-4aba-a93a-a86fd03a90f7",
                 "orch:turn:t10",

@@ -870,3 +870,641 @@ fn a_turn_that_starts_while_setup_runs_is_told_how_to_wait_for_it() {
     let not = claude::system_prompt(&vm, true, false, "", "");
     assert!(!not.contains("Setup is still running"));
 }
+
+// ---- A VM that stops under a tool call ----
+
+/// One VM in [`Stand`].
+#[derive(Default)]
+struct StandVm {
+    /// boat's state: `idle`, `archiving` (stopping), `archived` (stopped).
+    state: String,
+    /// Each resume brings it up, and the next command finds it stopped again.
+    dies_after_resume: bool,
+    dying: bool,
+}
+
+/// A stand-in for boat whose VMs can stop. A command to a VM that isn't up is refused with
+/// `409 machine_not_running`; a resume brings it up (after a moment, so calls that find it
+/// stopped together overlap), and every request is logged: `EXEC <vm> <command>`,
+/// `RESUME <vm> <body>`, `LIMITS`.
+struct Stand {
+    url: String,
+    log: Arc<Mutex<Vec<String>>>,
+    vms: Arc<Mutex<HashMap<String, StandVm>>>,
+    /// What `GET /limits` says.
+    limits: Arc<Mutex<Value>>,
+    /// What a resume answers instead of starting the VM: status, code, message.
+    refuse_resume: Arc<Mutex<Option<(u16, String, String)>>>,
+}
+
+impl Stand {
+    fn new(vms: &[(&str, &str)]) -> Stand {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let stand = Stand {
+            url,
+            log: Arc::default(),
+            vms: Arc::new(Mutex::new(
+                vms.iter()
+                    .map(|(id, state)| {
+                        (
+                            id.to_string(),
+                            StandVm {
+                                state: state.to_string(),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                    .collect(),
+            )),
+            limits: Arc::new(Mutex::new(
+                json!({"canStart": true, "starts": {"unlimited": true}}),
+            )),
+            refuse_resume: Arc::default(),
+        };
+        let (log, vms, limits, refuse) = (
+            stand.log.clone(),
+            stand.vms.clone(),
+            stand.limits.clone(),
+            stand.refuse_resume.clone(),
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(std::result::Result::ok) {
+                let (log, vms, limits, refuse) =
+                    (log.clone(), vms.clone(), limits.clone(), refuse.clone());
+                std::thread::spawn(move || {
+                    let mut w = stream.try_clone().unwrap();
+                    let mut r = BufReader::new(stream);
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut len = 0;
+                        loop {
+                            let mut h = String::new();
+                            if r.read_line(&mut h).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            let h = h.trim_end().to_ascii_lowercase();
+                            if h.is_empty() {
+                                break;
+                            }
+                            if let Some(v) = h.strip_prefix("content-length:") {
+                                len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        let mut body = vec![0; len];
+                        let _ = r.read_exact(&mut body);
+                        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                        let mut parts = line.split(' ');
+                        let (method, path) =
+                            (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                        let path = path.split('?').next().unwrap_or("");
+                        let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+                        let mut status = 200;
+                        let mut out = json!({});
+                        match (method, segs.as_slice()) {
+                            ("GET", ["limits"]) => {
+                                log.lock().unwrap().push("LIMITS".into());
+                                out = limits.lock().unwrap().clone();
+                            }
+                            (m, ["sandboxes", id, rest @ ..]) => {
+                                let mut all = vms.lock().unwrap();
+                                let Some(vm) = all.get_mut(*id) else {
+                                    status = 404;
+                                    out = json!({"ok": false, "status": 404, "code": "not_found", "message": "Sandbox not found"});
+                                    write_answer(&mut w, status, &out);
+                                    continue;
+                                };
+                                let up = vm.state == "idle";
+                                match (m, rest) {
+                                    ("GET" | "PATCH", []) => {
+                                        let shown = vm.state.clone();
+                                        // A stop under way is seen once, then it's through.
+                                        if shown == "archiving" {
+                                            vm.state = "archived".into();
+                                        }
+                                        out = json!({"sandbox": {"id": id, "state": shown, "ttlSeconds": 600}});
+                                    }
+                                    ("POST", ["resume"]) => {
+                                        log.lock().unwrap().push(format!("RESUME {id} {body}"));
+                                        if let Some((s, code, message)) =
+                                            refuse.lock().unwrap().clone()
+                                        {
+                                            status = s;
+                                            out = json!({"ok": false, "status": s, "code": code, "message": message});
+                                        } else {
+                                            std::thread::sleep(Duration::from_millis(150));
+                                            vm.state = "idle".into();
+                                            vm.dying = vm.dies_after_resume;
+                                        }
+                                    }
+                                    ("POST", ["commands"]) => {
+                                        let command = body["command"].as_str().unwrap_or("");
+                                        log.lock().unwrap().push(format!("EXEC {id} {command}"));
+                                        if vm.dying {
+                                            vm.dying = false;
+                                            vm.state = "archived".into();
+                                        }
+                                        if !up || vm.state != "idle" {
+                                            status = 409;
+                                            out = json!({"ok": false, "status": 409, "code": "machine_not_running", "message": "The machine isn't running"});
+                                        } else if body["detached"] == true {
+                                            out = json!({"processId": 42});
+                                        } else {
+                                            out = json!({"exitCode": 0, "stdout": "done", "stderr": ""});
+                                        }
+                                    }
+                                    ("GET", ["commands", _]) => {
+                                        out = json!({"running": false, "exitCode": 0, "stdout": "ok", "stderr": ""});
+                                    }
+                                    _ => {
+                                        status = 404;
+                                        out = json!({"ok": false, "status": 404, "code": "not_found", "message": "No such route"});
+                                    }
+                                }
+                            }
+                            _ => {
+                                status = 404;
+                                out = json!({"ok": false, "status": 404, "code": "not_found", "message": "No such route"});
+                            }
+                        }
+                        write_answer(&mut w, status, &out);
+                    }
+                });
+            }
+        });
+        fn write_answer(w: &mut std::net::TcpStream, status: u16, out: &Value) {
+            let out = out.to_string();
+            let _ = write!(
+                w,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
+                out.len()
+            );
+        }
+        stand
+    }
+
+    fn boat(&self) -> BoatClient {
+        BoatClient::with_base("test-key".into(), &self.url, &self.url).unwrap()
+    }
+
+    /// Stop `vm` as boat does when it fails or recovers a machine.
+    fn stop(&self, vm: &str, state: &str) {
+        self.vms.lock().unwrap().get_mut(vm).unwrap().state = state.into();
+    }
+
+    fn state(&self, vm: &str) -> String {
+        self.vms.lock().unwrap()[vm].state.clone()
+    }
+
+    fn count(&self, what: &str) -> usize {
+        self.log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with(what))
+            .count()
+    }
+}
+
+/// The thread's row as the engine keeps it, with its VM `sandbox`.
+fn a_thread(id: &str, sandbox: &str, state: crate::store::ThreadState) -> crate::store::Thread {
+    crate::store::Thread {
+        id: id.into(),
+        environment_id: None,
+        environment_name: None,
+        title: id.into(),
+        sandbox_id: Some(sandbox.into()),
+        conversation_id: None,
+        provider: "claude-code".into(),
+        model: "sonnet".into(),
+        effort: None,
+        fast: false,
+        state,
+        keep_running: false,
+        archive_after: None,
+        last_stopped_at: None,
+        data_expired_at: None,
+        created_at: crate::util::now_iso(),
+        updated_at: crate::util::now_iso(),
+        repo_project_id: None,
+        branch: None,
+        base_sha: None,
+    }
+}
+
+/// The agents and tools for a database in `dir` with `stand` as boat, and the database.
+fn tools_on(dir: &Tmp, stand: &Stand) -> (Arc<ServerAgents>, tools::Tools, crate::store::Store) {
+    let db = dir.path().join("flotilla.db");
+    let a = Arc::new(ServerAgents::new(&db, stand.boat()));
+    let t = tools::Tools::new(a.boat.clone(), a.db.clone(), a.requests.clone());
+    (a, t, crate::store::Store::open(&db).unwrap())
+}
+
+fn session_on(thread: &str, sandbox: &str, turn: &str, hand_offs: bool) -> mcp::Session {
+    mcp::Session {
+        vm: ThreadVm {
+            thread_id: thread.into(),
+            sandbox_id: sandbox.into(),
+            repo: None,
+        },
+        turn: turn.into(),
+        hand_offs,
+    }
+}
+
+fn a_call(tools: &tools::Tools, s: &mcp::Session) -> (String, bool) {
+    call(tools, s, "vm_bash", json!({"command": "ls"}), "toolu_1")
+}
+
+use crate::store::ThreadState;
+
+/// A VM that stopped under a tool call is woken once and the call goes on: every tool that
+/// runs in the VM, the background `vm_bash` too, answers as it would have, and its result
+/// says the VM restarted. The wake is the app's own: boat resumed it with the idle auto-stop,
+/// and the thread's row is no longer stopped.
+#[test]
+fn a_stopped_vm_is_woken_and_the_call_retried() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archived")]);
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_thread(&a_thread("t1", "bx_1", ThreadState::Idle))
+        .unwrap();
+    let s = session_on("t1", "bx_1", "server-c.p1", true);
+
+    let (said, err) = a_call(&tools, &s);
+    assert!(!err, "{said}");
+    // (A command with the default timeout is followed as a background one: the stand-in says `ok`.)
+    assert!(said.starts_with("ok\n\n[The VM had stopped"), "{said}");
+    assert!(said.contains(tools::RESTARTED));
+    assert!(said.contains("anything started with background: true"));
+    // Refused once, woken, run again.
+    assert_eq!(stand.count("EXEC bx_1"), 2);
+    assert_eq!(stand.count("RESUME bx_1"), 1);
+    assert!(
+        stand
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l == r#"RESUME bx_1 {"ttlSeconds":600}"#),
+        "resumed with the idle auto-stop: {:?}",
+        stand.log.lock().unwrap()
+    );
+    assert_eq!(stand.state("bx_1"), "idle");
+    assert_eq!(
+        store.thread("t1").unwrap().unwrap().state,
+        ThreadState::Idle
+    );
+
+    // The VM up, a call has no note and wakes nothing.
+    let (said, err) = a_call(&tools, &s);
+    assert!(!err && said == "ok", "{said}");
+    assert_eq!(stand.count("RESUME"), 1);
+
+    // Each of the other tools, and the background one, wake it the same.
+    for (name, args) in [
+        ("vm_read", json!({"path": "a.txt"})),
+        ("vm_write", json!({"path": "a.txt", "content": "hi"})),
+        ("vm_grep", json!({"pattern": "x"})),
+        ("vm_glob", json!({"pattern": "*.rs"})),
+        (
+            "vm_bash",
+            json!({"command": "npm run dev", "background": true}),
+        ),
+    ] {
+        stand.stop("bx_1", "archived");
+        // A turn of its own each: a turn may wake the VM only so many times.
+        let s = session_on("t1", "bx_1", &format!("server-c.{name}"), true);
+        let (said, err) = call(&tools, &s, name, args, "toolu_2");
+        assert!(!err, "{name}: {said}");
+        assert!(said.ends_with(tools::RESTARTED), "{name}: {said}");
+    }
+    assert_eq!(stand.count("RESUME"), 6);
+}
+
+/// A VM stopping when the call comes (boat says `archiving`) is woken once it's through.
+#[test]
+fn a_stopping_vm_is_woken_too() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archiving")]);
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_thread(&a_thread("t1", "bx_1", ThreadState::Stopping))
+        .unwrap();
+    let (said, err) = a_call(&tools, &session_on("t1", "bx_1", "server-c.p1", true));
+    assert!(!err && said.ends_with(tools::RESTARTED), "{said}");
+    assert_eq!(stand.count("RESUME bx_1"), 1);
+}
+
+/// What the user meant stays: after Stop VM (while it stops, or once it has), for an archived
+/// thread, one being deleted, an expired VM or a thread that's gone, the call fails at once with
+/// the reason, and the VM isn't started.
+#[test]
+fn a_vm_the_user_meant_to_stop_is_not_woken() {
+    use crate::lifecycle::{deleting_key, stopped_by_user_key};
+    type Setup = fn(&crate::store::Store);
+    let cases: [(&str, Setup, &str); 7] = [
+        (
+            "stopped, as boat has it",
+            |s| s.kv_set(&stopped_by_user_key("t1"), "stopped 1 2").unwrap(),
+            "stopped by the user; it can't run commands until they resume it",
+        ),
+        (
+            "stopping",
+            |s| s.kv_set(&stopped_by_user_key("t1"), "stopping -").unwrap(),
+            "stopped by the user; it can't run commands until they resume it",
+        ),
+        (
+            "archived",
+            |s| s.set_archived("t1", true).unwrap(),
+            "The thread is archived",
+        ),
+        (
+            "being deleted",
+            |s| s.kv_set(&deleting_key("t1"), "1").unwrap(),
+            "being deleted",
+        ),
+        (
+            "expired",
+            |s| s.set_thread_state("t1", ThreadState::Expired).unwrap(),
+            "gone (it expired)",
+        ),
+        (
+            "deleted",
+            |s| s.delete_thread("t1").unwrap(),
+            "The thread was deleted",
+        ),
+        (
+            "has another VM",
+            |s| {
+                let mut t = s.thread("t1").unwrap().unwrap();
+                t.sandbox_id = Some("bx_other".into());
+                s.update_thread(&t).unwrap();
+            },
+            "another VM",
+        ),
+    ];
+    for (name, set_up, why) in cases {
+        let dir = Tmp::new();
+        let stand = Stand::new(&[("bx_1", "archived")]);
+        let (_a, tools, store) = tools_on(&dir, &stand);
+        store
+            .insert_thread(&a_thread("t1", "bx_1", ThreadState::Stopped))
+            .unwrap();
+        set_up(&store);
+        for hand_offs in [true, false] {
+            let (said, err) = a_call(&tools, &session_on("t1", "bx_1", "server-c.p1", hand_offs));
+            assert!(err && said.contains(why), "{name}: {said}");
+            assert!(!said.contains(tools::RESTARTED), "{name}: {said}");
+        }
+        assert_eq!(stand.count("RESUME"), 0, "{name}");
+        assert_eq!(stand.count("EXEC"), 2, "{name}: one try each, none again");
+        assert_eq!(stand.state("bx_1"), "archived", "{name}");
+    }
+}
+
+/// The user's Stop VM stays theirs even when the VM stopped before they pressed it, and a stop
+/// that boat later undid (the VM up again, started elsewhere) is no longer theirs: the sync
+/// ends it (`seen_vm`), and then a call wakes the VM.
+#[test]
+fn a_stop_that_was_undone_is_not_the_users_any_more() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archived")]);
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_thread(&a_thread("t1", "bx_1", ThreadState::Stopped))
+        .unwrap();
+    let s = session_on("t1", "bx_1", "server-c.p1", true);
+    let key = crate::lifecycle::stopped_by_user_key("t1");
+    store.kv_set(&key, "stopped 1 2").unwrap();
+    assert!(a_call(&tools, &s).1);
+    assert_eq!(stand.count("RESUME"), 0);
+    store.kv_delete(&key).unwrap();
+    let (said, err) = a_call(&tools, &s);
+    assert!(!err && said.ends_with(tools::RESTARTED), "{said}");
+    assert_eq!(stand.count("RESUME"), 1);
+}
+
+/// A call wakes the VM once: if it stops again right after, the call fails with that (it isn't
+/// woken again for it), and a turn wakes it so many times, however its calls come.
+#[test]
+fn a_vm_that_keeps_stopping_is_woken_once_per_call_and_a_few_times_per_turn() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archived")]);
+    stand
+        .vms
+        .lock()
+        .unwrap()
+        .get_mut("bx_1")
+        .unwrap()
+        .dies_after_resume = true;
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_thread(&a_thread("t1", "bx_1", ThreadState::Idle))
+        .unwrap();
+    let s = session_on("t1", "bx_1", "server-c.p1", true);
+
+    let (said, err) = a_call(&tools, &s);
+    assert!(err && said.contains("stopped again right after"), "{said}");
+    // Run, woken, run again: not woken a second time.
+    assert_eq!(stand.count("EXEC bx_1"), 2);
+    assert_eq!(stand.count("RESUME"), 1);
+
+    for n in 2..=tools::MAX_WAKES_PER_TURN as usize {
+        let (said, err) = a_call(&tools, &s);
+        assert!(err && said.contains("stopped again"), "{said}");
+        assert_eq!(stand.count("RESUME"), n);
+    }
+    // The turn's wakes are spent: the next call fails with that, and starts nothing.
+    let (said, err) = a_call(&tools, &s);
+    assert!(
+        err && said.contains("started again 3 times this turn"),
+        "{said}"
+    );
+    assert_eq!(stand.count("RESUME"), 3);
+    // Another turn starts afresh.
+    let (said, _) = a_call(&tools, &session_on("t1", "bx_1", "server-c.p2", true));
+    assert!(said.contains("stopped again"), "{said}");
+    assert_eq!(stand.count("RESUME"), 4);
+}
+
+/// Calls that find the VM stopped together (an agent may call several tools at once) wake it
+/// once: the others find it up, and say it restarted.
+#[test]
+fn calls_at_once_wake_a_vm_once() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archived")]);
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_thread(&a_thread("t1", "bx_1", ThreadState::Idle))
+        .unwrap();
+    let s = session_on("t1", "bx_1", "server-c.p1", true);
+    let said: Vec<(String, bool)> = std::thread::scope(|sc| {
+        let calls: Vec<_> = (0..4).map(|_| sc.spawn(|| a_call(&tools, &s))).collect();
+        calls.into_iter().map(|c| c.join().unwrap()).collect()
+    });
+    for (text, err) in &said {
+        assert!(!err && text.ends_with(tools::RESTARTED), "{text}");
+    }
+    assert_eq!(stand.count("RESUME"), 1);
+}
+
+/// A wake spends one of boat's VM starts, so it needs starts to spare, as a scheduled prompt
+/// does; a start boat refuses is said as boat said it. Either way the call fails, once.
+#[test]
+fn a_start_boat_wont_give_is_said_clearly() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archived")]);
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_thread(&a_thread("t1", "bx_1", ThreadState::Idle))
+        .unwrap();
+    let s = session_on("t1", "bx_1", "server-c.p1", true);
+
+    // Fewer left this hour than boat's reserve for the user's own.
+    *stand.limits.lock().unwrap() = json!({"canStart": true, "starts": {"hour": {"remaining": 2}}});
+    let (said, err) = a_call(&tools, &s);
+    assert!(err && said.contains("no VM starts to spare"), "{said}");
+    assert_eq!(stand.count("RESUME"), 0);
+
+    *stand.limits.lock().unwrap() =
+        json!({"canStart": false, "startBlockedReason": "Payment failed"});
+    let (said, err) = a_call(&tools, &s);
+    assert!(err && said.contains("Payment failed"), "{said}");
+    assert_eq!(stand.count("RESUME"), 0);
+
+    // boat itself refuses.
+    *stand.limits.lock().unwrap() = json!({"canStart": true, "starts": {"unlimited": true}});
+    *stand.refuse_resume.lock().unwrap() = Some((
+        429,
+        "start_limit_reached".into(),
+        "You've used all your starts this hour".into(),
+    ));
+    let (said, err) = a_call(&tools, &s);
+    assert!(
+        err && said.contains("boat didn't start the thread's VM again")
+            && said.contains("used all your starts"),
+        "{said}"
+    );
+    assert_eq!(stand.count("RESUME"), 1);
+    assert_eq!(stand.state("bx_1"), "archived");
+}
+
+/// A project thread's wake runs the repo's `.agents/resume`, as a send to a stopped thread does.
+#[test]
+fn a_woken_project_thread_runs_agents_resume() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "archived")]);
+    let (_a, tools, store) = tools_on(&dir, &stand);
+    store
+        .insert_project(
+            &crate::store::Project {
+                id: "p1".into(),
+                owner: "acme".into(),
+                repo: "web".into(),
+                default_branch: "main".into(),
+                environment_name: "base".into(),
+                created_at: crate::util::now_iso(),
+                template_sandbox_id: None,
+                template_sha: None,
+                template_built_at: None,
+                prev_template_sandbox_id: None,
+                head_sha: None,
+                head_etag: None,
+                checked_at: None,
+                machine_type: None,
+            },
+            &[],
+        )
+        .unwrap();
+    let mut t = a_thread("t1", "bx_1", ThreadState::Idle);
+    t.repo_project_id = Some("p1".into());
+    store.insert_thread(&t).unwrap();
+    let (said, err) = a_call(&tools, &session_on("t1", "bx_1", "server-c.p1", true));
+    assert!(!err && said.ends_with(tools::RESTARTED), "{said}");
+    assert!(
+        stand
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("EXEC bx_1") && l.contains(".agents/resume")),
+        "{:?}",
+        stand.log.lock().unwrap()
+    );
+}
+
+/// An agent another one started in the thread's VM (`prompt_side`) and a delegate's thread use
+/// the same tools, and so the same rules: one is woken, one whose user stopped its VM isn't,
+/// and the other's VM is left as it is.
+#[test]
+fn an_agent_started_in_the_vm_and_a_delegate_wake_it_the_same_way() {
+    let dir = Tmp::new();
+    let stand = Stand::new(&[("bx_1", "idle"), ("bx_2", "idle")]);
+    let (a, tools, store) = tools_on(&dir, &stand);
+    for (t, sb) in [("t1", "bx_1"), ("t2", "bx_2")] {
+        store
+            .insert_thread(&a_thread(t, sb, ThreadState::Running))
+            .unwrap();
+    }
+    let req = PromptRequest {
+        provider: "claude-code",
+        model: "haiku",
+        reasoning_effort: None,
+        fast: false,
+        conversation_id: None,
+        prompt: "Review it [slow]",
+        attachments: &[],
+    };
+    let vm = |t: &str, sb: &str| ThreadVm {
+        thread_id: t.into(),
+        sandbox_id: sb.into(),
+        repo: None,
+    };
+    // The agent in the VM, and a delegate thread's own agent, each in a turn.
+    let side = a.prompt_side(vm("t1", "bx_1"), &req).unwrap();
+    let delegate = a.prompt(vm("t2", "bx_2"), &req).unwrap();
+    let session_of = |r: &PromptResponse| {
+        let c = a.conv(&r.conversation_id).unwrap();
+        let c = c.lock().unwrap();
+        mcp::Session {
+            vm: c.meta.vm.clone(),
+            turn: r.prompt_id.clone(),
+            hand_offs: !c.meta.side,
+        }
+    };
+    let (side_s, delegate_s) = (session_of(&side), session_of(&delegate));
+    assert!(!side_s.hand_offs && delegate_s.hand_offs);
+
+    // Both VMs stop under them; the user had stopped the delegate's.
+    stand.stop("bx_1", "archived");
+    stand.stop("bx_2", "archived");
+    store
+        .kv_set(&crate::lifecycle::stopped_by_user_key("t2"), "stopped 1 2")
+        .unwrap();
+    let (said, err) = a_call(&tools, &side_s);
+    assert!(!err && said.ends_with(tools::RESTARTED), "{said}");
+    let (said, err) = a_call(&tools, &delegate_s);
+    assert!(err && said.contains("stopped by the user"), "{said}");
+    assert_eq!(stand.count("RESUME bx_1"), 1);
+    assert_eq!(stand.count("RESUME bx_2"), 0);
+    assert_eq!(stand.state("bx_2"), "archived");
+
+    // And the delegate's VM, once the user resumed it and it stopped on its own, is woken.
+    store
+        .kv_delete(&crate::lifecycle::stopped_by_user_key("t2"))
+        .unwrap();
+    let (said, err) = a_call(&tools, &delegate_s);
+    assert!(!err && said.ends_with(tools::RESTARTED), "{said}");
+    assert_eq!(stand.count("RESUME bx_2"), 1);
+
+    for r in [&side, &delegate] {
+        a.interrupt(&r.conversation_id).unwrap();
+        wait_done(&a, &r.prompt_id);
+    }
+}
