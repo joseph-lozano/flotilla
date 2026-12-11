@@ -4196,6 +4196,29 @@ struct ServicesWorker {
     busy: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
+/// How a services job is started (`ServicesWorker::spawn`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spawn {
+    /// You asked for it: it waits for a job already running on the thread.
+    Asked,
+    /// On its own, once the thread's setup is over.
+    AfterSetup,
+}
+
+/// Wait while `thread`'s setup runs on past its first prompt (`flotilla_core::thread_setup`).
+/// Its row stops running when it ends, when its VM stops, or when Flotilla restarts.
+fn wait_for_setup(db: &std::path::Path, thread: &str) {
+    let Ok(store) = Store::open(db) else {
+        return;
+    };
+    while let Ok(Some(t)) = store.thread(thread)
+        && let Some(sb) = t.sandbox_id.as_deref()
+        && flotilla_core::thread_setup::running(&store, thread, sb)
+    {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 /// How often the open thread's running services get a cheap look (one exited?).
 const SERVICE_CHECK_EVERY: Duration = Duration::from_secs(30);
 
@@ -4204,7 +4227,7 @@ impl ServicesWorker {
         loop {
             match rx.recv_timeout(SERVICE_CHECK_EVERY) {
                 Ok(ServiceJob::Auto(thread)) => {
-                    self.spawn(thread, false, |boat, store, t, notify| {
+                    self.spawn(thread, Spawn::AfterSetup, |boat, store, t, notify| {
                         flotilla_core::services::ensure(
                             boat,
                             store,
@@ -4215,7 +4238,7 @@ impl ServicesWorker {
                     })
                 }
                 Ok(ServiceJob::Cmd(ServiceCmd::Ensure(thread))) => {
-                    self.spawn(thread, true, |boat, store, t, notify| {
+                    self.spawn(thread, Spawn::Asked, |boat, store, t, notify| {
                         flotilla_core::services::ensure(
                             boat,
                             store,
@@ -4229,7 +4252,7 @@ impl ServicesWorker {
                     })
                 }
                 Ok(ServiceJob::Cmd(ServiceCmd::Restart { thread, name })) => {
-                    self.spawn(thread, true, move |boat, store, t, notify| {
+                    self.spawn(thread, Spawn::Asked, move |boat, store, t, notify| {
                         flotilla_core::services::ensure(
                             boat,
                             store,
@@ -4243,7 +4266,7 @@ impl ServicesWorker {
                     })
                 }
                 Ok(ServiceJob::Cmd(ServiceCmd::Stop { thread, name })) => {
-                    self.spawn(thread, true, move |boat, store, t, notify| {
+                    self.spawn(thread, Spawn::Asked, move |boat, store, t, notify| {
                         let r = flotilla_core::services::stop(boat, store, t, &name);
                         notify();
                         r
@@ -4255,12 +4278,14 @@ impl ServicesWorker {
         }
     }
 
-    /// Run `job` for `thread` on its own thread. A job already running for it: `wait` queues
-    /// behind it (you asked), otherwise this one is dropped (that one covers it).
+    /// Run `job` for `thread` on its own thread. A job already running for it: one you asked
+    /// for queues behind it, otherwise this one is dropped (that one covers it). One that
+    /// starts services on its own first waits for the thread's setup, if it went on past the
+    /// first prompt: services need what setup installs and builds.
     fn spawn(
         &self,
         thread: String,
-        wait: bool,
+        how: Spawn,
         job: impl FnOnce(&BoatClient, &Store, &str, &dyn Fn()) -> flotilla_core::Result<()>
         + Send
         + 'static,
@@ -4274,6 +4299,10 @@ impl ServicesWorker {
         let _ = std::thread::Builder::new()
             .name("flotilla-service".into())
             .spawn(move || {
+                if how == Spawn::AfterSetup {
+                    wait_for_setup(&db, &thread);
+                }
+                let wait = how == Spawn::Asked;
                 loop {
                     let mut b = busy.lock().unwrap_or_else(|e| e.into_inner());
                     if b.insert(thread.clone()) {
