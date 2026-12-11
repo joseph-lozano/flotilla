@@ -391,7 +391,7 @@ fn a_setup_done_within_the_wait_is_one_stage_per_script() {
         "bx_1",
         "flotilla",
         &scripts,
-        Some(Duration::from_secs(30)),
+        Duration::from_secs(30),
         &mut |l| stages.push(l.to_string()),
     );
     assert!(matches!(waited, Waited::Ended(Ok(()))), "{waited:?}");
@@ -440,7 +440,7 @@ fn a_setup_past_the_wait_goes_on_and_its_failure_is_recorded() {
         "bx_1",
         "flotilla",
         &scripts,
-        Some(Duration::ZERO),
+        Duration::ZERO,
         &mut |l| stages.push(l.to_string()),
     );
     let Waited::Running(follow) = waited else {
@@ -460,9 +460,10 @@ fn a_setup_past_the_wait_goes_on_and_its_failure_is_recorded() {
     assert!(!running(&store, "t1", "bx_other"));
 
     let notified = std::sync::atomic::AtomicUsize::new(0);
-    follow_to_end(&boat, &store, "t1", follow, &|| {
+    let ours = follow_to_end(&boat, &store, "t1", follow, &|| {
         notified.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     });
+    assert!(ours);
     assert!(notified.load(std::sync::atomic::Ordering::Relaxed) > 0);
     let row = agents::hook_run(&store, Hook::Setup, "t1")
         .unwrap()
@@ -497,7 +498,7 @@ fn a_follower_whose_row_was_taken_over_stops_without_writing() {
     let mut other = Follow::new("bx_1", 8, &scripts).row(None);
     other.output = "theirs".into();
     agents::save(&store, Hook::Setup, "t1", Some(&other)).unwrap();
-    follow_to_end(&boat(&base), &store, "t1", follow, &|| {});
+    assert!(!follow_to_end(&boat(&base), &store, "t1", follow, &|| {}));
     assert_eq!(
         agents::hook_run(&store, Hook::Setup, "t1").unwrap(),
         Some(other)
@@ -558,4 +559,136 @@ fn a_vm_stays_up_for_a_setup_that_goes_on() {
     assert_eq!(idle_ttl(&store, &kept), Ttl::Never);
     agents::save(&store, Hook::Setup, "t1", Some(&follow.row(Some(&Ok(()))))).unwrap();
     assert_eq!(idle_ttl(&store, &t), idle);
+}
+
+#[test]
+fn a_chain_that_exits_0_is_done_even_if_its_last_mark_got_lost() {
+    let scripts = [script("npm ci", "npm ci", 60)];
+    let mut f = Follow::new("bx_1", 7, &scripts);
+    let look = f.fold(&status(false, Some(0), &format!("{}added\n", m("start 0"))));
+    assert_eq!(look.end, Some(Ok(())));
+}
+
+#[test]
+fn setup_needs_flock_and_says_so() {
+    let l = launcher("true");
+    assert!(l.contains("command -v flock"), "{l}");
+    assert!(l.contains("setup needs flock"), "{l}");
+    assert!(!l.contains("else exec bash"), "{l}");
+}
+
+#[test]
+fn a_row_cleared_or_taken_over_is_never_written_back() {
+    let store = Store::open_in_memory().unwrap();
+    let scripts = [script("npm ci", "npm ci", 60)];
+    let f = Follow::new("bx_1", 7, &scripts);
+    going_on(&store, "t1", &f).unwrap();
+    let mut row = f.row(None);
+    row.output = "more".into();
+    assert!(save_ours(&store, "t1", &f, &row).unwrap());
+    // Try again (or the thread's deletion) cleared it.
+    agents::save(&store, Hook::Setup, "t1", None).unwrap();
+    assert!(!save_ours(&store, "t1", &f, &row).unwrap());
+    assert_eq!(agents::hook_run(&store, Hook::Setup, "t1").unwrap(), None);
+    // A later start's row.
+    let later = Follow::new("bx_1", 8, &scripts);
+    going_on(&store, "t1", &later).unwrap();
+    assert!(!save_ours(&store, "t1", &f, &row).unwrap());
+    assert_eq!(
+        agents::hook_run(&store, Hook::Setup, "t1")
+            .unwrap()
+            .unwrap()
+            .pid,
+        8
+    );
+}
+
+/// The threads `done` was called for by background follows (`follow_in_background`).
+static DONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn done(_: &BoatClient, _: &Store, thread_id: &str, _: &str) {
+    DONE.lock().unwrap().push(thread_id.to_string());
+}
+
+fn was_done(thread_id: &str) -> bool {
+    DONE.lock().unwrap().iter().any(|t| t == thread_id)
+}
+
+#[test]
+fn a_background_follow_records_the_end_and_puts_the_auto_stop_back() {
+    let (base, _) = boat_running_setup(vec![read(
+        false,
+        Some(0),
+        &format!("{}built\n{}", m("start 0"), m("end 0 0 0")),
+    )]);
+    let dir = Tmp::new();
+    let store = Store::open(&dir.path().join("flotilla.db")).unwrap();
+    store.insert_thread(&thread("bg-done")).unwrap();
+    let scripts = [script(".agents/setup", "x", 60)];
+    let follow = Follow::new("bx_1", 7, &scripts);
+    going_on(&store, "bg-done", &follow).unwrap();
+    follow_in_background(&boat(&base), &store, "bg-done", follow, None, done);
+    let started = Instant::now();
+    while !was_done("bg-done") {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "it never ended"
+        );
+        sleep(Duration::from_millis(100));
+    }
+    let row = agents::hook_run(&store, Hook::Setup, "bg-done")
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, "done");
+}
+
+#[test]
+fn an_old_follow_whose_setup_was_started_again_leaves_the_auto_stop_alone() {
+    // The old chain runs on a while, then ends.
+    let (base, _) = boat_running_setup(vec![
+        read(true, None, &format!("{}building\n", m("start 0"))),
+        read(true, None, "more\n"),
+        read(false, Some(0), &m("end 0 0 0")),
+    ]);
+    let dir = Tmp::new();
+    let store = Store::open(&dir.path().join("flotilla.db")).unwrap();
+    store.insert_thread(&thread("bg-old")).unwrap();
+    let scripts = [script(".agents/setup", "x", 60)];
+    let old = Follow::new("bx_1", 7, &scripts);
+    going_on(&store, "bg-old", &old).unwrap();
+    follow_in_background(&boat(&base), &store, "bg-old", old, None, done);
+    // Try again: a new setup, with its own row.
+    let new = Follow::new("bx_1", 8, &scripts);
+    going_on(&store, "bg-old", &new).unwrap();
+    sleep(Duration::from_secs(5));
+    assert!(!was_done("bg-old"));
+    let row = agents::hook_run(&store, Hook::Setup, "bg-old")
+        .unwrap()
+        .unwrap();
+    assert_eq!((row.pid, row.state.as_str()), (8, "running"));
+}
+
+#[test]
+fn a_follow_that_cant_go_on_in_the_background_is_marked_failed_not_left_running() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_thread(&thread("bg-mem")).unwrap();
+    let scripts = [script(".agents/setup", "x", 60)];
+    let follow = Follow::new("bx_1", 7, &scripts);
+    going_on(&store, "bg-mem", &follow).unwrap();
+    let base = "http://127.0.0.1:9/api/v1";
+    follow_in_background(&boat(base), &store, "bg-mem", follow, None, done);
+    let row = agents::hook_run(&store, Hook::Setup, "bg-mem")
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, "failed");
+    assert!(!running(&store, "bg-mem", "bx_1"));
+    let failure = crate::setup::thread_setup_failure(&store, "bg-mem")
+        .unwrap()
+        .unwrap();
+    assert!(
+        failure.output.contains("couldn't follow setup"),
+        "{}",
+        failure.output
+    );
+    assert!(was_done("bg-mem"));
 }

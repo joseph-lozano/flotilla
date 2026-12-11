@@ -44,6 +44,8 @@ pub const AGENT_WAIT_SECONDS: u32 = 590;
 /// running after [`AGENT_WAIT_SECONDS`].
 pub const WAIT_COMMAND: &str = "if flock -s -w 590 ~/.cache/flotilla/setup.lock true; then cat ~/.cache/flotilla/setup.status; else echo 'Setup is still running.'; fi";
 
+/// What the launcher says in a VM without `flock`.
+const NO_FLOCK: &str = "'flotilla: setup needs flock (util-linux) in the VM'";
 /// How the chain marks a script's start and end in its output: a line of its own, starting
 /// with a unit separator no script prints.
 const MARK: &str = "\u{1f}flotilla-setup ";
@@ -133,13 +135,15 @@ pub fn chain(scripts: &[Script]) -> String {
 }
 
 /// The command (for boat's detached exec, from the repo's folder) that runs [`chain`] holding
-/// [`LOCK`] until it ends; without `flock` in the VM, it runs without the lock.
+/// [`LOCK`] until it ends. Setup needs `flock` (util-linux, in every Debian and Ubuntu image):
+/// without it no script runs, and the start says why, as a setup that failed at its first
+/// script. Running without the lock instead would leave the agent's [`WAIT_COMMAND`] nothing
+/// to wait on.
 pub fn launcher(chain: &str) -> String {
     let inner = format!(
         "mkdir -p ~/.cache/flotilla\n\
-         c={}\n\
-         if command -v flock > /dev/null 2>&1; then exec flock -o {LOCK} bash -c \"$c\"; \
-         else exec bash -c \"$c\"; fi",
+         command -v flock > /dev/null 2>&1 || {{ echo {NO_FLOCK} >&2; exit 127; }}\n\
+         exec flock -o {LOCK} bash -c {}",
         sh_quote(chain)
     );
     format!("bash -lc {}", sh_quote(&inner))
@@ -157,7 +161,7 @@ pub struct Look {
 }
 
 /// A thread's setup chain running in its VM, as Flotilla follows it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Follow {
     pub sandbox: String,
     pub pid: i64,
@@ -178,16 +182,6 @@ pub struct Follow {
     /// The end of everything it printed, for the row.
     pub output: String,
     failing_since: Option<Instant>,
-}
-
-/// Keep the end of `s`, about `max` bytes.
-fn keep_end(s: &mut String, max: usize) {
-    if s.len() > max * 2 {
-        let cut = (s.len() - max..s.len())
-            .find(|i| s.is_char_boundary(*i))
-            .unwrap_or(0);
-        *s = s[cut..].to_string();
-    }
 }
 
 impl Follow {
@@ -243,7 +237,7 @@ impl Follow {
     fn failure(&self, exit_code: Option<i64>, timed_out: bool, why: &str) -> ScriptFailure {
         let mut output = self.tail.clone();
         output.push_str(why);
-        keep_end(&mut output, OUTPUT_CHARS);
+        agents::keep_end(&mut output, OUTPUT_CHARS);
         ScriptFailure {
             label: self.step().unwrap_or(agents::SETUP).to_string(),
             exit_code,
@@ -255,8 +249,8 @@ impl Follow {
     fn print(&mut self, text: &str) {
         self.tail.push_str(text);
         self.output.push_str(text);
-        keep_end(&mut self.tail, OUTPUT_CHARS);
-        keep_end(&mut self.output, OUTPUT_CHARS);
+        agents::keep_end(&mut self.tail, OUTPUT_CHARS);
+        agents::keep_end(&mut self.output, OUTPUT_CHARS);
     }
 
     /// Fold the chain's stdout into what's known, mark by mark. `flush`: it has ended, so a
@@ -321,18 +315,16 @@ impl Follow {
     fn fold(&mut self, st: &CommandStatus) -> Look {
         let mut look = Look::default();
         let before = self.output.len();
-        self.out_at = st
-            .stdout_next_offset
-            .unwrap_or(self.out_at + st.stdout.len() as u64);
-        self.err_at = st
-            .stderr_next_offset
-            .unwrap_or(self.err_at + st.stderr.len() as u64);
+        agents::read_past(&mut self.out_at, &mut self.err_at, st);
         self.absorb(&st.stdout, !st.running, &mut look);
         // The chain's own errors (scripts' stderr is in their stdout).
         if !st.stderr.is_empty() {
             self.print(&st.stderr);
         }
-        if look.end.is_none() && !st.running {
+        if look.end.is_none() && !st.running && st.exit_code == Some(0) {
+            // Its last end mark got lost: the chain exits non-zero on every failure.
+            look.end = Some(Ok(()));
+        } else if look.end.is_none() && !st.running {
             // It ended without saying how the script it was at did: stopped, or out of memory.
             let why = if st.oom_killed {
                 "\n(It ran out of memory.)"
@@ -431,14 +423,14 @@ pub enum Waited {
     Running(Follow),
 }
 
-/// Start `scripts` in the VM and follow them up to `wait` (`None`: to the end), calling
-/// `stage` with each script's label as it starts (the first as it's started).
+/// Start `scripts` in the VM and follow them up to `wait`, calling `stage` with each script's
+/// label as it starts (the first as it's started).
 pub fn run(
     boat: &BoatClient,
     sandbox: &str,
     dir: &str,
     scripts: &[Script],
-    wait: Option<Duration>,
+    wait: Duration,
     stage: &mut dyn FnMut(&str),
 ) -> Waited {
     let Some(first) = scripts.first() else {
@@ -449,7 +441,7 @@ pub fn run(
         Ok(f) => f,
         Err(failure) => return Waited::Ended(Err(failure)),
     };
-    let until = wait.map(|w| Instant::now() + w);
+    let until = Instant::now() + wait;
     loop {
         sleep(Duration::from_millis(500));
         let look = follow.look(boat);
@@ -459,7 +451,7 @@ pub fn run(
         if let Some(end) = look.end {
             return Waited::Ended(end);
         }
-        if until.is_some_and(|u| Instant::now() >= u) {
+        if Instant::now() >= until {
             return Waited::Running(follow);
         }
     }
@@ -480,39 +472,144 @@ pub fn going_on(store: &Store, thread_id: &str, follow: &Follow) -> crate::Resul
     agents::save(store, Hook::Setup, thread_id, Some(&follow.row(None)))
 }
 
+/// Write `row` as `thread_id`'s setup only if the row is still `follow`'s, in one statement (a
+/// Try again or the thread's deletion may clear it at any moment). Whether it did.
+fn save_ours(
+    store: &Store,
+    thread_id: &str,
+    follow: &Follow,
+    row: &HookRun,
+) -> crate::Result<bool> {
+    store.kv_replace_run(
+        &agents::key(Hook::Setup, thread_id),
+        &serde_json::to_string(row)?,
+        &follow.sandbox,
+        follow.pid,
+    )
+}
+
+/// `f`, tried again a few times while the database is busy (another connection writing).
+fn retried<T>(mut f: impl FnMut() -> crate::Result<T>) -> crate::Result<T> {
+    let mut tries = 0;
+    loop {
+        match f() {
+            Err(e) if tries < 5 => {
+                tries += 1;
+                eprintln!("[setup] couldn't save a thread's setup, trying again: {e}");
+                sleep(Duration::from_millis(500));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Record how `follow` ended (`end`), if its row is still its own. Whether it was.
+fn finish(
+    store: &Store,
+    thread_id: &str,
+    follow: &Follow,
+    end: &Result<(), ScriptFailure>,
+) -> bool {
+    let row = follow.row(Some(end));
+    if !retried(|| save_ours(store, thread_id, follow, &row)).unwrap_or(false) {
+        return false;
+    }
+    if let Err(failure) = end {
+        let _ = retried(|| crate::setup::set_thread_setup_failure(store, thread_id, Some(failure)));
+    }
+    true
+}
+
 /// Follow a setup the first prompt didn't wait for to its end, keeping the thread's row up to
 /// date, then record how it ended as a start's setup does. `notify` is called when the row
 /// changes, at most every couple of seconds while only its output does. Stops, writing
-/// nothing more, if a later start took the row over or the thread is gone.
+/// nothing more, if a later start took the row over or the thread is gone. Returns whether it
+/// ended still the row's owner (so the VM's auto-stop is its to put back).
 pub fn follow_to_end(
     boat: &BoatClient,
     store: &Store,
     thread_id: &str,
     mut follow: Follow,
     notify: &dyn Fn(),
-) {
+) -> bool {
     let mut told = Instant::now();
     loop {
         sleep(Duration::from_secs(1));
         let look = follow.look(boat);
         if !still_ours(store, thread_id, &follow) {
-            return;
+            return false;
         }
         if let Some(end) = look.end {
-            let _ = agents::save(store, Hook::Setup, thread_id, Some(&follow.row(Some(&end))));
-            if let Err(failure) = &end {
-                let _ = crate::setup::set_thread_setup_failure(store, thread_id, Some(failure));
-            }
+            let ours = finish(store, thread_id, &follow, &end);
             notify();
-            return;
+            return ours;
         }
         if look.changed {
-            let _ = agents::save(store, Hook::Setup, thread_id, Some(&follow.row(None)));
+            if let Ok(false) = save_ours(store, thread_id, &follow, &follow.row(None)) {
+                return false;
+            }
             if !look.started.is_empty() || told.elapsed() > Duration::from_secs(2) {
                 notify();
                 told = Instant::now();
             }
         }
+    }
+}
+
+/// What a follow that can't go on does with the VM once its row is settled: the caller puts
+/// its auto-stop back (`lifecycle`'s `reset_ttl`), given the thread and the VM.
+pub type Done = fn(&BoatClient, &Store, &str, &str);
+
+/// Follow `follow` to its end on a thread of its own, with its own connection to `store`'s
+/// database, calling `done` if it ends still the row's owner. If it can't (a database in
+/// memory, one that won't open again, no thread to be had), the row is marked failed here
+/// rather than left running until a restart.
+pub fn follow_in_background(
+    boat: &BoatClient,
+    store: &Store,
+    thread_id: &str,
+    follow: Follow,
+    notify: Option<crate::lifecycle::Progress>,
+    done: Done,
+) {
+    let give_up = |follow: &Follow, why: &str| {
+        let end = Err(follow.failure(
+            None,
+            false,
+            &format!("\n(Flotilla couldn't follow setup: {why})"),
+        ));
+        if finish(store, thread_id, follow, &end) {
+            done(boat, store, thread_id, &follow.sandbox);
+        }
+        if let Some(f) = &notify {
+            f();
+        }
+    };
+    let Some(db) = store.path().map(std::path::Path::to_path_buf) else {
+        return give_up(&follow, "its database is in memory");
+    };
+    let theirs = match Store::open(&db) {
+        Ok(s) => s,
+        Err(e) => return give_up(&follow, &e.to_string()),
+    };
+    // Kept to say so if the thread can't be had: `follow` goes into it.
+    let stand_in = follow.clone();
+    let (boat2, thread, notify2) = (boat.clone(), thread_id.to_string(), notify.clone());
+    let spawned = std::thread::Builder::new()
+        .name("flotilla-setup".into())
+        .spawn(move || {
+            let sb = follow.sandbox.clone();
+            let ours = follow_to_end(&boat2, &theirs, &thread, follow, &|| {
+                if let Some(f) = &notify2 {
+                    f();
+                }
+            });
+            if ours {
+                done(&boat2, &theirs, &thread, &sb);
+            }
+        });
+    if let Err(e) = spawned {
+        give_up(&stand_in, &e.to_string());
     }
 }
 

@@ -1611,6 +1611,19 @@ impl Store {
         Ok(())
     }
 
+    /// Replace `key`'s hook run (an `agents::HookRun` as JSON) with `value` only if it's still
+    /// the run of process `pid` in VM `sandbox`, in one statement, so nothing can clear or take
+    /// the row over between the look and the write. Returns whether it did.
+    pub fn kv_replace_run(&self, key: &str, value: &str, sandbox: &str, pid: i64) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE kv SET value=?2, updated_at=?3 WHERE key=?1 AND CASE WHEN json_valid(value)
+             THEN json_extract(value, '$.sandbox') = ?4 AND json_extract(value, '$.pid') = ?5
+             ELSE 0 END",
+            params![key, value, now_iso(), sandbox, pid],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn kv_delete(&self, key: &str) -> Result<()> {
         self.conn.execute("DELETE FROM kv WHERE key=?1", [key])?;
         Ok(())

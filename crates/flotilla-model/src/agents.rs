@@ -37,6 +37,9 @@ impl Hook {
         match self {
             Hook::Resume => RESUME_TIMEOUT,
             Hook::Archive => ARCHIVE_TIMEOUT,
+            // Nothing waits on a thread's setup by this: the chain in the VM stops each script
+            // at its own limit (`flotilla_core::thread_setup`). It's `.agents/setup`'s, so the
+            // match stays whole.
             Hook::Setup => SETUP_TIMEOUT,
         }
     }

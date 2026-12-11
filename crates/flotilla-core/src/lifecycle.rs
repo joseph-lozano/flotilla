@@ -1339,36 +1339,17 @@ impl Core {
         r
     }
 
-    /// Follow a setup the first prompt won't wait for to its end, on a thread of its own with
-    /// its own connection to the database, then give the VM its idle stop again. (A database
-    /// in memory, as in tests, can't be shared: it's followed here, to the end.)
+    /// Follow a setup the first prompt won't wait for to its end in the background, then give
+    /// the VM its idle stop again (only if no later start took the setup over).
     fn follow_setup(&self, thread_id: &str, follow: crate::thread_setup::Follow) {
-        let notify = self.on_progress.clone();
-        let Some(db) = self.store.path().map(Path::to_path_buf) else {
-            let sb = follow.sandbox.clone();
-            crate::thread_setup::follow_to_end(&self.boat, &self.store, thread_id, follow, &|| {
-                if let Some(f) = &notify {
-                    f();
-                }
-            });
-            reset_ttl(&self.boat, &self.store, thread_id, &sb);
-            return;
-        };
-        let (boat, thread_id) = (self.boat.clone(), thread_id.to_string());
-        let _ = std::thread::Builder::new()
-            .name("flotilla-setup".into())
-            .spawn(move || {
-                let Ok(store) = Store::open(&db) else {
-                    return;
-                };
-                let sb = follow.sandbox.clone();
-                crate::thread_setup::follow_to_end(&boat, &store, &thread_id, follow, &|| {
-                    if let Some(f) = &notify {
-                        f();
-                    }
-                });
-                reset_ttl(&boat, &store, &thread_id, &sb);
-            });
+        crate::thread_setup::follow_in_background(
+            &self.boat,
+            &self.store,
+            thread_id,
+            follow,
+            self.on_progress.clone(),
+            reset_ttl,
+        );
     }
 
     /// The stage running failed: take it off the card without marking it done (the card shows
@@ -1578,7 +1559,7 @@ impl Core {
             &sb,
             p.dir(),
             &to_run,
-            Some(crate::thread_setup::WAIT),
+            crate::thread_setup::WAIT,
             &mut |label| self.stage(thread_id, label),
         );
         let going_on = match waited {

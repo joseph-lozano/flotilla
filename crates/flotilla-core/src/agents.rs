@@ -41,7 +41,7 @@ pub use flotilla_model::agents::{
 const OUTPUT_CHARS: usize = 2000;
 
 /// Where a thread's last run of `hook` is kept in `kv`.
-fn key(hook: Hook, thread_id: &str) -> String {
+pub(crate) fn key(hook: Hook, thread_id: &str) -> String {
     match hook {
         Hook::Resume => format!("resume:{thread_id}"),
         Hook::Archive => format!("archive:{thread_id}"),
@@ -98,6 +98,9 @@ pub use flotilla_proto::HookRun;
 /// it was still following is recorded on the thread as a setup that didn't finish, as one that
 /// failed is: it may have gone on in the VM, but Flotilla can't tell how it ended.
 pub fn interrupt_stale_hooks(store: &Store, started: &str) -> Result<()> {
+    // One row that can't be written doesn't keep the rest running: the first error is
+    // returned once all were tried.
+    let mut first_err = None;
     for prefix in ["resume:", "archive:", "setup:"] {
         for (key, json) in store.kv_with_prefix(prefix)? {
             let Ok(mut run) = serde_json::from_str::<HookRun>(&json) else {
@@ -115,15 +118,24 @@ pub fn interrupt_stale_hooks(store: &Store, started: &str) -> Result<()> {
                         output: run.output.clone(),
                     };
                     let thread_id = &key[prefix.len()..];
-                    crate::setup::set_thread_setup_failure(store, thread_id, Some(&failure))?;
+                    if let Err(e) =
+                        crate::setup::set_thread_setup_failure(store, thread_id, Some(&failure))
+                    {
+                        first_err.get_or_insert(e);
+                    }
                 } else {
                     run.output.push_str("\n(Flotilla quit while it ran)");
                 }
-                store.kv_set(&key, &serde_json::to_string(&run)?)?;
+                let saved = serde_json::to_string(&run)
+                    .map_err(Error::from)
+                    .and_then(|j| store.kv_set(&key, &j));
+                if let Err(e) = saved {
+                    first_err.get_or_insert(e);
+                }
             }
         }
     }
-    Ok(())
+    first_err.map_or(Ok(()), Err)
 }
 
 pub fn hook_run(store: &Store, hook: Hook, thread_id: &str) -> Result<Option<HookRun>> {
@@ -145,23 +157,33 @@ pub(crate) fn save(
     )
 }
 
+/// Keep the last `max` bytes or so of `s` (cut at a character's edge).
+pub(crate) fn keep_end(s: &mut String, max: usize) {
+    if s.len() > max {
+        let cut = (s.len() - max..s.len())
+            .find(|i| s.is_char_boundary(*i))
+            .unwrap_or(0);
+        *s = s[cut..].to_string();
+    }
+}
+
+/// Move a background command's read offsets past what `st` brought.
+pub(crate) fn read_past(out_at: &mut u64, err_at: &mut u64, st: &CommandStatus) {
+    *out_at = st
+        .stdout_next_offset
+        .unwrap_or(*out_at + st.stdout.len() as u64);
+    *err_at = st
+        .stderr_next_offset
+        .unwrap_or(*err_at + st.stderr.len() as u64);
+}
+
 /// Fold one look at the command into `run`. False when the repo turned out to have no such
 /// script: there's nothing to show.
 fn absorb(hook: Hook, run: &mut HookRun, st: &CommandStatus) -> bool {
     run.output.push_str(&st.stdout);
     run.output.push_str(&st.stderr);
-    if run.output.len() > OUTPUT_CHARS {
-        let cut = (run.output.len() - OUTPUT_CHARS..run.output.len())
-            .find(|i| run.output.is_char_boundary(*i))
-            .unwrap_or(0);
-        run.output = run.output[cut..].to_string();
-    }
-    run.out_at = st
-        .stdout_next_offset
-        .unwrap_or(run.out_at + st.stdout.len() as u64);
-    run.err_at = st
-        .stderr_next_offset
-        .unwrap_or(run.err_at + st.stderr.len() as u64);
+    keep_end(&mut run.output, OUTPUT_CHARS);
+    read_past(&mut run.out_at, &mut run.err_at, st);
     if !st.running {
         if st.exit_code == Some(0) && run.output.trim() == none(hook) {
             return false;
