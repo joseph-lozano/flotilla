@@ -46,6 +46,9 @@ pub struct ClientState {
 pub struct ForServer {
     /// The sidebar's filter: projects (by id, and `none`) whose threads are hidden.
     pub hidden_projects: BTreeSet<String>,
+    /// Sidebar rows whose hand-offs are folded away (by thread id): the threads they handed
+    /// work to, nested under them, aren't shown.
+    pub collapsed_hand_offs: BTreeSet<String>,
     /// The project New thread last started in ("" for No project).
     pub last_project: Option<String>,
     /// Messages whose send failed after you'd moved on, by thread: they go back in its
@@ -262,6 +265,9 @@ mod tests {
             .hidden_projects
             .insert("none".into());
         d.collapsed = Some(vec!["archived".into()]);
+        d.for_server_mut(THIS_MAC)
+            .collapsed_hand_offs
+            .insert("t_parent".into());
         let file = |name: &str| Attached {
             path: format!("/tmp/{name}").into(),
             name: name.into(),

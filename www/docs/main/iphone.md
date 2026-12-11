@@ -33,7 +33,8 @@ The phone pairs with one server at a time. **Pair with a different server** in S
 
 **Threads** groups threads under **Unread**, **Working** and **Idle**, in that order, with **Archived** folded at the bottom. Each row shows the title, a summary of the latest reply, the agent and model or the project, the pull request's number, and the VM's state, such as *stopped* or *2d left*.
 
-- Swipe left to **Archive** or **Unarchive**; swipe right to mark it read or unread. **Undo** shows for 5 seconds after an archive.
+- The threads a thread [handed work to](agents.md) sit under its row, indented. The number at the right of the row says how many; tap it to fold them away.
+- Swipe left to **Archive** or **Unarchive**; swipe right to mark it read or unread. **Undo** shows for 5 seconds after an archive. Archiving a thread archives the threads it handed work to, and asks first if any is still working.
 - Touch and hold a row for **Rename…**, **Open the pull request** and **Delete…**, as well as read and archive.
 - Search finds threads by title, pull request, branch or project as you type, then **In messages**, what was said in them. Tap a message to open its thread at that message.
 - The bar at the bottom shows boat.dev's VM count and the agents' weekly use; tap either for **Usage**. **New thread** is beside them.
@@ -87,7 +88,7 @@ The app asks to send notifications the first time it connects. With notification
 - a scheduled prompt didn't run;
 - a project's setup fails.
 
-Tap one to open its thread. While the app is open, it doesn't notify you about the thread you're reading.
+Tap one to open its thread. While the app is open, it doesn't notify you about the thread you're reading. The app's icon shows how many threads are unread, as of when the app was last open.
 
 ### How they reach your phone
 

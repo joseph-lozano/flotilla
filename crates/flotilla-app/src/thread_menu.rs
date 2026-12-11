@@ -74,9 +74,10 @@ impl ThreadCommand {
 }
 
 /// The commands that apply to a thread right now, in menu order; `None` is a separator.
-/// `own_row`: the sidebar lists it (not inside the thread that handed it its task). Unread
-/// shows only on a row of its own, and not under Archived: elsewhere it wouldn't show.
-pub fn commands(s: &ThreadSummary, own_row: bool) -> Vec<Option<ThreadCommand>> {
+/// Unread isn't offered under Archived: it wouldn't show there. Every other thread has a row
+/// that shows it, a thread another handed work to too (nested under that one's, or folded
+/// away under it, which then says one under it is unread).
+pub fn commands(s: &ThreadSummary) -> Vec<Option<ThreadCommand>> {
     use ThreadCommand::*;
     let state = s.thread.state;
     let expired = state == ThreadState::Expired;
@@ -85,8 +86,7 @@ pub fn commands(s: &ThreadSummary, own_row: bool) -> Vec<Option<ThreadCommand>> 
         match s.activity {
             Activity::Unread => out.push(Some(MarkRead)),
             Activity::Archived => {}
-            _ if own_row => out.push(Some(MarkUnread)),
-            _ => {}
+            _ => out.push(Some(MarkUnread)),
         }
         out.push(Some(if s.activity == Activity::Archived {
             Unarchive
@@ -185,28 +185,22 @@ mod tests {
 
     #[test]
     fn copy_vm_id_only_while_there_is_a_vm() {
-        let has = |s: &ThreadSummary| commands(s, true).contains(&Some(ThreadCommand::CopyVmId));
+        let has = |s: &ThreadSummary| commands(s).contains(&Some(ThreadCommand::CopyVmId));
         assert!(has(&summary(ThreadState::Stopped, Activity::Archived)));
         assert!(has(&summary(ThreadState::Idle, Activity::Idle)));
         assert!(!has(&summary(ThreadState::Expired, Activity::Expired)));
         assert!(!has(&summary(ThreadState::Expired, Activity::Archived)));
     }
 
-    /// Mark as unread only where a row would show it: not on a thread listed inside the one
-    /// that handed it its task, nor under Archived. An unread one can always be read.
+    /// Mark as unread only where a row would show it: not under Archived. An unread one can
+    /// always be read.
     #[test]
     fn unread_is_offered_only_where_it_would_show() {
-        let offered = |s: &ThreadSummary, own_row| {
-            commands(s, own_row).contains(&Some(ThreadCommand::MarkUnread))
-        };
-        assert!(offered(&summary(ThreadState::Idle, Activity::Idle), true));
-        assert!(!offered(&summary(ThreadState::Idle, Activity::Idle), false));
-        assert!(!offered(
-            &summary(ThreadState::Stopped, Activity::Archived),
-            true
-        ));
+        let offered = |s: &ThreadSummary| commands(s).contains(&Some(ThreadCommand::MarkUnread));
+        assert!(offered(&summary(ThreadState::Idle, Activity::Idle)));
+        assert!(!offered(&summary(ThreadState::Stopped, Activity::Archived)));
         assert!(
-            commands(&summary(ThreadState::Idle, Activity::Unread), false)
+            commands(&summary(ThreadState::Idle, Activity::Unread))
                 .contains(&Some(ThreadCommand::MarkRead))
         );
     }

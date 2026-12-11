@@ -42,7 +42,7 @@ Each agent the thread starts gets a card in the thread: its task's title, its ag
 
 - A bar under the thread's header lists the agents still running. Click one to find its card.
 - When answers arrive, a line such as *2 agents answered* shows above the agent's reply. Click it to see their cards.
-- A delegate's card has **Open thread**. Its thread sits under the thread that started it in the sidebar, its first prompt reads *From* and the title of that thread, and its header links back.
+- A delegate's card has **Open thread**. Its thread sits under the thread that started it in the sidebar, indented (the chevron at the foot of that thread's row folds them away, and the number beside its title says how many it handed off; archiving that thread archives them with it), its first prompt reads *From* and the title of that thread, and its header links back.
 - Threads that agents started don't notify you; their answers go to the thread that asked.
 
 ![A thread where the agent handed a review to two other agents. Two cards at the top, Codex review of median.py on GPT-5.6 Terra and Haiku review of median.py on Claude Code with Haiku 5.5, each show their calls, time and the start of their answer. Below the agent's reply, a line reads 2 agents answered, followed by its summary of both reviews.](img/thread-day.webp)

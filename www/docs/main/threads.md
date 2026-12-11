@@ -103,8 +103,9 @@ Archive a thread when you're done with it. Its VM stops, and if the repo has an 
 - **Archive and open next** (⇧⌘S) archives the open thread and opens the next one, unread threads first.
 - For 5 seconds after, **Undo** (⌘Z) brings it back.
 - **Unarchive**, in the thread's header or menu, brings it back later. Its VM wakes on your next message.
+- The threads it [handed work to](agents.md) are archived with it, and theirs, and come back with it. If any of them is still working, Flotilla asks first: archiving stops them.
 
-Flotilla can archive for you, when a thread's pull request merges or after it's been idle a while: see [Archiving](settings.md#archiving) in Settings.
+Flotilla can archive for you, when a thread's pull request merges or after it's been idle a while: see [Archiving](settings.md#archiving) in Settings. It never archives a thread while it's waiting on a hand-off, or while a thread it handed work to is still working.
 
 **Delete…** deletes the thread's VM and its history. It can't be undone.
 

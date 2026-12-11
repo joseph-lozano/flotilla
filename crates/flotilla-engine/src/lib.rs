@@ -2949,6 +2949,19 @@ impl ProjectsWorker {
         }
         let state = store.thread(id).ok().flatten().map(|t| t.state);
         self.emit(Event::Changed(Changes::thread(id).with_sidebar()));
+        for c in flotilla_core::orchestrate::archive_hand_offs(store, id).unwrap_or_default() {
+            self.emit(Event::Changed(Changes::thread(&c).with_sidebar()));
+            if store.unsettled_turns(&c).is_ok_and(|t| !t.is_empty()) {
+                self.actions.spawn(Action::Interrupt(c.clone()));
+            }
+            self.actions.spawn(match &action {
+                Action::ArchiveIdle { wake, .. } => Action::ArchiveIdle {
+                    thread: c,
+                    wake: *wake,
+                },
+                _ => Action::Archive(c),
+            });
+        }
         if !matches!(
             state,
             None | Some(flotilla_core::store::ThreadState::Expired)
@@ -2968,9 +2981,18 @@ impl ProjectsWorker {
         let busy = self.actions.busy_threads();
         let parents = flotilla_core::orchestrate::parents(store);
         let scheduled = store.scheduled_threads().unwrap_or_default();
+        let at_work = flotilla_core::orchestrate::hand_offs_at_work(
+            store,
+            &parents,
+            summaries
+                .iter()
+                .filter(|s| s.activity == flotilla_core::store::Activity::Working)
+                .map(|s| s.thread.id.clone()),
+        );
         summaries
             .iter()
             .map(|s| flotilla_core::tidy::Seen {
+                hand_off_at_work: at_work.contains(&s.thread.id),
                 summary: s,
                 open: open.contains(&s.thread.id),
                 busy: busy.contains(&s.thread.id),

@@ -1865,7 +1865,15 @@ impl Core {
     ) -> Result<()> {
         crate::public::closing(&self.store, thread_id, crate::util::now_ms())?;
         self.store.set_archived(thread_id, true)?;
-        self.put_away(thread_id, github, waking)
+        self.put_away(thread_id, github, waking)?;
+        for c in crate::orchestrate::archive_hand_offs(&self.store, thread_id)? {
+            if !self.store.unsettled_turns(&c)?.is_empty() {
+                let _ = self.interrupt(&c);
+            }
+            crate::public::closing(&self.store, &c, crate::util::now_ms())?;
+            let _ = self.put_away(&c, github, waking);
+        }
+        Ok(())
     }
 
     /// `archive_as` for a thread already marked archived as it was asked (the host's Archive,
@@ -1907,8 +1915,11 @@ impl Core {
 
     /// Nothing runs here: the next send wakes the VM, and `.agents/resume` brings back what
     /// `.agents/archive` removed.
+    /// Bring an archived thread back, and what was archived with it.
     pub fn unarchive(&mut self, thread_id: &str) -> Result<()> {
-        self.store.set_archived(thread_id, false)
+        self.store.set_archived(thread_id, false)?;
+        crate::orchestrate::unarchive_hand_offs(&self.store, thread_id)?;
+        Ok(())
     }
 
     /// Start a turn with the thread's locked settings. Returns the prompt id.

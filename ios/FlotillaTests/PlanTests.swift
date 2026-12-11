@@ -383,30 +383,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         search.toolResultJSON = JSON.string("result line\n" + "more…").text
         #expect(ThreadPlan.toolDetail(search, whole: true) == "result line\nmore…")
     }
-
-    @Test func `threads being deleted leave their groups at once`() {
-        let s = try? ServerView(key: .sidebar, data: ["threads": [
-            ["thread": ["id": "a", "title": "A", "state": "idle"], "activity": "idle", "last_activity_ms": 2],
-            ["thread": ["id": "b", "title": "B", "state": "idle"], "activity": "unread", "last_activity_ms": 1],
-        ]])
-        guard case .sidebar(let sidebar)? = s else {
-            Issue.record("the sidebar didn't read")
-            return
-        }
-        #expect(Groups(sidebar).idle.map(\.id) == ["a"] && Groups(sidebar).unread.map(\.id) == ["b"])
-        let hiding = Groups(sidebar, hiding: ["b"])
-        #expect(hiding.idle.map(\.id) == ["a"] && hiding.unread.isEmpty)
-        let child = try? ServerView(key: .sidebar, data: ["threads": [
-            ["thread": ["id": "p", "title": "P", "state": "idle"], "activity": "idle", "last_activity_ms": 2],
-            ["thread": ["id": "c", "title": "C", "state": "idle"], "activity": "idle", "last_activity_ms": 1],
-        ], "parents": ["c": "p"]])
-        guard case .sidebar(let family)? = child else {
-            Issue.record("the sidebar didn't read")
-            return
-        }
-        #expect(Groups(family).idle.map(\.id) == ["p"])
-        #expect(Groups(family, hiding: ["p"]).idle.map(\.id) == ["c"])
-    }
 }
 
 @MainActor

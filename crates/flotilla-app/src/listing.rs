@@ -2,6 +2,11 @@
 //! plain data. The sidebar draws it; the keyboard walks it (⌘1–⌘9, ⌘⇧[ / ⌘⇧], ⌘⇧S); the
 //! app reads it for the rows that moved, the row an open thread is listed under, and which
 //! group to unfold to reveal it.
+//!
+//! A thread another handed work to is listed under that one, indented, as a tree: the threads
+//! a row handed work to come right after it, in the order they were handed it, and theirs after
+//! each of them. They show under the group the top row shows in, whatever their own activity,
+//! and fold away with it (see `Inputs::collapsed_hand_offs`).
 
 use crate::app::NO_PROJECT;
 use flotilla_proto::{Activity, ThreadSummary};
@@ -27,28 +32,46 @@ pub struct Inputs<'a> {
     pub held: &'a HashMap<String, Activity>,
     /// The sidebar's filter: projects (and `NO_PROJECT`) whose threads are hidden.
     pub hidden_projects: &'a BTreeSet<String>,
+    /// Threads whose hand-offs are folded away: the rows nested under them aren't shown.
+    pub collapsed_hand_offs: &'a HashSet<String>,
 }
 
 /// A row the sidebar lists.
 pub struct Listed<'a> {
     pub summary: &'a ThreadSummary,
-    /// It was handed its task by another thread (the row says so).
+    /// It was handed its task by another thread.
     pub handed: bool,
-    /// That thread, when the sidebar has it. A thread handed its task has no row of its own
-    /// while that one is there unless it's archived, so only an archived row has one.
+    /// That thread, when the sidebar has it: the row it's nested under, or for an archived
+    /// one (listed under Archived on its own), the one the row names.
     pub parent: Option<&'a ThreadSummary>,
-    /// Another thread with a row of its own (under any group, whatever the filter) has its
-    /// title: started from one prompt on several models, before their own titles are written.
+    /// Another thread has its title: started from one prompt on several models, before their
+    /// own titles are written.
     pub twin: bool,
+    /// How far it's nested: 0 for a top row, 1 under the thread that handed it work, 2 under
+    /// the one that handed that one work, and so on.
+    pub depth: usize,
+    /// The guide lines beside a nested row, one for each level above it (`depth` of them),
+    /// the last the one it branches from: whether that level's line goes on below this row
+    /// (a row further down hangs from it).
+    pub guides: Vec<bool>,
+    /// How many threads it handed work to: the rows nested right under it.
+    pub hand_offs: usize,
+    /// Those rows are folded away.
+    pub collapsed: bool,
+    /// Folded away, one of them (or one nested deeper) is unread.
+    pub folded_unread: bool,
 }
 
 pub struct Listing<'a> {
     by_id: HashMap<&'a str, &'a ThreadSummary>,
-    parents: &'a HashMap<String, String>,
+    /// Threads listed under the one that handed them work: id → that one's id.
+    nested_in: HashMap<&'a str, &'a str>,
     /// Every thread's group, listed or not.
     groups: HashMap<&'a str, Activity>,
-    /// The listed rows, group by group in `GROUPS`' order.
+    /// The rows shown, group by group in `GROUPS`' order (not those folded away).
     rows: [Vec<Listed<'a>>; 4],
+    /// Each group's threads, with those folded away.
+    counts: [usize; 4],
 }
 
 impl<'a> Listing<'a> {
@@ -57,51 +80,80 @@ impl<'a> Listing<'a> {
         for s in i.summaries {
             by_id.entry(s.thread.id.as_str()).or_insert(s);
         }
-        let inside = |s: &ThreadSummary| inside_parent(s, i.parents, &by_id);
+        let nested_in = nesting(i.parents, &by_id);
+        let mut hand_offs: HashMap<&str, Vec<&ThreadSummary>> = HashMap::new();
+        for s in i.summaries {
+            if let Some(p) = nested_in.get(s.thread.id.as_str()) {
+                hand_offs.entry(p).or_default().push(s);
+            }
+        }
+        for v in hand_offs.values_mut() {
+            v.sort_by(|a, b| {
+                (a.thread.created_at.as_str(), a.thread.id.as_str())
+                    .cmp(&(b.thread.created_at.as_str(), b.thread.id.as_str()))
+            });
+        }
         let mut titles: HashMap<&str, usize> = HashMap::new();
-        for s in i.summaries.iter().filter(|s| !inside(s)) {
+        for s in i.summaries {
             *titles.entry(s.thread.title.as_str()).or_default() += 1;
         }
+        let top = |id: &'a str| -> &'a str {
+            let mut at = id;
+            while let Some(p) = nested_in.get(at) {
+                at = p;
+            }
+            at
+        };
         let groups: HashMap<&str, Activity> = i
             .summaries
             .iter()
-            .map(|s| (s.thread.id.as_str(), shown_group(s, i.held, i.waiting)))
+            .map(|s| {
+                let id = s.thread.id.as_str();
+                let shown = by_id.get(top(id)).copied().unwrap_or(s);
+                (id, shown_group(shown, i.held, i.waiting))
+            })
             .collect();
-        let mut rows: [Vec<Listed>; 4] = Default::default();
+        let mut tops: [Vec<&ThreadSummary>; 4] = Default::default();
         for s in i.summaries {
-            if !in_filter(s, i.hidden_projects) || inside(s) {
+            if nested_in.contains_key(s.thread.id.as_str()) || !in_filter(s, i.hidden_projects) {
                 continue;
             }
-            let Some(at) = GROUPS
+            if let Some(at) = GROUPS
                 .iter()
                 .position(|g| *g == shown_group(s, i.held, i.waiting))
-            else {
-                continue;
-            };
-            let parent = i.parents.get(&s.thread.id);
-            rows[at].push(Listed {
-                summary: s,
-                handed: parent.is_some(),
-                parent: parent.and_then(|p| by_id.get(p.as_str()).copied()),
-                twin: titles.get(s.thread.title.as_str()).is_some_and(|n| *n > 1),
-            });
+            {
+                tops[at].push(s);
+            }
         }
-        rows[2].sort_by_key(|l| {
-            std::cmp::Reverse(
-                l.summary
-                    .turn_started_ms
-                    .unwrap_or(l.summary.last_activity_ms),
-            )
-        });
+        tops[2].sort_by_key(|s| std::cmp::Reverse(s.turn_started_ms.unwrap_or(s.last_activity_ms)));
+        let mut tree = Tree {
+            by_id: &by_id,
+            parents: i.parents,
+            hand_offs: &hand_offs,
+            titles: &titles,
+            collapsed: i.collapsed_hand_offs,
+            rows: Vec::new(),
+            count: 0,
+        };
+        let mut rows: [Vec<Listed>; 4] = Default::default();
+        let mut counts = [0; 4];
+        for (at, tops) in tops.into_iter().enumerate() {
+            for s in tops {
+                tree.add(s, Vec::new(), false);
+            }
+            rows[at] = std::mem::take(&mut tree.rows);
+            counts[at] = std::mem::take(&mut tree.count);
+        }
         Listing {
             by_id,
-            parents: i.parents,
+            nested_in,
             groups,
             rows,
+            counts,
         }
     }
 
-    /// A group's rows, in the order they're drawn.
+    /// A group's rows, in the order they're drawn (not those folded away).
     pub fn group(&self, group: Activity) -> &[Listed<'a>] {
         GROUPS
             .iter()
@@ -109,7 +161,16 @@ impl<'a> Listing<'a> {
             .map_or(&[], |at| self.rows[at].as_slice())
     }
 
-    /// The rows shown, in order, with the group each shows under, leaving out collapsed groups.
+    /// How many threads a group lists, with those folded away.
+    pub fn count(&self, group: Activity) -> usize {
+        GROUPS
+            .iter()
+            .position(|g| *g == group)
+            .map_or(0, |at| self.counts[at])
+    }
+
+    /// The rows shown, in order, with the group each shows under, leaving out collapsed groups
+    /// and rows folded away.
     pub fn visible(&self, collapsed: &HashSet<Activity>) -> Vec<(String, Activity)> {
         GROUPS
             .into_iter()
@@ -122,8 +183,8 @@ impl<'a> Listing<'a> {
             .collect()
     }
 
-    /// The group a thread shows in (listed or not: a thread listed inside another, or hidden
-    /// by the filter, still has one).
+    /// The group a thread shows in (listed or not: a thread hidden by the filter still has
+    /// one). A nested thread shows in its top row's.
     pub fn shown_group(&self, id: &str) -> Option<Activity> {
         self.groups.get(id).copied()
     }
@@ -140,32 +201,124 @@ impl<'a> Listing<'a> {
         self.by_id.get(id).copied()
     }
 
-    /// The row that stands for thread `id`: its own, or for a thread listed inside the one
-    /// that handed it its task, that one's (and so on up).
+    /// The row that stands for thread `id`: its own, or for one folded away under the thread
+    /// that handed it work, the nearest row above it that's shown.
     pub fn row_for(&self, id: &str) -> String {
+        let shown = |at: &str| {
+            self.rows
+                .iter()
+                .flatten()
+                .any(|l| l.summary.thread.id == at)
+        };
         let mut at = id;
-        for _ in 0..8 {
-            let Some(s) = self.by_id.get(at) else { break };
-            match self.parents.get(at) {
-                Some(parent) if inside_parent(s, self.parents, &self.by_id) => at = parent,
-                _ => break,
-            }
+        while !shown(at)
+            && let Some(p) = self.nested_in.get(at)
+        {
+            at = p;
         }
-        at.to_string()
+        if shown(at) { at } else { id }.to_string()
+    }
+
+    /// The threads `id` is nested under, nearest first: unfolded, its row shows.
+    pub fn nested_under(&self, id: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut at = id;
+        while let Some(p) = self.nested_in.get(at) {
+            out.push(p.to_string());
+            at = p;
+        }
+        out
     }
 }
 
-/// A thread another handed work to lives in that one's row, as a subagent does: it has no
-/// row of its own while that one is there, unless it's archived (then it's under Archived).
-fn inside_parent(
-    s: &ThreadSummary,
+/// Where each thread another handed work to is listed: under that one while it's there, as a
+/// tree. One archived or expired is under Archived on its own, as is one whose hand-offs come
+/// back round to itself (which can't happen, but would hide them all). Under an archived one
+/// (brought back by itself), it's a row of its own: Archived starts folded, and would hide it.
+fn nesting<'a>(
     parents: &HashMap<String, String>,
-    present: &HashMap<&str, &ThreadSummary>,
-) -> bool {
-    !matches!(s.activity, Activity::Archived | Activity::Expired)
-        && parents
-            .get(&s.thread.id)
-            .is_some_and(|p| present.contains_key(p.as_str()))
+    present: &HashMap<&'a str, &'a ThreadSummary>,
+) -> HashMap<&'a str, &'a str> {
+    let mut nested: HashMap<&str, &str> = present
+        .iter()
+        .filter(|(_, s)| !matches!(s.activity, Activity::Archived | Activity::Expired))
+        .filter_map(|(id, _)| {
+            let p = parents.get(*id)?;
+            present
+                .get_key_value(p.as_str())
+                .filter(|(_, p)| !matches!(p.activity, Activity::Archived | Activity::Expired))
+                .map(|(p, _)| (*id, *p))
+        })
+        .collect();
+    let looped: Vec<&str> = nested
+        .keys()
+        .copied()
+        .filter(|id| {
+            let mut at = *id;
+            for _ in 0..nested.len() {
+                match nested.get(at) {
+                    Some(p) if p == id => return true,
+                    Some(p) => at = p,
+                    None => return false,
+                }
+            }
+            false
+        })
+        .collect();
+    for id in looped {
+        nested.remove(id);
+    }
+    nested
+}
+
+/// One group's rows, laid out as a tree.
+struct Tree<'a, 'b> {
+    by_id: &'b HashMap<&'a str, &'a ThreadSummary>,
+    parents: &'b HashMap<String, String>,
+    hand_offs: &'b HashMap<&'a str, Vec<&'a ThreadSummary>>,
+    titles: &'b HashMap<&'a str, usize>,
+    collapsed: &'b HashSet<String>,
+    rows: Vec<Listed<'a>>,
+    count: usize,
+}
+
+impl<'a> Tree<'a, '_> {
+    /// `s`'s row (unless it's `folded` away), then the rows nested under it. Returns whether
+    /// any of them is unread.
+    fn add(&mut self, s: &'a ThreadSummary, guides: Vec<bool>, folded: bool) -> bool {
+        self.count += 1;
+        let id = s.thread.id.as_str();
+        let under = self.hand_offs.get(id).map_or(&[][..], |v| v.as_slice());
+        let collapsed = !under.is_empty() && self.collapsed.contains(id);
+        let at = self.rows.len();
+        if !folded {
+            let parent = self.parents.get(id);
+            self.rows.push(Listed {
+                summary: s,
+                handed: parent.is_some(),
+                parent: parent.and_then(|p| self.by_id.get(p.as_str()).copied()),
+                twin: self
+                    .titles
+                    .get(s.thread.title.as_str())
+                    .is_some_and(|n| *n > 1),
+                depth: guides.len(),
+                guides: guides.clone(),
+                hand_offs: under.len(),
+                collapsed,
+                folded_unread: false,
+            });
+        }
+        let mut unread = false;
+        for (n, child) in under.iter().enumerate() {
+            let mut g = guides.clone();
+            g.push(n + 1 < under.len());
+            unread |= self.add(child, g, folded || collapsed);
+        }
+        if !folded && collapsed {
+            self.rows[at].folded_unread = unread;
+        }
+        unread || s.activity == Activity::Unread
+    }
 }
 
 /// Whether a thread shows under the sidebar's project filter.
@@ -243,6 +396,7 @@ mod tests {
         waiting: HashSet<String>,
         held: HashMap<String, Activity>,
         hidden: BTreeSet<String>,
+        collapsed: HashSet<String>,
     }
 
     impl World {
@@ -258,6 +412,34 @@ mod tests {
             self
         }
 
+        /// Each thread made in the order given here, whatever order the rows come in.
+        fn made_in_order(mut self, order: &[&str]) -> World {
+            for s in &mut self.summaries {
+                let at = order.iter().position(|id| *id == s.thread.id).unwrap();
+                s.thread.created_at = format!("2026-12-11T10:00:{at:02}.000Z");
+            }
+            self
+        }
+
+        fn collapse(mut self, ids: &[&str]) -> World {
+            self.collapsed = ids.iter().map(|id| id.to_string()).collect();
+            self
+        }
+
+        /// Each shown row, top to bottom: its id, drawn at its depth.
+        fn tree(&self) -> Vec<String> {
+            let l = self.listing();
+            GROUPS
+                .into_iter()
+                .flat_map(|g| {
+                    l.group(g)
+                        .iter()
+                        .map(|r| format!("{}{}", "  ".repeat(r.depth), r.summary.thread.id))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        }
+
         fn listing(&self) -> Listing<'_> {
             Listing::build(Inputs {
                 summaries: &self.summaries,
@@ -265,6 +447,7 @@ mod tests {
                 waiting: &self.waiting,
                 held: &self.held,
                 hidden_projects: &self.hidden,
+                collapsed_hand_offs: &self.collapsed,
             })
         }
 
@@ -313,16 +496,22 @@ mod tests {
     }
 
     #[test]
-    fn a_handed_thread_is_listed_inside_its_parent_only_while_its_parent_is_there() {
-        let w = World::of(&[("p", Idle), ("c", Working)]).handed("c", "p");
-        assert_eq!(w.shown(), vec![(Idle, ids(&["p"]))]);
-        assert_eq!(w.listing().row_for("c"), "p");
-        assert_eq!(w.listing().shown_group("c"), Some(Working));
+    fn a_handed_thread_is_nested_under_its_parent_only_while_its_parent_is_there() {
+        let w = World::of(&[("c", Working), ("p", Idle)]).handed("c", "p");
+        assert_eq!(w.shown(), vec![(Idle, ids(&["p", "c"]))]);
+        let l = w.listing();
+        let (p, c) = (&l.group(Idle)[0], &l.group(Idle)[1]);
+        assert_eq!((p.depth, p.hand_offs, p.handed), (0, 1, false));
+        assert_eq!((c.depth, c.hand_offs, c.handed), (1, 0, true));
+        assert_eq!(c.parent.map(|p| p.thread.id.as_str()), Some("p"));
+        assert_eq!(l.row_for("c"), "c");
+        assert_eq!(l.shown_group("c"), Some(Idle));
+        assert_eq!(l.count(Idle), 2);
         let w = World::of(&[("c", Working)]).handed("c", "p");
         assert_eq!(w.shown(), vec![(Working, ids(&["c"]))]);
         let l = w.listing();
         let c = &l.group(Working)[0];
-        assert!(c.handed && c.parent.is_none());
+        assert!(c.handed && c.parent.is_none() && c.depth == 0);
         assert_eq!(l.row_for("c"), "c");
     }
 
@@ -335,22 +524,126 @@ mod tests {
                 vec![(Idle, ids(&["p"])), (Archived, ids(&["c"]))]
             );
             let l = w.listing();
-            assert_eq!(
-                l.group(Archived)[0].parent.map(|p| p.thread.id.as_str()),
-                Some("p")
-            );
+            let c = &l.group(Archived)[0];
+            assert_eq!(c.parent.map(|p| p.thread.id.as_str()), Some("p"));
+            assert_eq!(c.depth, 0);
+            assert_eq!(l.group(Idle)[0].hand_offs, 0);
             assert_eq!(l.row_for("c"), "c");
         }
     }
 
+    /// Archiving a thread archives its hand-offs with it; one brought back by itself, under a
+    /// thread still archived, has a row of its own (Archived would hide it, folded), naming it.
     #[test]
-    fn a_thread_handed_its_task_by_a_handed_thread_stands_in_the_top_row() {
-        let w = World::of(&[("top", Idle), ("mid", Working), ("leaf", Working)])
-            .handed("mid", "top")
-            .handed("leaf", "mid");
-        assert_eq!(w.shown(), vec![(Idle, ids(&["top"]))]);
-        assert_eq!(w.listing().row_for("leaf"), "top");
-        assert_eq!(w.listing().row_for("gone"), "gone");
+    fn a_hand_off_of_an_archived_thread_has_a_row_of_its_own() {
+        let w = World::of(&[("p", Archived), ("c", Working), ("g", Idle)])
+            .handed("c", "p")
+            .handed("g", "c");
+        assert_eq!(
+            w.shown(),
+            vec![(Working, ids(&["c", "g"])), (Archived, ids(&["p"]))]
+        );
+        let l = w.listing();
+        let c = &l.group(Working)[0];
+        assert_eq!((c.depth, c.handed), (0, true));
+        assert_eq!(c.parent.map(|p| p.thread.id.as_str()), Some("p"));
+        assert_eq!(l.group(Working)[1].depth, 1);
+        assert_eq!(l.group(Archived)[0].hand_offs, 0);
+    }
+
+    #[test]
+    fn hand_offs_nest_further_in_the_order_they_were_handed() {
+        let w = World::of(&[
+            ("b", Unread),
+            ("a1", Working),
+            ("a", Idle),
+            ("top", Working),
+            ("other", Working),
+        ])
+        .made_in_order(&["other", "top", "a", "a1", "b"])
+        .handed("a", "top")
+        .handed("b", "top")
+        .handed("a1", "a");
+        assert_eq!(
+            w.tree(),
+            ["top", "  a", "    a1", "  b", "other"].map(String::from)
+        );
+        let l = w.listing();
+        let rows = l.group(Working);
+        let at = |id: &str| rows.iter().find(|r| r.summary.thread.id == id).unwrap();
+        assert_eq!(at("a").guides, [true]);
+        assert_eq!(at("a1").guides, [true, false]);
+        assert_eq!(at("b").guides, [false]);
+        assert_eq!((at("top").hand_offs, at("a").hand_offs), (2, 1));
+        assert_eq!(l.row_for("gone"), "gone");
+        assert_eq!(l.nested_under("a1"), ["a", "top"]);
+        let mut w = w;
+        for s in &mut w.summaries {
+            s.turn_started_ms = match s.thread.id.as_str() {
+                "other" => Some(200),
+                "top" => Some(100),
+                _ => Some(900),
+            };
+        }
+        assert_eq!(
+            w.tree(),
+            ["other", "top", "  a", "    a1", "  b"].map(String::from)
+        );
+    }
+
+    #[test]
+    fn collapsed_hand_offs_fold_away_and_their_threads_stand_in_the_row_above() {
+        let w = World::of(&[("top", Idle), ("a", Idle), ("a1", Unread), ("b", Idle)])
+            .made_in_order(&["top", "a", "a1", "b"])
+            .handed("a", "top")
+            .handed("b", "top")
+            .handed("a1", "a");
+        let one = w.collapse(&["a"]);
+        assert_eq!(one.tree(), ["top", "  a", "  b"].map(String::from));
+        let l = one.listing();
+        let a = &l.group(Idle)[1];
+        assert!(a.collapsed && a.folded_unread && a.hand_offs == 1);
+        assert_eq!(l.row_for("a1"), "a");
+        assert_eq!(l.count(Idle), 4);
+        let both = one.collapse(&["top", "a"]);
+        assert_eq!(both.tree(), ["top"].map(String::from));
+        let l = both.listing();
+        assert!(l.group(Idle)[0].collapsed && l.group(Idle)[0].folded_unread);
+        assert_eq!(
+            (l.row_for("a"), l.row_for("a1")),
+            ("top".into(), "top".into())
+        );
+        assert_eq!(l.visible(&HashSet::new()), vec![("top".to_string(), Idle)]);
+        let w = World::of(&[("solo", Idle)]).collapse(&["solo"]);
+        assert!(!w.listing().group(Idle)[0].collapsed);
+    }
+
+    #[test]
+    fn hand_offs_that_come_back_round_are_rows_of_their_own() {
+        let w = World::of(&[("x", Idle), ("y", Idle), ("z", Idle)])
+            .handed("x", "y")
+            .handed("y", "x")
+            .handed("z", "x");
+        assert_eq!(w.tree(), ["x", "  z", "y"].map(String::from));
+    }
+
+    #[test]
+    fn the_filter_takes_a_row_with_everything_nested_under_it() {
+        let mut w = World::of(&[("p", Idle), ("c", Idle), ("q", Idle), ("d", Idle)])
+            .made_in_order(&["p", "c", "q", "d"])
+            .handed("c", "p")
+            .handed("d", "q");
+        for s in &mut w.summaries {
+            s.thread.repo_project_id = Some(
+                match s.thread.id.as_str() {
+                    "p" | "d" => "p_shown",
+                    _ => "p_hidden",
+                }
+                .into(),
+            );
+        }
+        w.hidden = ["p_hidden".to_string()].into();
+        assert_eq!(w.tree(), ["p", "  c"].map(String::from));
     }
 
     #[test]
@@ -449,6 +742,19 @@ mod tests {
             l.visible(&[Archived, Idle].into()),
             vec![("u".to_string(), Unread), ("w".to_string(), Working)]
         );
+        let w = World::of(&[("w", Working), ("i", Idle), ("c", Unread), ("d", Idle)])
+            .made_in_order(&["w", "i", "c", "d"])
+            .handed("c", "i")
+            .handed("d", "c");
+        let rows = |w: &World| {
+            w.listing()
+                .visible(&HashSet::new())
+                .into_iter()
+                .map(|(id, g)| format!("{id} {g:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&w), ["i Idle", "c Idle", "d Idle", "w Working"]);
+        assert_eq!(rows(&w.collapse(&["c"])), ["i Idle", "c Idle", "w Working"]);
     }
 
     #[test]
@@ -483,17 +789,7 @@ mod tests {
             (twin(Working, "claude"), twin(Idle, "codex")),
             (Some(true), Some(true))
         );
-        let mut w2 =
-            World::of(&[("solo", Idle), ("child", Idle), ("p", Idle)]).handed("child", "p");
-        w2.summaries[1].thread.title = w2.summaries[0].thread.title.clone();
-        assert_eq!(
-            w2.listing()
-                .group(Idle)
-                .iter()
-                .find(|r| r.summary.thread.id == "solo")
-                .map(|r| r.twin),
-            Some(false)
-        );
+        assert_eq!(twin(Idle, "child"), Some(true));
         assert_eq!(twin(Idle, "other"), Some(true));
     }
 
@@ -506,7 +802,7 @@ mod tests {
         assert_eq!(groups.len(), 3);
         assert_eq!(
             (groups["p"], groups["c"], groups["x"]),
-            (Idle, Working, Unread)
+            (Idle, Idle, Unread)
         );
     }
 }

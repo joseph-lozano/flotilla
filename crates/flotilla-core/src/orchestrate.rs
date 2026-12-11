@@ -614,7 +614,12 @@ pub fn clear_held(store: &Store, thread: &str) -> Result<()> {
 /// (`Store::delete_thread` clears them.)
 pub fn thread_keys(thread: &str) -> (Vec<String>, Vec<String>) {
     (
-        vec![turn_key(thread), waking_key(thread), started_by_key(thread)],
+        vec![
+            turn_key(thread),
+            waking_key(thread),
+            archived_with_key(thread),
+            started_by_key(thread),
+        ],
         vec![handled_key(thread, ""), held_key(thread)],
     )
 }
@@ -646,6 +651,95 @@ pub fn parents(store: &Store) -> std::collections::HashMap<String, String> {
         .filter(|(_, v)| !v.is_empty())
         .map(|(k, v)| (k[prefix.len()..].to_string(), v))
         .collect()
+}
+
+fn archived_with_key(thread: &str) -> String {
+    format!("orch:archived_with:{thread}")
+}
+
+/// The threads `thread` handed work to, the ones they handed work to, and so on: the tree
+/// under it, nearest first.
+pub fn hand_offs_under(store: &Store, thread: &str) -> Vec<String> {
+    let parents = parents(store);
+    let mut out: Vec<String> = Vec::new();
+    let mut at = 0;
+    let mut from = vec![thread.to_string()];
+    while let Some(p) = from.get(at).cloned() {
+        at += 1;
+        let mut under: Vec<&String> = parents
+            .iter()
+            .filter(|(c, q)| **q == p && c.as_str() != thread && !out.contains(c))
+            .map(|(c, _)| c)
+            .collect();
+        under.sort();
+        for c in under {
+            out.push(c.clone());
+            from.push(c.clone());
+        }
+    }
+    out
+}
+
+/// Archive the tree under `thread` with it (archived just now): each thread there that isn't
+/// archived or expired already is marked archived, noted as archived with `thread`, so
+/// bringing `thread` back brings it back too. Returns them, for their turns to be stopped and
+/// their VMs put away as an archive does.
+pub fn archive_hand_offs(store: &Store, thread: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for c in hand_offs_under(store, thread) {
+        let live = store
+            .thread(&c)?
+            .is_some_and(|t| t.state != ThreadState::Expired);
+        if live && !store.is_archived(&c)? {
+            store.set_archived(&c, true)?;
+            store.kv_set(&archived_with_key(&c), thread)?;
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// Bring back what was archived with `thread` ([`archive_hand_offs`]), `thread` brought back
+/// just now: the tree under it archived with it, or (one archived with a thread above it,
+/// brought back by itself) with that thread, as it was. One brought back by itself meanwhile,
+/// or archived again by itself since, is left as it is. Returns those brought back.
+pub fn unarchive_hand_offs(store: &Store, thread: &str) -> Result<Vec<String>> {
+    let with = store.kv_get(&archived_with_key(thread))?;
+    store.kv_delete(&archived_with_key(thread))?;
+    let mut out = Vec::new();
+    for c in hand_offs_under(store, thread) {
+        let mark = store.kv_get(&archived_with_key(&c))?;
+        if mark.as_deref() == Some(thread) || (mark.is_some() && mark == with) {
+            store.kv_delete(&archived_with_key(&c))?;
+            if store.is_archived(&c)? {
+                store.set_archived(&c, false)?;
+                out.push(c);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The threads under each one, at work: a turn running, or waiting on an answer from a thread
+/// it handed work to. Archiving on its own leaves those that have one alone, as it would leave
+/// the working thread itself: archiving them would stop it.
+pub fn hand_offs_at_work(
+    store: &Store,
+    parents: &std::collections::HashMap<String, String>,
+    working: impl IntoIterator<Item = String>,
+) -> std::collections::HashSet<String> {
+    let mut busy: std::collections::HashSet<String> = waiting_parents(store, parents);
+    for w in working {
+        let mut at = w;
+        for _ in 0..=parents.len() {
+            let Some(p) = parents.get(&at) else { break };
+            if !busy.insert(p.clone()) {
+                break;
+            }
+            at = p.clone();
+        }
+    }
+    busy
 }
 
 fn awaiting_key(child: &str) -> String {
@@ -830,6 +924,61 @@ mod tests {
             repo_project_id: None,
             base_sha: None,
         }
+    }
+
+    /// Archiving a thread archives the tree under it (not what's archived or expired already),
+    /// and bringing it back brings back what went with it, not what was archived by itself.
+    #[test]
+    fn a_tree_is_archived_and_brought_back_together() {
+        let store = Store::open_in_memory().unwrap();
+        for t in ["p", "c", "g", "done", "gone", "other"] {
+            let state = if t == "gone" {
+                ThreadState::Expired
+            } else {
+                ThreadState::Idle
+            };
+            store.insert_thread(&thread(t, state)).unwrap();
+        }
+        for (c, p) in [("c", "p"), ("g", "c"), ("done", "p"), ("gone", "c")] {
+            set_parent(&store, c, p).unwrap();
+        }
+        assert_eq!(hand_offs_under(&store, "p"), ["c", "done", "g", "gone"]);
+        assert_eq!(hand_offs_under(&store, "other"), Vec::<String>::new());
+        store.set_archived("done", true).unwrap();
+        store.set_archived("p", true).unwrap();
+        assert_eq!(archive_hand_offs(&store, "p").unwrap(), ["c", "g"]);
+        assert!(store.is_archived("g").unwrap() && !store.is_archived("other").unwrap());
+        store.set_archived("p", false).unwrap();
+        assert_eq!(unarchive_hand_offs(&store, "p").unwrap(), ["c", "g"]);
+        assert!(!store.is_archived("c").unwrap() && store.is_archived("done").unwrap());
+        store.set_archived("p", true).unwrap();
+        archive_hand_offs(&store, "p").unwrap();
+        store.set_archived("c", false).unwrap();
+        assert_eq!(unarchive_hand_offs(&store, "c").unwrap(), ["g"]);
+        store.set_archived("c", true).unwrap();
+        store.set_archived("p", false).unwrap();
+        assert_eq!(
+            unarchive_hand_offs(&store, "p").unwrap(),
+            Vec::<String>::new()
+        );
+        assert!(store.is_archived("c").unwrap());
+        set_parent(&store, "p", "g").unwrap();
+        assert_eq!(hand_offs_under(&store, "p"), ["c", "done", "g", "gone"]);
+    }
+
+    /// A thread with one under it at work (a turn running, or waiting on its own hand-off),
+    /// however deep, is at work too; one waiting on a hand-off is.
+    #[test]
+    fn threads_with_a_hand_off_at_work() {
+        let store = Store::open_in_memory().unwrap();
+        for (c, p) in [("c", "p"), ("g", "c"), ("x", "q"), ("y", "w")] {
+            set_parent(&store, c, p).unwrap();
+        }
+        set_awaiting(&store, "y", true).unwrap();
+        let busy = hand_offs_at_work(&store, &parents(&store), ["g".to_string()]);
+        let mut busy: Vec<_> = busy.into_iter().collect();
+        busy.sort();
+        assert_eq!(busy, ["c", "p", "w"]);
     }
 
     /// Threads that agents start with `new_thread` count toward the budget of the tree that

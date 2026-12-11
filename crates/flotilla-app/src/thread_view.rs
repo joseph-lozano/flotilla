@@ -3239,7 +3239,7 @@ impl ThreadView {
         let commands = self
             .summary
             .as_ref()
-            .map(|s| thread_menu::commands(s, self.parent.is_none()))
+            .map(thread_menu::commands)
             .unwrap_or_default();
         let more = Button::new("more")
             .ghost()

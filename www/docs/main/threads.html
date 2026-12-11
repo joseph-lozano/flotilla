@@ -217,8 +217,9 @@
       <li><strong>Archive and open next</strong> (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>S</kbd>) archives the open thread and opens the next one, unread threads first.</li>
       <li>For 5 seconds after, <strong>Undo</strong> (<kbd>⌘</kbd><kbd>Z</kbd>) brings it back.</li>
       <li><strong>Unarchive</strong>, in the thread's header or menu, brings it back later. Its VM wakes on your next message.</li>
+      <li>The threads it <a href="agents.html">handed work to</a> are archived with it, and theirs, and come back with it. If any of them is still working, Flotilla asks first: archiving stops them.</li>
     </ul>
-    <p>Flotilla can archive for you, when a thread's pull request merges or after it's been idle a while: see <a href="settings.html#archiving">Archiving</a> in Settings.</p>
+    <p>Flotilla can archive for you, when a thread's pull request merges or after it's been idle a while: see <a href="settings.html#archiving">Archiving</a> in Settings. It never archives a thread while it's waiting on a hand-off, or while a thread it handed work to is still working.</p>
     <p><strong>Delete…</strong> deletes the thread's VM and its history. It can't be undone.</p>
 
     <h3 id="thread-menu">The thread menu</h3>

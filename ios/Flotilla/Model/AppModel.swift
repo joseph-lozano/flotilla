@@ -64,6 +64,8 @@ final class AppModel {
     private(set) var previewing: [String: PreviewAsk] = [:]
     /// What the top of a thread says for a moment once a link of its went public.
     private(set) var publicNotes: [String: PublicNote] = [:]
+    /// Threads whose hand-offs are folded away on Threads, kept on this phone for its server.
+    private(set) var foldedHandOffs: Set<String> = []
     /// New titles asked for, shown until the server answers.
     private(set) var renaming: [String: String] = [:]
     /// Counts sends and starts that failed, for their haptic.
@@ -140,6 +142,7 @@ final class AppModel {
     init(server: PairedServer?, token: String?) {
         self.server = server
         self.token = token
+        if let server { foldedHandOffs = Set(UserDefaults.standard.stringArray(forKey: Self.foldedKey(server)) ?? []) } else { notifications.badge(0) }
         if server != nil, token == nil { connection = .refused("Couldn't read this phone's pairing from the Keychain. Open Flotilla again to try again.") }
         guard let server, let token, let url = URL(string: server.url) else { return }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -193,6 +196,8 @@ final class AppModel {
         switch e {
         case .view(.sidebar(let s)):
             sidebar = s
+            notifications.badge(s.unread)
+            foldHandOffs(foldedHandOffs.intersection(s.threads.map(\.id)))
             for row in s.threads where row.turnStartedMs == nil {
                 live[row.id] = nil
                 stopping.remove(row.id)
@@ -535,7 +540,7 @@ final class AppModel {
     var startsHere: Bool {
         guard let sidebar else { return false }
         if case .refused = connection { return false }
-        return starting.isEmpty && Groups(sidebar, hiding: deleting).isEmpty
+        return starting.isEmpty && Listing(sidebar, hiding: deleting).isEmpty
     }
 
     /// The project New thread opens on: the one last used on this server.
@@ -677,10 +682,14 @@ final class AppModel {
         Task { await client.send(.markViewed(thread)) }
     }
 
-    /// Archive a thread (offering Undo for a few seconds), or bring one back.
+    /// Archive a thread (offering Undo for a few seconds; on screen, back to where it was opened
+    /// from), or bring one back.
     func archive(_ thread: String, _ on: Bool) {
         guard let client else { return }
-        if on { noteArchived([thread]) }
+        if on {
+            noteArchived([thread])
+            if path.last == thread { path.removeLast() }
+        }
         Task {
             if case .failure(let e) = await client.request(on ? .archive(thread) : .unarchive(thread)) {
                 if on { forgetArchived(thread) }
@@ -688,6 +697,18 @@ final class AppModel {
             }
         }
     }
+
+    /// Fold away the rows nested under a thread on Threads (the threads it handed work to), or
+    /// show them.
+    func toggleHandOffs(_ thread: String) { foldHandOffs(foldedHandOffs.symmetricDifference([thread])) }
+
+    private func foldHandOffs(_ now: Set<String>) {
+        guard let server, now != foldedHandOffs else { return }
+        foldedHandOffs = now
+        UserDefaults.standard.set(now.sorted(), forKey: Self.foldedKey(server))
+    }
+
+    private static func foldedKey(_ server: PairedServer) -> String { "foldedHandOffs.\(server.id)" }
 
     /// Give the thread a new title. It shows at once.
     func rename(_ thread: String, to title: String) {
