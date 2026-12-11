@@ -3,6 +3,14 @@
 //! `read_thread` reads another thread from the server's database. The hand-off tools
 //! (`agent`, `delegate`, `message`, `cancel`) and `ask` only make a request, which the engine
 //! carries out ([`super::Requested`], `crate::orchestrate`); each answers at once.
+//!
+//! The `vm_*` tools wake a VM that isn't running, once for a call (`Tools::on_vm`), for the
+//! thread's agent, an agent another one started in its VM, and a delegate alike: they all call
+//! these tools. It runs on the tool's own thread, so it builds a `Core` as the engine's actions
+//! do, from the boat client and the database `Tools` already holds, and goes through
+//! `Core::wake_for_agent`. A request for the engine to carry out ([`super::Requests`]) would
+//! need the call to wait on the engine's poll for an answer, and a second wake path would drift
+//! from the app's.
 
 use super::mcp::Session;
 use super::{Requested, Requests, ThreadVm};

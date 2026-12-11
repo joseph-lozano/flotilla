@@ -126,6 +126,8 @@ A VM that's idle stops on its own, so you pay for work, not waiting. Choose how 
 
 A VM never stops while its thread's turn runs, however long the turn: while one runs, or an agent one started works in the VM, Flotilla's server pushes the stop back every two minutes. The wait counts from the turn's end. If the server goes down mid-turn, the VM stops when its time is up after the last push.
 
+If a VM stops mid-turn all the same (boat.dev failing or recovering the machine, say), the agent doesn't have to do anything: the next command it runs wakes the VM once, as sending to a stopped thread does (`.agents/resume` runs, the idle stop is set again), and the command goes on. The result tells the agent the VM restarted: its files are as they were on disk, but whatever was running in it is gone, dev servers and builds included, and the agent starts them again. A VM that keeps stopping is woken at most three times in a turn, and each wake is one of boat.dev's VM starts, so it needs starts to spare (a few are kept back for your own); if it can't be woken, the agent is told why. A VM you stopped yourself with **Stop VM**, one in an archived thread (or one being archived or deleted), and an Expired one are never woken: the agent is told you stopped it, and stops there until you resume it.
+
 - Point at the dot by the thread's title for when it stops, or at its sidebar row for the minutes left.
 - Send to a stopped thread and its VM wakes, with your files where they were. If the repo has an `.agents/resume` script, it runs first.
 - **Stop VM** and **Resume VM** in the thread menu do it by hand.

@@ -14,6 +14,8 @@ The first is built into Claude Code. The other two are tools Flotilla gives ever
 
 An agent in the same VM costs no extra VM. A delegate is a VM like any thread: a start, and its time.
 
+Both work in their VM as any agent does, so if it stops under them mid-turn they get it back the same way: woken once, with a note that what was running in it is gone. A VM you stopped yourself, or in an archived thread, stays stopped for them too. See [Idle VMs](threads.md#idle-vms-stop-wake-and-keep-running).
+
 ## Ask for it
 
 Say what you want in your prompt; the agent does the rest. For example:

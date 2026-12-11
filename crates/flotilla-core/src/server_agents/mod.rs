@@ -27,6 +27,12 @@
 //!
 //! boat doesn't see these turns, so it doesn't keep the VM up for them: while one runs, the
 //! server renews its VM's auto-stop itself ([`auto_stop`]).
+//!
+//! A VM can still stop under a turn (boat failing or recovering the machine). A `vm_*` call that
+//! finds it not running wakes it once through the app's own path (`Core::wake_for_agent`, which
+//! `ensure_up` is) and goes on, and its result says the VM restarted; not for what the user
+//! meant (their Stop VM, an archive, a delete, an expired VM), and not past boat's limits
+//! (`tools::Tools::on_vm`).
 
 mod api;
 pub mod auto_stop;
