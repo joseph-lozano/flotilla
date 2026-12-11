@@ -263,10 +263,7 @@ impl Follow {
     /// last line without its newline counts too.
     fn absorb(&mut self, text: &str, flush: bool, look: &mut Look) {
         self.pending.push_str(text);
-        loop {
-            let Some(nl) = self.pending.find('\n') else {
-                break;
-            };
+        while let Some(nl) = self.pending.find('\n') {
             let line: String = self.pending.drain(..=nl).collect();
             self.line(&line, look);
         }
