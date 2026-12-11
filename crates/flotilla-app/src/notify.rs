@@ -16,7 +16,7 @@
 //! - **The badge** counts the sidebar's Unread threads, so it clears as they're read.
 //! - **Settings → Notifications**, kept in `client.json` (on unless switched off), covers both.
 
-use flotilla_proto::{Activity, Alert, AlertKind, ThreadSummary};
+use flotilla_proto::{Alert, AlertKind};
 use gpui_kit::{App, Global, SharedString, SystemNotification};
 use std::collections::VecDeque;
 
@@ -441,7 +441,7 @@ mod launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flotilla_proto::{Thread, ThreadState};
+    use flotilla_proto::{Activity, Thread, ThreadState, ThreadSummary};
 
     fn alert(kind: AlertKind, thread: Option<&str>, about: &str) -> Alert {
         Alert {
