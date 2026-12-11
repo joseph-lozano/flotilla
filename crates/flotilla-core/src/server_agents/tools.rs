@@ -1,8 +1,8 @@
 //! The `flotilla` MCP server's tools. The `vm_*` tools run in the thread's VM, from its repo
 //! folder, through boat's exec API (for now: a runner in the VM will take this over), and
 //! `read_thread` reads another thread from the server's database. The hand-off tools
-//! (`agent`, `delegate`, `message`, `cancel`) and `ask` only make a request, which the engine
-//! carries out ([`super::Requested`], `crate::orchestrate`); each answers at once.
+//! (`agent`, `delegate`, `message`, `cancel`), `new_thread` and `ask` only make a request, which
+//! the engine carries out ([`super::Requested`], `crate::orchestrate`); each answers at once.
 
 use super::mcp::Session;
 use super::{Requested, Requests, ThreadVm};
@@ -72,7 +72,8 @@ fn n(args: &Value, k: &str) -> Option<u64> {
     args.get(k).and_then(Value::as_u64)
 }
 
-/// The tools, as `tools/list` gives them: with the hand-off tools and `ask`, or without.
+/// The tools, as `tools/list` gives them: with the hand-off tools, `new_thread` and `ask`, or
+/// without.
 pub fn list(hand_offs: bool) -> Value {
     let mut tools = vm_tools();
     if hand_offs && let (Some(all), Value::Array(more)) = (tools.as_array_mut(), hand_off_tools()) {
@@ -103,6 +104,16 @@ fn hand_off_tools() -> Value {
          "inputSchema": start_schema()},
         {"name": "delegate", "description": "Start an agent in a VM of its own, with its own copy of the repo on its own branch: work that needs its own ports, database or checkout, or that runs long. It returns at once with the agent's id; its answer comes as a new message starting with [flotilla]. Ask it to commit and push its branch when you need its changes.",
          "inputSchema": start_schema()},
+        {"name": "new_thread", "description": "Start a thread of its own for the user, as if they'd started it from the app: its own row in their sidebar, its own VM and branch. It isn't a hand-off: it never reports back here, and message and cancel don't reach it. Use it only when the user asks for a separate or standalone thread they'll follow themselves; for work whose result you need, use delegate. It returns at once with the thread's id and title: tell the user, and read it later with read_thread.",
+         "inputSchema": {"type": "object", "properties": {
+            "prompt": {"type": "string", "description": "The thread's first prompt. Its agent sees only this, not this conversation, so make it stand alone."},
+            "project": {"type": "string", "description": "The project: owner/repo, or none for a blank VM. Default: this thread's."},
+            "agent": {"type": "string", "description": "The agent to run: claude-code (the only one on this server for now). Default: yours."},
+            "model": {"type": "string", "description": "Its model's id. Default: yours (for your agent), else that agent's default."},
+            "effort": {"type": "string", "description": "One of the model's efforts. Default: yours (on your model), else the model's."},
+            "machine_size": {"type": "string", "description": "small, medium, large or xl. Default: the project's, else medium."},
+            "title": {"type": "string", "description": "A short title. Default: one written from the prompt."}},
+          "required": ["prompt"]}},
         {"name": "message", "description": "Send an agent you started (with agent or delegate) a follow-up. Its answer comes as a new message starting with [flotilla].",
          "inputSchema": {"type": "object", "properties": {
             "to": {"type": "string", "description": "The agent's id, as agent or delegate gave it"},
@@ -190,6 +201,19 @@ impl Tools {
             "vm_grep" => self.grep(vm, args),
             "vm_glob" => self.glob(vm, args),
             "read_thread" => self.read_thread(args),
+            "new_thread" if session.hand_offs => match self.new_thread(vm, args) {
+                Ok((request, said)) => {
+                    self.requests.push(Requested {
+                        thread_id: vm.thread_id.clone(),
+                        request,
+                        turn: session.turn.clone(),
+                        call: call.map(str::to_string),
+                        at: crate::util::now_ms(),
+                    });
+                    ok(said)
+                }
+                Err(why) => fail(why),
+            },
             "agent" | "delegate" | "message" | "cancel" | "ask" if session.hand_offs => {
                 match request(name, args) {
                     Ok((request, said)) => {
@@ -441,6 +465,180 @@ impl Tools {
             Ok(r) if r.stdout.trim().is_empty() => ok("No files match"),
             Ok(r) => ok(clip(&r.stdout)),
         }
+    }
+
+    /// The request `new_thread` makes, its thread whole (agent, model, project and size picked
+    /// as `flotilla mcp`'s `start_thread` picks them), and what the tool answers; or why not, at
+    /// once, for the agent to put right.
+    fn new_thread(&self, vm: &ThreadVm, args: &Value) -> Result<(Request, String), String> {
+        use flotilla_model::new_thread as pick;
+        let named = |k: &str| s(args, k).map(str::trim).filter(|v| !v.is_empty());
+        let prompt = s(args, "prompt").unwrap_or("").trim().to_string();
+        if prompt.is_empty() {
+            return Err(
+                "prompt is required: the thread's first prompt, for an agent that sees only it"
+                    .into(),
+            );
+        }
+        let store =
+            crate::store::Store::open(&self.db).map_err(|e| format!("Couldn't start it: {e}"))?;
+        let me = store
+            .thread(&vm.thread_id)
+            .map_err(|e| format!("Couldn't start it: {e}"))?
+            .ok_or("Couldn't start it: this thread is gone")?;
+        let catalog = self.catalog(&store)?;
+        // The agent: yours, or one that runs on this server.
+        let agent = match named("agent") {
+            Some(a) if !super::supports(a) => {
+                return Err(format!(
+                    "{a} can't run on this server yet: only claude-code can (leave agent out for your own)"
+                ));
+            }
+            Some(a) => a.to_string(),
+            None => me.provider.clone(),
+        };
+        let offered = catalog
+            .provider(&agent)
+            .ok_or_else(|| format!("{agent} isn't available on this server"))?;
+        let models = || {
+            offered
+                .models
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // The model: the one named, else yours on your agent, else the agent's default.
+        let model = match named("model") {
+            Some(m) => pick::pick_model(&catalog, Some(&offered.key), m)
+                .map(|(_, m)| m.id.clone())
+                .ok_or_else(|| {
+                    format!(
+                        "No model {m:?} for {}: its models are {}",
+                        offered.key,
+                        models()
+                    )
+                })?,
+            None if offered.key == me.provider => me.model.clone(),
+            None => offered
+                .default_model
+                .clone()
+                .or_else(|| offered.models.first().map(|m| m.id.clone()))
+                .ok_or_else(|| format!("{} has no models", offered.key))?,
+        };
+        let yours = offered.key == me.provider && model == me.model;
+        let effort = match named("effort") {
+            Some(e) => {
+                let m = pick::pick_model(&catalog, Some(&offered.key), &model)
+                    .map(|(_, m)| m)
+                    .ok_or_else(|| {
+                        format!(
+                            "No model {model:?} for {}: its models are {}",
+                            offered.key,
+                            models()
+                        )
+                    })?;
+                pick::pick_effort(m, Some(e))?
+            }
+            None if yours => me.effort.clone(),
+            None => None,
+        };
+        // The project: this thread's, another, or none (a blank VM).
+        let project = match named("project") {
+            None => match &me.repo_project_id {
+                Some(id) => Some(store.project(id).ok().flatten().ok_or(
+                    "This thread's project was removed: name another for project, or none for a blank VM",
+                )?),
+                None => None,
+            },
+            Some(q) if ["none", "no project", "blank"].iter().any(|n| q.eq_ignore_ascii_case(n)) => None,
+            Some(q) => {
+                let projects = store.projects().map_err(|e| format!("Couldn't read the projects: {e}"))?;
+                let names: Vec<String> = projects.iter().map(|p| p.full_name()).collect();
+                let hint = if names.is_empty() {
+                    "this server has no projects (leave project out, or say none, for a blank VM)".to_string()
+                } else {
+                    format!("this server's are {}", names.join(", "))
+                };
+                Some(pick::pick_project(&projects, q, &hint)?.clone())
+            }
+        };
+        let environment = match (&project, &me.repo_project_id, &me.environment_name) {
+            (Some(p), _, _) => p.environment_name.clone(),
+            // A blank VM like this one's.
+            (None, None, Some(e)) => e.clone(),
+            (None, _, _) => store
+                .environments()
+                .ok()
+                .and_then(|es| es.into_iter().find(|e| e.is_default))
+                .map(|e| e.name)
+                .ok_or(
+                    "This server has no default boat environment for a thread with no project",
+                )?,
+        };
+        let machine_type = named("machine_size")
+            .map(pick::pick_machine_size)
+            .transpose()?
+            .map(str::to_string);
+        let title = named("title").map(crate::util::one_line);
+        let id = uuid::Uuid::new_v4().to_string();
+        let thread = crate::lifecycle::NewThread {
+            environment,
+            project_id: project.as_ref().map(|p| p.id.clone()),
+            provider: offered.key.clone(),
+            model,
+            effort,
+            fast: yours && me.fast,
+            title,
+            machine_type,
+            prompt,
+            attachments: Vec::new(),
+            wait_ready: false,
+            on_branch: None,
+            id: Some(id.clone()),
+            parent: None,
+            branch_tag: None,
+        };
+        let said = format!(
+            "Started thread {id} \"{}\" ({}, {} {}). It's a thread of its own, not a hand-off: it's in the user's sidebar, and it never reports back here. Tell the user you started it, by its title{}. Read it later with read_thread {id}. If its VM can't start (boat at its limits, say), its own row shows why, with Try again.",
+            crate::lifecycle::new_title(&thread),
+            project
+                .as_ref()
+                .map(|p| p.full_name())
+                .unwrap_or_else(|| "no project, a blank VM".into()),
+            thread.provider,
+            thread.model,
+            if thread.title.is_none() {
+                " (a short one written from the prompt replaces it soon)"
+            } else {
+                ""
+            },
+        );
+        Ok((
+            Request::NewThread {
+                id,
+                thread: Box::new(thread),
+            },
+            said,
+        ))
+    }
+
+    /// The models, as the server keeps them, else from boat: only the agents that run on it.
+    fn catalog(&self, store: &crate::store::Store) -> Result<crate::catalog::Catalog, String> {
+        let kept = store
+            .kv_get("catalog")
+            .ok()
+            .flatten()
+            .and_then(|c| serde_json::from_str::<Value>(&c).ok());
+        let raw = match kept {
+            Some(v) => v,
+            None => self
+                .boat
+                .provider_models()
+                .map_err(|e| format!("Couldn't read the models: {e}"))?,
+        };
+        crate::catalog::Catalog::from_value(&super::offered(&raw))
+            .map_err(|e| format!("Couldn't read the models: {e}"))
     }
 
     fn read_thread(&self, args: &Value) -> Output {

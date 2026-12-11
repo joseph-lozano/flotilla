@@ -16,6 +16,7 @@ pub mod lifecycle;
 pub mod limits;
 pub mod lineage;
 pub mod mentions;
+pub mod new_thread;
 pub mod normalize;
 pub mod orchestrate;
 pub mod schedule;

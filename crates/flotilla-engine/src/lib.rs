@@ -17,7 +17,7 @@ use flotilla_core::event::RawEvent;
 use flotilla_core::github::{
     BranchChoices, Gh, GhStatus, GitHub, RepoInfo, SetupScript, Suggestions,
 };
-use flotilla_core::lifecycle::{Core, NewThread, OnBranch, Sent, default_title};
+use flotilla_core::lifecycle::{Core, NewThread, OnBranch, Sent, default_title, new_title};
 use flotilla_core::store::{Activity, Store};
 use flotilla_core::summarize::{DEFAULT_MODEL, Summarizer};
 use std::collections::HashMap;
@@ -1379,6 +1379,7 @@ impl Poller {
         let start = match &request {
             Request::Delegate { .. } => Some(Start::Delegate),
             Request::Agent { .. } => Some(Start::Agent),
+            Request::NewThread { .. } => Some(Start::Thread),
             Request::Message { to, .. } if side_of(store, parent, to).is_some() => {
                 Some(Start::Agent)
             }
@@ -1444,6 +1445,9 @@ impl Poller {
                     } => {
                         orch::couldnt_start_text(&orch::child_title(title, task), id, &refused.why)
                     }
+                    Request::NewThread { id, thread } => {
+                        orch::couldnt_start_text(&new_title(thread), id, &refused.why)
+                    }
                     Request::Message { to, .. } | Request::Cancel { to, .. } => {
                         let (title, branch) = self.child_label(to);
                         orch::wake_text(
@@ -1489,6 +1493,24 @@ impl Poller {
                 title,
                 task,
             } => self.start_side(parent, &id, &agent, &model, &title, &task, batch),
+            Request::NewThread { id, thread } => {
+                let title = new_title(&thread);
+                let project = thread.project_id.clone();
+                match self.start_thread(&id, *thread) {
+                    Ok(t) => {
+                        let mut c = Changes::thread(&t).with_sidebar();
+                        if let Some(p) = &project {
+                            c.add_project(p);
+                        }
+                        added.merge(c);
+                        t
+                    }
+                    Err(e) => {
+                        self.tell(parent, orch::couldnt_start_text(&title, &id, &e));
+                        "failed".to_string()
+                    }
+                }
+            }
             Request::Message { to, text, .. } if side_of(store, parent, &to).is_some() => {
                 self.side_follow_up(parent, &to, &text, batch)
             }
@@ -1763,7 +1785,6 @@ impl Poller {
         agent: &str,
         model: &str,
     ) -> Result<(String, String), String> {
-        let core = self.core().ok_or("no database")?;
         let provider = if agent.is_empty() {
             parent.provider.clone()
         } else {
@@ -1778,16 +1799,7 @@ impl Poller {
         if provider == parent.provider {
             return Ok((provider, parent.model.clone()));
         }
-        let catalog = match core
-            .store
-            .kv_get("catalog")
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-        {
-            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string())?,
-            None => core.catalog().map_err(|e| e.to_string())?,
-        };
+        let catalog = self.catalog()?;
         let offered = catalog
             .provider(&provider)
             .ok_or_else(|| format!("{provider} isn't available"))?;
@@ -2098,15 +2110,6 @@ impl Poller {
             .thread(parent)
             .map_err(|e| e.to_string())?
             .ok_or("the delegating thread is gone")?;
-        let catalog = match store
-            .kv_get("catalog")
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-        {
-            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string())?,
-            None => core.catalog().map_err(|e| e.to_string())?,
-        };
         let (provider, model) = self.pick_agent(&p, agent, model)?;
         let Some(core) = self.core() else {
             return Err("no database".into());
@@ -2131,28 +2134,69 @@ impl Poller {
             branch_tag: None,
         };
         orch::set_awaiting(store, id, true).map_err(|e| e.to_string())?;
-        let (child, local) = match flotilla_core::lifecycle::begin_thread(store, &catalog, &req) {
-            Ok(x) => x,
-            Err(e) => {
-                let _ = orch::set_awaiting(store, id, false);
-                return Err(e.to_string());
-            }
-        };
         let title = orch::child_title(title, task);
         let asked = id.to_string();
-        let on_fail = tell_parent(parent, &child.id, move |why| {
-            orch::couldnt_start_text(&title, &asked, why)
+        let started = self.begin_and_launch(req, |child| {
+            Some(tell_parent(parent, child, move |why| {
+                orch::couldnt_start_text(&title, &asked, why)
+            }))
         });
+        if started.is_err()
+            && let Some(core) = self.core()
+        {
+            let _ = orch::set_awaiting(&core.store, id, false);
+        }
+        started
+    }
+
+    /// Start the thread a `new_thread` request asked for (`id`, its request's): a thread of its
+    /// own, as New thread starts one, with no parent. If its VM doesn't start (boat at its
+    /// limits, say), it shows why in its own row, with Try again, as one you started would; the
+    /// thread that asked isn't told. Returns its id.
+    fn start_thread(&mut self, id: &str, mut req: NewThread) -> Result<String, String> {
+        req.id = Some(id.to_string());
+        req.parent = None;
+        self.begin_and_launch(req, |_| None)
+    }
+
+    /// Write a new thread and start its VM, as `thread.new` does (`Host::new_thread`):
+    /// `begin_thread`, then `Action::Launch`. `on_fail` (given its id) says what to do if the
+    /// VM doesn't start. Returns its id.
+    fn begin_and_launch(
+        &mut self,
+        req: NewThread,
+        on_fail: impl FnOnce(&str) -> Option<OnFail>,
+    ) -> Result<String, String> {
+        let catalog = self.catalog()?;
+        let core = self.core().ok_or("no database")?;
+        let (thread, local) = flotilla_core::lifecycle::begin_thread(&core.store, &catalog, &req)
+            .map_err(|e| e.to_string())?;
+        let on_fail = on_fail(&thread.id);
         self.actions.spawn_with(
             Action::Launch {
-                thread: child.id.clone(),
+                thread: thread.id.clone(),
                 req: Box::new(req),
                 local,
             },
-            Some(on_fail),
+            on_fail,
             None,
         );
-        Ok(child.id)
+        Ok(thread.id)
+    }
+
+    /// The models, as last kept, else from boat.
+    fn catalog(&mut self) -> Result<Catalog, String> {
+        let core = self.core().ok_or("no database")?;
+        match core
+            .store
+            .kv_get("catalog")
+            .ok()
+            .flatten()
+            .and_then(|c| serde_json::from_str(&c).ok())
+        {
+            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string()),
+            None => core.catalog().map_err(|e| e.to_string()),
+        }
     }
 
     /// Once a child has answered what its parent asked (its turn for it over, however this
@@ -5873,6 +5917,72 @@ mod handing_off {
         let (title, id, _) = orch::parse_couldnt_start(&text).unwrap_or_else(|| panic!("{text}"));
         assert_eq!((title, id), ("Add tests", child.as_str()));
         assert!(orch::waiting_parents(&store, &orch::parents(&store)).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A thread an agent starts with `new_thread` is one of its own, as New thread starts it:
+    /// no parent, nobody waiting on it, a row of its own in the sidebar. When its VM doesn't
+    /// start (here, boat can't be reached), it shows why itself, and the thread that asked for
+    /// it isn't told.
+    #[test]
+    fn a_new_thread_is_its_own_and_tells_no_one() {
+        let (mut p, store, rx, dir) = poller("new-thread");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let id = "0b5c0f6e-0000-4000-8000-000000000007";
+        let new = NewThread {
+            environment: "base".into(),
+            project_id: None,
+            provider: "claude-code".into(),
+            model: "haiku".into(),
+            effort: None,
+            fast: false,
+            title: Some("Docs".into()),
+            machine_type: Some("large".into()),
+            prompt: "Write the docs".into(),
+            attachments: Vec::new(),
+            wait_ready: false,
+            on_branch: None,
+            id: Some(id.into()),
+            parent: None,
+            branch_tag: None,
+        };
+        p.core()
+            .unwrap()
+            .server_agents()
+            .request(flotilla_core::server_agents::Requested {
+                thread_id: "asker".into(),
+                request: orch::Request::NewThread {
+                    id: id.into(),
+                    thread: Box::new(new),
+                },
+                turn: "turn-1".into(),
+                call: Some("toolu_1".into()),
+                at: flotilla_core::util::now_ms(),
+            });
+        let added = p.orchestrate();
+        assert!(
+            added.threads.iter().any(|t| t == id) && added.sidebar,
+            "{added:?}"
+        );
+        let t = store.thread(id).unwrap().expect("no thread started");
+        assert_eq!(t.title, "Docs");
+        assert_eq!(orch::parent(&store, id), None);
+        assert!(!orch::parents(&store).contains_key(id));
+        assert_eq!(orch::awaiting(&store, id), None);
+        assert_eq!(
+            orch::handled(&store, "asker", id).unwrap().as_deref(),
+            Some(id)
+        );
+        launched(&rx, id);
+        p.send_held();
+        assert_eq!(sent_to_within(&rx, "asker", Duration::from_secs(1)), None);
+        assert!(orch::held(&store, "asker").is_empty());
+        assert!(
+            store.start_error(id).unwrap().is_some(),
+            "its own row says why"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

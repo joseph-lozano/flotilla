@@ -1,9 +1,10 @@
 //! Agents handing work to other agents, or asking you. An agent on the server asks through
-//! its tools (`crate::server_agents`: `agent`, `delegate`, `message`, `cancel`, `ask`), each
-//! made in one turn of one thread, and Flotilla carries the request out: `delegate` starts a
-//! child thread (a VM of its own, like New thread), `agent` another agent in the thread's VM
-//! (`crate::side`), `message` sends a child a prompt, `cancel` stops its turn, `ask` puts a
-//! question for you in the thread (`crate::asks`). When a child's turn that its parent asked
+//! its tools (`crate::server_agents`: `agent`, `delegate`, `message`, `cancel`, `new_thread`,
+//! `ask`), each made in one turn of one thread, and Flotilla carries the request out:
+//! `delegate` starts a child thread (a VM of its own, like New thread), `agent` another agent in
+//! the thread's VM (`crate::side`), `message` sends a child a prompt, `cancel` stops its turn,
+//! `new_thread` starts a thread of its own as New thread does (no child: not a hand-off), `ask`
+//! puts a question for you in the thread (`crate::asks`). When a child's turn that its parent asked
 //! for ends, Flotilla sends the parent the child's answer, waking it. What one thread, one
 //! turn and one tree of threads may start is bounded here.
 
@@ -204,6 +205,10 @@ pub enum Start {
     Agent,
     /// A follow-up for a delegated thread: `wakes` if its VM isn't up.
     Message { wakes: bool },
+    /// A thread of its own (`new_thread`): not under this one, so outside its tree's limits on
+    /// depth and VMs up, but counted toward the turn and the tree's hand-offs since the user
+    /// wrote, so a runaway agent can't start VMs without end.
+    Thread,
 }
 
 /// A request over a limit: why, for the agent; and whether to tell it (only the first in a
@@ -330,7 +335,7 @@ pub fn room(store: &Store, thread: &str, start: Start) -> std::result::Result<()
                 ));
             }
         }
-        Start::Message { wakes: false } => {}
+        Start::Message { wakes: false } | Start::Thread => {}
     }
     Ok(())
 }
@@ -763,6 +768,7 @@ mod tests {
             spends(Start::Delegate)
                 && spends(Start::Agent)
                 && spends(Start::Message { wakes: true })
+                && spends(Start::Thread)
                 && !spends(Start::Message { wakes: false })
         );
     }
@@ -830,6 +836,11 @@ mod tests {
             Ok(()),
             "an agent in its own VM starts no VM"
         );
+        assert_eq!(
+            room(&store, "c3", Start::Thread),
+            Ok(()),
+            "a thread of its own is no deeper"
+        );
         assert_eq!(room(&store, "c2", Start::Delegate), Ok(()));
         set_parent(&store, "p", "c3").unwrap();
         assert!(depth(&store, "p") > MAX_DEPTH);
@@ -880,6 +891,8 @@ mod tests {
         }
         let tree = room(&store, "c1", Start::Delegate).unwrap_err();
         assert!(tree.why.contains("from the user's thread"), "{tree:?}");
+        assert_eq!(room(&store, "c1", Start::Thread), Ok(()));
+        assert_eq!(room(&store, "p", Start::Thread), Ok(()));
         for i in 0..MAX_LIVE {
             let side = crate::side::Side {
                 id: format!("s{i}"),
