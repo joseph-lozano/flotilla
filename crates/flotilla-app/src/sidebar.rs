@@ -5,7 +5,7 @@
 //!
 //! The threads a thread handed work to are nested under its row, indented, joined to it by a
 //! guide line with a short branch to each; the chevron at the foot of its row folds them away
-//! (see `crate::listing`).
+//! (see `crate::listing`). Nested rows are shorter: the title line and the model line.
 
 use crate::app::FlotillaApp;
 use crate::assets::provider_logo;
@@ -1567,21 +1567,25 @@ fn row(
                         ),
                 )
                 // Up to two lines, always two lines' room, so a preview growing or shrinking moves
-                // no row; unread at full strength.
-                .child(
-                    div()
-                        .text_xs()
-                        .line_height(rems(PREVIEW_LINE))
-                        .h(rems(PREVIEW_LINE * 2.))
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .text_color(if unread {
-                            theme.foreground
-                        } else {
-                            theme.foreground.opacity(0.7)
-                        })
-                        .children(preview),
-                )
+                // no row; unread at full strength. A nested row has none: it's two lines, its
+                // title and its model, so a thread's hand-offs take little room under it (the
+                // hover card has the preview).
+                .when(r.depth == 0, |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .line_height(rems(PREVIEW_LINE))
+                            .h(rems(PREVIEW_LINE * 2.))
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .text_color(if unread {
+                                theme.foreground
+                            } else {
+                                theme.foreground.opacity(0.7)
+                            })
+                            .children(preview),
+                    )
+                })
                 .child(
                     h_flex()
                         .gap(px(5.))
