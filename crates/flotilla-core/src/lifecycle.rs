@@ -552,8 +552,10 @@ pub fn retry_request(store: &Store, thread_id: &str) -> Result<(NewThread, Strin
     Ok((req, first.id))
 }
 
-/// After a turn ends: push the auto-stop deadline to now + the idle TTL. boat only extends it
-/// on its own if the deadline arrives *while* a prompt runs.
+/// After a turn ends: push the auto-stop deadline to now + the idle TTL, and set back an
+/// auto-stop the agent changed during the turn (`boat extend`). boat never extends it on its
+/// own for a turn on the server, which it doesn't see: while one runs, the server renews it
+/// (`server_agents::auto_stop`).
 pub fn after_turn(boat: &BoatClient, store: &Store, thread_id: &str) -> Result<()> {
     let Some(t) = store.thread(thread_id)? else {
         return Ok(());

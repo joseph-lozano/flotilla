@@ -17,6 +17,8 @@ struct Account {
     vms: Vec<Value>,
     made: Vec<Value>,
     deleted: Vec<String>,
+    /// Each VM whose auto-stop was set, and to what (`ttlSeconds`).
+    patched: Vec<(String, Value)>,
     /// Run as a list is answered, once: what happens while a sync reads it.
     on_list: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -177,6 +179,21 @@ fn answer(acc: &Mutex<Account>, line: &str, key: &str, body: &str) -> (&'static 
             acc.vms.retain(|vm| vm["id"] != id.as_str());
             acc.deleted.push(id);
             ("200 OK", json!({"ok": true}))
+        }
+        ("PATCH", p) => {
+            let id = p.trim_start_matches("/sandboxes/").to_string();
+            let req: Value = serde_json::from_str(body).unwrap_or_default();
+            let Some(vm) = acc.vms.iter_mut().find(|vm| vm["id"] == id.as_str()) else {
+                return not_found;
+            };
+            if let Some(ttl) = req.get("ttlSeconds") {
+                vm["ttlSeconds"] = ttl.clone();
+            }
+            let vm = vm.clone();
+            if let Some(ttl) = req.get("ttlSeconds") {
+                acc.patched.push((id, ttl.clone()));
+            }
+            ("200 OK", json!({"sandbox": vm}))
         }
         ("GET", p) if p.ends_with("/conversations") => ("200 OK", json!({"conversations": []})),
         ("GET", p) => match acc
@@ -558,4 +575,57 @@ fn a_rebuild_brings_each_threads_history_back_from_the_agents_folder() {
     );
     assert!(bak.exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A thread's VM whose auto-stop isn't the thread's (its agent ran `boat extend --hours 2`):
+/// the sync sets it back only once nothing runs in it. While a turn runs, or an agent another
+/// one started is at work in the VM, the server renews it and the turn's end sets it.
+#[test]
+fn the_sync_leaves_the_auto_stop_alone_while_a_turn_runs() {
+    let up = |id: &str, thread: &str| {
+        let mut vm = thread_vm(id, thread, Some("srv_box"), BOX_KEY);
+        vm["state"] = json!("idle");
+        vm["ttlSeconds"] = json!(7200);
+        vm
+    };
+    let (base, account) = boat(vec![
+        up("bx_turn", "t-turn"),
+        up("bx_side", "t-side"),
+        up("bx_idle", "t-idle"),
+    ]);
+    let mut server = core(&base, "srv_box", BOX_KEY);
+    let store = &server.store;
+    for (t, vm, state) in [
+        ("t-turn", "bx_turn", ThreadState::Running),
+        ("t-side", "bx_side", ThreadState::Idle),
+        ("t-idle", "bx_idle", ThreadState::Idle),
+    ] {
+        store
+            .insert_thread(&Thread {
+                state,
+                ..thread(t, Some(vm))
+            })
+            .unwrap();
+    }
+    store
+        .insert_turn("t-turn", "server-c1.p1", "running")
+        .unwrap();
+    flotilla_core::side::save(
+        store,
+        "t-side",
+        &serde_json::from_value(
+            json!({"id": "r1", "title": "Look", "provider": "claude-code",
+            "model": "haiku", "task": "look", "batch": "server-c2.p1", "status": "running",
+            "started_ms": 1}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    server.full_sync().unwrap();
+    assert_eq!(
+        account.lock().unwrap().patched,
+        [("bx_idle".to_string(), json!(600))],
+        "only the VM nothing runs in gets the idle stop back"
+    );
 }

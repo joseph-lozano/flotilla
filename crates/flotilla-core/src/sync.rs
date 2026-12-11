@@ -468,6 +468,11 @@ pub fn full_sync(
     report.sandboxes = sandboxes.len();
     report.others = owner.others(&others);
     let mut listed = HashSet::new();
+    // Threads with agents another one started still at work in their VM (`crate::side`).
+    let at_work: HashSet<String> = crate::side::running(store)
+        .into_iter()
+        .map(|(thread, _)| thread)
+        .collect();
     for sb in &sandboxes {
         listed.insert(sb.id.clone());
         let Some(thread_id) = sb.label("flotilla.thread") else {
@@ -481,8 +486,13 @@ pub fn full_sync(
                 crate::lifecycle::seen_vm(store, &t.id, sb, t.state);
                 // The auto-stop as the thread has it: a Keep running change or a start's setup
                 // stop that a quit cut short never got to boat. Only on a VM that's up (a resume
-                // sets it anyway) and not while it's starting (setup has its own).
+                // sets it anyway), not while it's starting (setup has its own), and not while a
+                // turn, or an agent another one started, runs in it: the server renews it then
+                // (`server_agents::auto_stop`), and the end of the turn sets it (`after_turn`),
+                // so an agent's own `boat extend` holds until then.
                 if matches!(t.state, ThreadState::Idle | ThreadState::Running)
+                    && !active
+                    && !at_work.contains(&t.id)
                     && store.start_stages(&t.id)?.is_none()
                 {
                     let want = crate::lifecycle::idle_ttl(store, &t);
