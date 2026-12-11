@@ -79,9 +79,6 @@ pub fn idle_ttl(store: &Store, thread: &Thread) -> Ttl {
         .as_deref()
         .is_some_and(|sb| crate::thread_setup::running(store, &thread.id, sb))
     {
-        // Its setup went on past the first prompt: the VM stays up for it whether or not a
-        // turn runs, as it does while a start waits for setup. Back to the idle stop once it
-        // ends (`reset_ttl`).
         Ttl::Seconds(crate::setup::RUN_TTL_SECONDS)
     } else {
         Ttl::Seconds(idle_minutes(store) * 60)
@@ -203,6 +200,17 @@ fn unique_branch(base: &str, prefix: &str, taken: &[String]) -> String {
 
 pub use flotilla_proto::{NewThread, OnBranch, Sent, StartStages};
 
+/// The title a new thread starts with, before any summary: its own, else the start of its
+/// prompt; no longer than a VM's name may be.
+pub fn new_title(req: &NewThread) -> String {
+    truncate_chars(
+        &req.title
+            .clone()
+            .unwrap_or_else(|| default_title(&req.prompt)),
+        title_max(),
+    )
+}
+
 /// The local half of starting a thread: check the settings against `catalog` and the
 /// environment (or project) against those already known, then write the thread (still
 /// `creating`, no VM yet) and its first prompt as a placeholder. No network, so the app can
@@ -238,7 +246,6 @@ pub fn begin_thread(
         .environment(&env_name)?
         .ok_or_else(|| Error::NotFound(format!("no boat environment named {env_name:?}")))?;
     let branch = match (&project, &req.on_branch) {
-        // As is: it's on GitHub already, maybe in another thread too.
         (Some(_), Some(b)) => Some(b.name.clone()),
         (Some(p), None) => Some(branch_name(
             &req.prompt,
@@ -258,12 +265,7 @@ pub fn begin_thread(
         Some(Err(_)) => return Err(Error::Invalid("a thread id must be a UUID".into())),
         None => uuid::Uuid::new_v4().to_string(),
     };
-    let title = truncate_chars(
-        &req.title
-            .clone()
-            .unwrap_or_else(|| default_title(&req.prompt)),
-        title_max(),
-    );
+    let title = new_title(req);
     let now = now_iso();
     let thread = Thread {
         id: id.clone(),
@@ -288,8 +290,6 @@ pub fn begin_thread(
         base_sha: project.and_then(|p| p.template_sha),
     };
     store.insert_thread(&thread)?;
-    // Threads started at once (one prompt on several models) may have read the same names:
-    // claim it again with the write lock held, so each keeps its own.
     let mut thread = thread;
     if let (Some(p), None, Some(_)) = (&thread.repo_project_id, &req.on_branch, &thread.branch) {
         let base = branch_base(
@@ -362,8 +362,6 @@ pub fn seen_vm(store: &Store, thread_id: &str, sb: &crate::boat::Sandbox, state:
         .and_then(|r| r.split_once(' '))
         .map(|(u, s)| (u.to_string(), s.to_string()));
     let later = |now: &str, then: &str| !now.is_empty() && now > then;
-    // Up, having stopped since the user asked (a later stop than boat had then): started
-    // again, without Flotilla seeing it stopped.
     if let Some(before) = mark.strip_prefix("stopping ")
         && matches!(
             state,
@@ -375,14 +373,12 @@ pub fn seen_vm(store: &Store, thread_id: &str, sb: &crate::boat::Sandbox, state:
         return;
     }
     match (state, &seen) {
-        // Its stop is through (or a later one is).
         (ThreadState::Stopped, None) => {
             let _ = store.kv_set(&key, &format!("stopped {updated} {stopped}"));
         }
         (ThreadState::Stopped, Some((u, s))) if later(&updated, u) || later(&stopped, s) => {
             let _ = store.kv_set(&key, &format!("stopped {updated} {stopped}"));
         }
-        // Up, as boat had it after the stop: started again somewhere else.
         (ThreadState::Idle | ThreadState::Running | ThreadState::Starting, Some((u, s)))
             if later(&updated, u) || (!stopped.is_empty() && stopped >= *s && !s.is_empty()) =>
         {
@@ -572,7 +568,6 @@ pub fn retry_request(store: &Store, thread_id: &str) -> Result<(NewThread, Strin
         wait_ready: false,
         id: None,
         parent: None,
-        // Its branch is named already.
         branch_tag: None,
         on_branch: match (
             &t.branch,
@@ -821,14 +816,10 @@ impl Core {
         self.live.get(thread_id)
     }
 
-    // ---- reads that refresh caches ----
-
     /// The model catalog: fetched fresh when possible, else the last good copy from `kv`.
     pub fn catalog(&self) -> Result<Catalog> {
         match self.boat.provider_models() {
             Ok(v) => {
-                // Only the agents that run on the server, so every reader of the kept copy
-                // offers only those.
                 let v = crate::server_agents::offered(&v);
                 let c = Catalog::from_value(&v).map_err(Error::Invalid)?;
                 self.store.kv_set("catalog", &v.to_string())?;
@@ -923,8 +914,6 @@ impl Core {
         let sb = self
             .boat
             .get_sandbox(&Self::sandbox_id(&self.thread(thread_id)?)?)?;
-        // Read the row only now: another thread may have saved to it during the request
-        // (the first prompt's conversation id, a rename).
         let mut t = self.thread(thread_id)?;
         let active = !self.store.unsettled_turns(thread_id)?.is_empty();
         sync::apply_sandbox(&mut t, &sb, active);
@@ -967,7 +956,6 @@ impl Core {
             if matches!(sb.state.as_str(), "error" | "cancelled") {
                 return Err(Error::Invalid(format!("The VM is {}", sb.state)));
             }
-            // The user stopped it meanwhile: it won't come up by itself.
             if matches!(sb.state.as_str(), "archiving" | "archived")
                 && stopped_by_user(&self.store, thread_id)
             {
@@ -995,8 +983,6 @@ impl Core {
         if t.state == ThreadState::Expired {
             return Err(Error::Expired(thread_id.to_string()));
         }
-        // A scheduled prompt starts a stopped VM only through the gate, held until boat has
-        // resumed it (and counted the start).
         let may_start = || match &self.scheduled {
             Some(gate) => gate
                 .take(|| self.boat.limits().ok())
@@ -1004,9 +990,6 @@ impl Core {
                 .ok_or_else(|| Error::Invalid(NO_STARTS.into())),
             None => Ok(None),
         };
-        // The user's (a scheduled prompt too) starts it, and ends their stop once it's started;
-        // a message they didn't send is checked again first, and leaves their stop theirs. A
-        // thread's first prompt doesn't undo a stop either: the user stopped it as it started.
         let start = || {
             if unasked {
                 may_go(&self.store, thread_id)?;
@@ -1020,9 +1003,6 @@ impl Core {
             if unasked && let Some(waking) = &self.waking {
                 waking(&self.store)?;
             }
-            // An agent's tool call: asked again just before the start (the user may have
-            // stopped or archived it meanwhile), whoever has a say in how often (`waking`), and
-            // only with starts to spare, as a scheduled prompt's.
             if by == By::Agent {
                 if let Some(why) = agent_wake_refused(&self.store, thread_id, &sb.id) {
                     return Err(Error::NotNow(why));
@@ -1111,8 +1091,6 @@ impl Core {
         }
     }
 
-    // ---- lifecycle ----
-
     pub fn new_thread(&mut self, req: &NewThread) -> Result<Thread> {
         let catalog = self.catalog()?;
         if self.store.environment(&req.environment)?.is_none() {
@@ -1151,7 +1129,6 @@ impl Core {
             ));
             return Err(self.start_failed(thread_id, e));
         }
-        // A scheduled thread's VM: through the gate, held until boat has made it.
         let ticket = match self.scheduled.clone() {
             Some(gate) => match gate.take(|| self.limits().ok()) {
                 Some(t) => Some(t),
@@ -1170,7 +1147,6 @@ impl Core {
             ("flotilla.provider".to_string(), t.provider.clone()),
             ("flotilla.model".to_string(), t.model.clone()),
         ];
-        // Whose it is, so another Flotilla on this boat account leaves it alone.
         match crate::owner::Owner::load(&self.store) {
             Ok(owner) => labels.extend(owner.labels()),
             Err(e) => return Err(self.start_failed(thread_id, e)),
@@ -1194,7 +1170,6 @@ impl Core {
             },
             None => None,
         };
-        // A new branch is named before the VM starts: its name goes in the VM's labels.
         let t = match &project {
             Some(p) if req.on_branch.is_none() => {
                 self.name_branch(t, p, &req.prompt, req.branch_tag.as_deref())?
@@ -1206,8 +1181,6 @@ impl Core {
             labels.push(("flotilla.branch".to_string(), branch.clone()));
         }
 
-        // Archived as it started: no VM. (An archive's own action takes its turn after this
-        // one, and stops a VM made meanwhile.)
         let turns = self.turns.clone();
         let turn = turns
             .as_ref()
@@ -1242,17 +1215,13 @@ impl Core {
                     labels: &labels,
                     machine_type: req.machine_type.as_deref(),
                 };
-                // The thread id doubles as the Idempotency-Key, so a retry after a lost
-                // response gets the same sandbox.
                 match self.boat.create_sandbox(&create, thread_id) {
                     Ok(sb) => (sb, false),
                     Err(e) => return Err(self.start_failed(thread_id, e)),
                 }
             }
         };
-        // Made: boat counts the start now.
         drop(ticket);
-        // Re-read: the thread was listed while boat created the VM, so it may have changed.
         let mut thread = self.thread(thread_id)?;
         thread.sandbox_id = Some(sb.id.clone());
         thread.state = sync::state_from_sandbox(&sb, false);
@@ -1260,8 +1229,6 @@ impl Core {
         if project.is_some() && fresh {
             self.store.kv_set(&fresh_vm_key(thread_id), "1")?;
         }
-        // Or while boat made it: the archive stops the VM, once this turn is over. From now
-        // on, the first prompt (which never brings the thread back) isn't sent.
         if self.store.is_archived(thread_id)? {
             return Err(self.archived_as_it_started(thread_id));
         }
@@ -1276,14 +1243,10 @@ impl Core {
             if project.is_none() && req.wait_ready {
                 self.wait_up(thread_id, READY_TIMEOUT)?;
             }
-            // Without the wait, prompt straight away; a refusal still falls back to waiting.
             self.prompt_with(thread_id, &req.prompt, &req.attachments, local, By::Start)
         })();
-        // Only now can anything else be sent.
         let _ = self.store.set_start_stages(thread_id, None);
         if let Err(e) = sent {
-            // The VM exists, so the thread stays, its first prompt kept unsent with why (boat
-            // refused it: a model the account has no key for, say), for Try again.
             if local.is_some() {
                 self.store
                     .set_start_error(thread_id, Some(&first_prompt_refused(&e)))?;
@@ -1315,8 +1278,6 @@ impl Core {
         let Some(slug) = answer.ok().as_deref().and_then(model_branch) else {
             return Ok(t);
         };
-        // Other threads' branches, not this one's first-words name, read and written with the
-        // write lock held: siblings started from the same prompt are named at the same moment.
         let base = format!("{}{}", branch_prefix(&self.store), tagged(slug, tag));
         let name = self
             .store
@@ -1365,7 +1326,6 @@ impl Core {
         waking: Waking,
     ) -> bool {
         use crate::agents::{ArchivePlan, archive_plan};
-        // As boat has it now: the VM may have stopped on its own since the last look.
         let Ok(t) = self
             .refresh(thread_id)
             .map(|(t, _)| t)
@@ -1424,9 +1384,6 @@ impl Core {
     /// start stages stay (nothing else can be sent) until the first prompt is in. A setup
     /// still running is followed to its end in the background from here.
     fn prepared(&mut self, thread_id: &str, p: &Project) -> Result<()> {
-        // No prompt runs during setup, so nothing pushes the VM's auto-stop back: give it the
-        // setup runs' long one meanwhile, then the thread's idle stop again (once setup ends,
-        // if the first prompt doesn't wait for it).
         let t = self.thread(thread_id)?;
         let sb = Self::sandbox_id(&t)?;
         let _ = self
@@ -1524,7 +1481,6 @@ impl Core {
     ) -> Result<(Sandbox, bool)> {
         let branch = t.branch.clone().unwrap_or_default();
         self.stage(thread_id, &format!("Start a VM on branch {branch}"));
-        // Setup's auto-stop until `prepared` is done (in case the VM isn't up for its PATCH).
         let ttl = Ttl::Seconds(crate::setup::RUN_TTL_SECONDS);
         if let Some(template) = &p.template_sandbox_id {
             match self
@@ -1532,7 +1488,6 @@ impl Core {
                 .fork_sandbox(template, labels, ttl, machine_type, thread_id)
             {
                 Ok(sb) => {
-                    // A fork can't be named when it's made.
                     let _ = self.boat.update_sandbox(
                         &sb.id,
                         Ttl::Omit,
@@ -1543,8 +1498,6 @@ impl Core {
                     }
                     return Ok((sb, false));
                 }
-                // Deleted, or its disk is gone: start from a fresh clone instead, and forget
-                // it so the project's next check sets it up again.
                 Err(e) if e.is("snapshot_data_expired") || e.status() == Some(404) => {
                     let _ = self.store.forget_template(&p.id, template);
                 }
@@ -1604,8 +1557,6 @@ impl Core {
              echo \"$head $has\"",
             s = sh_quote(crate::agents::SETUP)
         );
-        // Right after a fork boat may still be filling in the disk: the repo folder can look
-        // empty and root-owned for a moment, and git refuses it. Try again for a while.
         let started = Instant::now();
         let mut pause = Duration::from_secs(1);
         let res = loop {
@@ -1646,7 +1597,6 @@ impl Core {
         if !head.is_empty() {
             self.store.set_thread_base(thread_id, head)?;
         }
-        // The project's own scripts, then the repo's `.agents/setup`, as in a setup run.
         let mut to_run: Vec<crate::thread_setup::Script> = self
             .store
             .scripts(&p.id)?
@@ -1671,7 +1621,6 @@ impl Core {
             });
         }
         crate::setup::set_thread_setup_failure(&self.store, thread_id, None)?;
-        // An earlier start's row (Try again) goes: its follower, if one is left, stops.
         crate::agents::save(&self.store, crate::agents::Hook::Setup, thread_id, None)?;
         let waited = crate::thread_setup::run(
             &self.boat,
@@ -1689,7 +1638,6 @@ impl Core {
                 None
             }
             crate::thread_setup::Waited::Running(follow) => {
-                // Not done, so not ticked off: the thread's row shows it from here.
                 crate::thread_setup::going_on(&self.store, thread_id, &follow)?;
                 self.stage_failed(thread_id);
                 Some(follow)
@@ -1787,7 +1735,6 @@ impl Core {
                 .collect();
             let cut_short = self.store.start_stages(&t.id)?.is_some();
             if t.sandbox_id.is_none() {
-                // No VM, so boat has nothing of it: the start failed before it got that far.
                 if t.state == ThreadState::Creating || cut_short {
                     self.store.set_start_stages(&t.id, None)?;
                     self.store.set_thread_state(&t.id, ThreadState::Error)?;
@@ -1816,8 +1763,6 @@ impl Core {
                 self.store
                     .record_sent_prompt(&t.id, Some(&local), &key, &s.kind, &s.text)?;
             }
-            // Boat has the first prompt once any prompt is recorded under boat's id, or boat's
-            // history has one (a thread imported from boat has no records of what it sent).
             let first_got = self
                 .store
                 .sent_prompts(&t.id)?
@@ -1834,8 +1779,6 @@ impl Core {
                     out.failed_starts.push(t.id.clone());
                 }
             }
-            // What boat never got stays, marked: except a failed start's first prompt, which
-            // Try again sends.
             let mut marked = false;
             for s in self
                 .store
@@ -1844,8 +1787,6 @@ impl Core {
                 .filter(|s| s.id.starts_with(LOCAL_PREFIX) && s.sent_at.as_str() < started)
             {
                 let first_of_failed_start = !first_got && s.kind == "prompt";
-                // An answer to the agent's question that never went: it goes, with its
-                // message, and the question waits again.
                 let answer = !first_of_failed_start
                     && crate::asks::answers(&self.store, &t.id)
                         .values()
@@ -1869,9 +1810,6 @@ impl Core {
     /// Start again a thread whose start failed before it had a VM (see `retry_request`).
     pub fn retry_thread(&mut self, thread_id: &str) -> Result<Thread> {
         let t = self.thread(thread_id)?;
-        // Try again brings the thread back from the archive as it's asked (the host's), so an
-        // archive after it stays: archived, it isn't sent.
-        // It has its VM but the repo wasn't prepared: prepare it, then send the first prompt.
         if t.sandbox_id.is_some()
             && let Some(pid) = &t.repo_project_id
         {
@@ -1885,7 +1823,6 @@ impl Core {
                 .into_iter()
                 .find(|s| s.kind == "prompt")
                 .ok_or_else(|| Error::Invalid("this thread has no prompt to send".into()))?;
-            // Its VM stopped since (archived as it started, or idle): started again first.
             let up = {
                 let turns = self.turns.clone();
                 let _turn = turns
@@ -1909,14 +1846,12 @@ impl Core {
             );
             self.store.set_start_stages(thread_id, None)?;
             if let Err(e) = sent {
-                // Back to Try again, the prompt still unsent.
                 self.store
                     .set_start_error(thread_id, Some(&first_prompt_refused(&e)))?;
                 return Err(self.unless_archived(thread_id, e));
             }
             return self.thread(thread_id);
         }
-        // It has its VM and boat refused the first prompt: send it again (no new VM).
         if t.sandbox_id.is_some() {
             let first = self
                 .store
@@ -1977,8 +1912,6 @@ impl Core {
         local: Option<&str>,
         unasked: bool,
     ) -> Result<Sent> {
-        // A project thread still preparing its repo (or that failed to): its first prompt
-        // goes first, from the start (or Try again).
         let starting = self.store.start_stages(thread_id)?.is_some()
             || self.store.start_error(thread_id)?.is_some();
         let result = if starting {
@@ -1989,7 +1922,6 @@ impl Core {
             self.prompt_with(thread_id, text, files, local, By::of(unasked))
                 .map(Sent::Prompt)
         } else if !files.is_empty() {
-            // A steer can't carry files.
             Err(Error::Invalid(
                 "Files can go once the agent has finished".into(),
             ))
@@ -1999,7 +1931,6 @@ impl Core {
         if result.is_err()
             && let Some(local) = local
         {
-            // With any answer it took: that question waits again.
             crate::asks::drop_with_message(&self.store, thread_id, local)?;
             self.store.rebuild_messages(thread_id)?;
         }
@@ -2046,8 +1977,6 @@ impl Core {
         github: Option<&crate::github::GitHub>,
         waking: Waking,
     ) -> Result<()> {
-        // Its links are due now first, in their own records (which a rebuild carries, as it
-        // doesn't the archive): cut off anywhere after this, they still end.
         crate::public::closing(&self.store, thread_id, crate::util::now_ms())?;
         self.store.set_archived(thread_id, true)?;
         self.put_away(thread_id, github, waking)
@@ -2078,7 +2007,6 @@ impl Core {
     ) -> Result<()> {
         self.archive_hook(thread_id, github, waking);
         let t = self.thread(thread_id)?;
-        // Nothing of an archived thread stays public.
         crate::public::end_all(&self.boat, &self.store, &t);
         if t.sandbox_id.is_some()
             && matches!(
@@ -2118,7 +2046,6 @@ impl Core {
             return Err(Error::Expired(thread_id.to_string()));
         }
         let unasked = by == By::Unasked;
-        // A first prompt wakes the VM and goes in its thread's turn (`turns`).
         let turns = self.turns.clone().filter(|_| by == By::Start);
         let _turn = turns
             .as_ref()
@@ -2130,15 +2057,10 @@ impl Core {
                 Ok(())
             }
         };
-        // Before waking the VM: a file whose copy has expired fails the send here.
         let attachments = crate::attach::load(files, &crate::blobs::Blobs::of(&self.store))?;
         may(&self.store)?;
-        // A scheduled prompt never brings an archived thread back (archived since it was due),
-        // nor does a thread's first (archived as it started): it's asked again before each step
-        // that could wake the VM or send, and never written.
         let scheduled = self.scheduled.is_some();
         let keeps_archive = scheduled || by == By::Start;
-        // Nor does a thread's first undo the user's Stop (pressed as it started).
         let put_away = |store: &Store| {
             if keeps_archive && store.is_archived(thread_id)? {
                 Err(Error::Invalid(SCHEDULED_ARCHIVED.into()))
@@ -2149,19 +2071,14 @@ impl Core {
             }
         };
         put_away(&self.store)?;
-        // The user's message brings the thread back from the archive (one they scheduled
-        // doesn't); no one else's does. Their stop ends once the VM is started, or the message
-        // in (below): one that fails leaves it.
         if !unasked && !keeps_archive {
             self.store.set_archived(thread_id, false)?;
         }
-        // The agent works in the VM through its tools: the VM must be up.
         let mut t = self.ensure_up(thread_id, by)?;
         let sandbox_id = Self::sandbox_id(&t)?;
         let server = self.server_agents();
         let vm = self.thread_vm(&t, &sandbox_id);
         may(&self.store)?;
-        // OpenCode drops a prompt that starts with an unknown /name: keep that one plain text.
         let known: Vec<String> = crate::mentions::stored(&self.store, thread_id)
             .map(|m| {
                 m.entries
@@ -2179,7 +2096,6 @@ impl Core {
                 model: &t.model,
                 reasoning_effort: t.effort.as_deref(),
                 fast: t.fast,
-                // With no conversation yet (e.g. the first prompt failed), start one.
                 conversation_id: conv,
                 prompt: text,
                 attachments: &attachments,
@@ -2187,14 +2103,12 @@ impl Core {
             server.prompt(vm.clone(), &req)
         };
         put_away(&self.store)?;
-        // A turn started while the VM woke (a thread made for this prompt has none): it waits.
         if scheduled && !self.store.unsettled_turns(thread_id)?.is_empty() {
             return Err(Error::Invalid(SCHEDULED_BUSY.into()));
         }
         let here = self.conversation_here(&t);
         let resp = match send(here.as_deref()) {
             Err(e) if e.is("sandbox_not_promptable") || e.is("sandbox_not_ready") => {
-                // It may be stopping because the user stopped (or archived) it just now.
                 may(&self.store)?;
                 put_away(&self.store)?;
                 self.ensure_up(thread_id, by)?;
@@ -2225,8 +2139,6 @@ impl Core {
         self.store.rebuild_messages(thread_id)?;
         if by == By::User {
             self.store.kv_delete(&stopped_by_user_key(thread_id))?;
-            // Theirs reached the agent (one they scheduled too, at most once a day): the tree
-            // may hand off as many again. One that didn't go doesn't.
             let _ = crate::orchestrate::user_wrote(&self.store, thread_id);
         }
         Ok(resp.prompt_id)
@@ -2284,7 +2196,6 @@ impl Core {
     /// The stop button: interrupt this thread's conversation only.
     pub fn interrupt(&mut self, thread_id: &str) -> Result<()> {
         let t = self.thread(thread_id)?;
-        // One left on boat runs nothing now.
         let Some(conv) = self.conversation_here(&t) else {
             return Ok(());
         };
@@ -2295,10 +2206,6 @@ impl Core {
     /// Stop the VM. History stays readable.
     pub fn stop(&mut self, thread_id: &str, wait: bool) -> Result<Thread> {
         let mut t = self.thread(thread_id)?;
-        // Marked first, so a message of Flotilla's own about to go sees it; a stop that didn't
-        // go through leaves the mark as it was (an earlier Stop's stays). With when boat last
-        // had it stopped before this, so a reading with a later stop and the VM up again
-        // (started from boat's CLI while Flotilla wasn't looking) ends it.
         let key = stopped_by_user_key(thread_id);
         let earlier = self.store.kv_get(&key)?;
         let before = self
@@ -2356,7 +2263,6 @@ impl Core {
         let resumed = self
             .boat
             .resume_sandbox(&Self::sandbox_id(&t)?, idle_ttl(&self.store, &t));
-        // Resumed (or refused): boat has counted it.
         drop(ticket);
         match resumed {
             Ok(()) => {}
@@ -2364,8 +2270,6 @@ impl Core {
             Err(e) => return Err(e.into()),
         }
         let t = self.wait_up(thread_id, READY_TIMEOUT)?;
-        // Before anything is sent to it: links that ended while it was stopped go private, the
-        // rest are public again.
         crate::public::on_wake(&self.boat, &self.store, &t, crate::util::now_ms());
         Ok(t)
     }
@@ -2376,7 +2280,6 @@ impl Core {
         if title.is_empty() {
             return Err(Error::Invalid("the title is empty".into()));
         }
-        // A name-only PATCH leaves the auto-stop deadline alone.
         self.boat.update_sandbox(
             &Self::sandbox_id(&t)?,
             Ttl::Omit,
@@ -2399,7 +2302,6 @@ impl Core {
                 idle_ttl(&self.store, &t),
                 None,
             )?;
-            // `null` with Keep running: no deadline any more.
             self.store
                 .set_archive_after(thread_id, sb.archive_after.as_deref())?;
             t.archive_after = sb.archive_after;
@@ -2429,8 +2331,6 @@ impl Core {
         port: u16,
         for_: flotilla_proto::PublicFor,
     ) -> Result<String> {
-        // Yours, and deliberate: it brings the thread back from the archive, as a message of
-        // yours does (an archived thread keeps nothing public).
         self.store.set_archived(thread_id, false)?;
         let t = self.ensure_up(thread_id, By::User)?;
         crate::public::make_public(
@@ -2459,7 +2359,6 @@ impl Core {
         thread_id: &str,
         github: Option<&crate::github::GitHub>,
     ) -> Result<()> {
-        // Marked first: its agent's tool calls don't wake the VM that's about to be deleted.
         let key = deleting_key(thread_id);
         let earlier = self.store.kv_get(&key)?;
         self.store.kv_set(&key, "1")?;
@@ -2485,7 +2384,6 @@ impl Core {
                 Ok(vm) => crate::owner::Owner::load(&self.store)?
                     .mine(&vm)
                     .then_some(sb),
-                // Gone already.
                 Err(e) if e.status() == Some(404) => None,
                 Err(e) => return Err(e.into()),
             },
@@ -2500,7 +2398,6 @@ impl Core {
                 Err(e) => return Err(e.into()),
             }
         }
-        // A VM not this Flotilla's stays up: its links end through boat all the same.
         crate::public::forgetting(&self.store, thread_id, crate::util::now_ms(), None, |s| {
             s.delete_thread(thread_id)
         })?;
@@ -2554,14 +2451,12 @@ mod tests {
         );
         store.kv_delete(&deleting_key("t")).unwrap();
 
-        // A delete boat can't do (it can't be reached) leaves the thread, unmarked.
         let down =
             BoatClient::with_base("k".into(), "http://127.0.0.1:1", "http://127.0.0.1:1").unwrap();
         let mut core = Core::new(down, store);
         assert!(core.delete("t", None).is_err());
         assert!(!deleting(&core.store, "t"));
         assert_eq!(agent_wake_refused(&core.store, "t", "bx_t"), None);
-        // One that went through takes its mark with it.
         core.store.kv_set(&deleting_key("t"), "1").unwrap();
         core.store.delete_thread("t").unwrap();
         assert!(!deleting(&core.store, "t"));
@@ -2626,8 +2521,6 @@ mod tests {
             "a resume that didn't start it"
         );
         assert!(!crate::orchestrate::may_wake(&core.store, "t"));
-        // A Stop again that boat doesn't take leaves the earlier one's mark; one with none
-        // before leaves none.
         let mark = core.store.kv_get(&stopped_by_user_key("t")).unwrap();
         assert!(core.stop("t", false).is_err());
         assert_eq!(core.store.kv_get(&stopped_by_user_key("t")).unwrap(), mark);
@@ -2679,7 +2572,6 @@ mod tests {
         made(&store, "c");
         set_parent(&store, "c", "t").unwrap();
         spent(&store);
-        // Boat can't be reached: nothing goes, nothing more may be handed off.
         let down = BoatClient::with_base(
             "boat_test".into(),
             "http://127.0.0.1:9/api/v1",
@@ -2697,7 +2589,6 @@ mod tests {
             spend(&core.store, "c").is_err(),
             "a send that didn't go started them again"
         );
-        // They go: each starts them again.
         let (up, _) = hooked_boat(|_, _| {});
         let mut core = Core::new(up, core.store);
         core.scheduled = Some(std::sync::Arc::default());
@@ -2732,7 +2623,6 @@ mod tests {
         assert!(Waking::Yes.allows(|| panic!("boat isn't asked")));
         assert!(!Waking::No.allows(|| panic!("boat isn't asked")));
         assert!(Waking::IfStarts.allows(|| limits(crate::boat::START_RESERVE)));
-        // Scheduled starts through the gate: those taken and not yet counted by boat count.
         let gate = std::sync::Arc::new(StartGate::default());
         let first = gate
             .take(|| limits(crate::boat::START_RESERVE + 1))
@@ -2748,7 +2638,6 @@ mod tests {
         drop((first, second));
         assert!(gate.take(|| limits(crate::boat::START_RESERVE)).is_some());
         assert!(gate.take(|| None).is_none(), "boat not asked: none");
-        // Starts that aren't counted: never short of them.
         let unlimited = || {
             let raw = serde_json::json!({"canStart": true, "starts": {"unlimited": true, "hour": {"used": 1, "limit": 60}}});
             let mut l: crate::boat::Limits = serde_json::from_value(raw.clone()).unwrap();
@@ -2761,7 +2650,6 @@ mod tests {
         assert!(Waking::IfStarts.allows(unlimited));
         drop(taken);
         assert!(!Waking::IfStarts.allows(|| limits(crate::boat::START_RESERVE - 1)));
-        // boat couldn't be asked.
         assert!(!Waking::IfStarts.allows(|| None));
     }
 
@@ -2814,7 +2702,6 @@ mod tests {
             model_branch("Sure! Here is a good name for the branch you asked about"),
             None
         );
-        // The prefix and uniqueness apply as to first-words names.
         assert_eq!(
             unique_branch(
                 "add-retry-jitter",
@@ -2860,7 +2747,6 @@ mod tests {
             branch_name("Add search", "flotilla/", None, &[]),
             "flotilla/add-search"
         );
-        // An unprefixed branch of the same name isn't a clash; a prefixed one is.
         assert_eq!(
             branch_name("Add search", "flotilla/", None, &["add-search".into()]),
             "flotilla/add-search"
@@ -2950,14 +2836,11 @@ mod tests {
         let (t, _) = begin_thread(&store, &catalog, &req).unwrap();
         assert_eq!(t.branch.as_deref(), Some("release/2.0"));
         assert_eq!(base_branch(&store, &t.id, "main"), "next");
-        // The first prompt shows its files while it's sending.
         assert_eq!(store.messages(&t.id).unwrap()[0].attachments, ["ci.log"]);
-        // Try again after a start that never got a VM starts on the same branch, with the same files.
         let (again, _) = retry_request(&store, &t.id).unwrap();
         assert_eq!(again.on_branch, req.on_branch);
         assert_eq!(again.attachments, req.attachments);
         assert_eq!(again.machine_type, None);
-        // A size picked for the thread is asked for again too.
         let (large, _) = begin_thread(
             &store,
             &catalog,
@@ -2986,7 +2869,6 @@ mod tests {
         assert_eq!(fresh.branch.as_deref(), Some("fix-the-failing-checks"));
         assert_eq!(base_branch(&store, &fresh.id, "main"), "main");
 
-        // One prompt started on two models: each branch carries its model.
         let fan = |tag: &str| NewThread {
             on_branch: None,
             attachments: vec![],
@@ -3003,7 +2885,6 @@ mod tests {
             terra.branch.as_deref(),
             Some("fix-the-failing-checks-gpt-6-1-terra")
         );
-        // The same again (another fan-out of the same prompt): numbered, as any clash is.
         let (again, _) = begin_thread(&store, &catalog, &fan("Opus 5.5")).unwrap();
         assert_eq!(
             again.branch.as_deref(),
@@ -3034,17 +2915,14 @@ mod tests {
             ),
             "fix-the-retry-opus-5-5-2"
         );
-        // Nothing usable in the tag: the words alone.
         assert_eq!(
             branch_name("Fix the retry", "", Some("¿¡!"), &[]),
             "fix-the-retry"
         );
-        // The words already end with it: not twice.
         assert_eq!(
             branch_name("Compare with opus", "", Some("Opus"), &[]),
             "compare-with-opus"
         );
-        // A long model name is cut at a word, within 24 characters.
         assert_eq!(
             branch_name(
                 "Fix",
@@ -3054,7 +2932,6 @@ mod tests {
             ),
             "fix-claude-sonnet-5-5"
         );
-        // The model's own branch name (the preview model's) carries it the same way.
         assert_eq!(
             tagged("retry-backoff".into(), Some("Haiku 5.5")),
             "retry-backoff-haiku-5-5"
@@ -3063,7 +2940,6 @@ mod tests {
 
     #[test]
     fn branches_claimed_at_the_same_moment_never_clash() {
-        // Several connections (as each start's own thread has) claim one name at once.
         let dir = std::env::temp_dir().join(format!("flotilla-claim-{}", uuid::Uuid::new_v4()));
         let db = dir.join("flotilla.db");
         let store = Store::open(&db).unwrap();
@@ -3218,7 +3094,6 @@ mod tests {
                             *state.lock().unwrap() = "idle".into();
                             serde_json::json!({})
                         }
-                        // One run in the background is done at once.
                         ("POST", "/sandboxes/bx_t/commands")
                             if text.contains("\"detached\":true") =>
                         {
@@ -3350,7 +3225,6 @@ mod tests {
             let host = std::sync::Mutex::new(Store::open(&db).unwrap());
             let id = t.id.clone();
             let once = std::sync::atomic::AtomicBool::new(false);
-            // The user's Stop, as `stop` does it: marked, then boat stops the VM.
             let (boat, calls) = hooked_boat(move |call, state| {
                 if call == at && !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     host.lock()
@@ -3388,8 +3262,6 @@ mod tests {
                     .any(|p| p.id == local),
                 "{name}: the prompt is kept unsent"
             );
-            // Try again while it's still stopped by the user sends nothing; once the stop is
-            // ended (as the host's Try again ends it), it wakes the VM and sends the prompt.
             assert_eq!(
                 core.retry_thread(&t.id).unwrap_err().plain(),
                 START_STOPPED,
@@ -3404,7 +3276,6 @@ mod tests {
             core.store.kv_delete(&stopped_by_user_key(&t.id)).unwrap();
             core.retry_thread(&t.id).unwrap();
             let calls = calls.lock().unwrap()[made.len()..].to_vec();
-            // The prompt went to the agent on the server, in a new conversation there.
             assert!(
                 calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume"),
                 "{name}: {calls:?}"
@@ -3483,10 +3354,6 @@ mod tests {
                 Some(ARCHIVED_AS_IT_STARTED)
             );
             assert_eq!(core.store.start_stages(&t.id).unwrap(), None);
-            // Its VM stopped by the archive: Try again while it's still archived (archived after
-            // Try again was asked) sends nothing and wakes nothing; back from Archived, its stop
-            // ended (as the host's Try again does both), it starts the VM and sends the first
-            // prompt.
             if !scheduled {
                 core.stop(&t.id, false).unwrap();
                 assert_eq!(
@@ -3499,7 +3366,6 @@ mod tests {
                 core.store.kv_delete(&stopped_by_user_key(&t.id)).unwrap();
                 core.retry_thread(&t.id).unwrap();
                 let calls = log.lock().unwrap()[calls.len()..].to_vec();
-                // The prompt went to the agent on the server, in a new conversation there.
                 assert!(
                     calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume"),
                     "{calls:?}"
@@ -3514,8 +3380,6 @@ mod tests {
                 );
                 assert_eq!(core.store.start_error(&t.id).unwrap(), None);
                 assert!(!core.store.is_archived(&t.id).unwrap());
-                // Making the VM and waking it; the prompt goes to the agent on the server, not
-                // to boat.
                 let in_turn = in_turn.lock().unwrap().clone();
                 assert_eq!(in_turn.len(), 2, "{in_turn:?}");
                 assert!(in_turn.iter().all(|(_, held)| *held), "{in_turn:?}");
@@ -3524,7 +3388,6 @@ mod tests {
             let _ = std::fs::remove_dir_all(db.parent().unwrap());
         }
 
-        // Archived as boat fails before a VM is asked for: put down to the archive too.
         let (db, req, t, local) = begun("limits", false);
         let host = std::sync::Mutex::new(Store::open(&db).unwrap());
         let id = t.id.clone();
@@ -3551,8 +3414,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
 
-        // Archived before boat was asked: no VM, its start failed (Try again, once it's back
-        // from Archived).
         let (db, req, t, local) = begun("before", false);
         let (boat, calls) = hooked_boat(|_, _| {});
         let mut core = Core::new(boat, Store::open(&db).unwrap());
@@ -3575,7 +3436,6 @@ mod tests {
         );
         core.store.set_archived(&t.id, false).unwrap();
         core.retry_thread(&t.id).unwrap();
-        // The prompt went to the agent on the server, in a new conversation there.
         assert!(
             core.store
                 .thread(&t.id)
@@ -3586,8 +3446,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
 
-        // Archived once the VM is there, while it comes up: the archive (which sees the VM)
-        // stops it; the first prompt never brings the thread back.
         let (db, req, t, local) = begun("waiting", true);
         let host = std::sync::Mutex::new(Store::open(&db).unwrap());
         let id = t.id.clone();
@@ -3612,10 +3470,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
 
-        // A project thread archived while its repo is set up (as it's put on its branch, or
-        // while a setup script runs in the background): the archive stops the VM under it,
-        // and what fails is put down to the archive. Try again, back from Archived, wakes the
-        // VM, sets the repo up and sends the prompt.
         for (name, at) in [
             ("checkout", "POST /sandboxes/bx_t/commands"),
             ("script", "GET /sandboxes/bx_t/commands/7"),
@@ -3627,7 +3481,6 @@ mod tests {
                 .set_scripts("p1", &[crate::github::SetupScript::every("make deps")])
                 .unwrap();
             let id = t.id.clone();
-            // The script's look is the second (the checkout's is the first).
             let seen = std::sync::atomic::AtomicUsize::new(0);
             let nth = if name == "script" { 2 } else { 1 };
             let (boat, calls) = hooked_boat(move |call, state| {
@@ -3658,7 +3511,6 @@ mod tests {
             core.store.set_archived(&t.id, false).unwrap();
             core.retry_thread(&t.id).unwrap();
             let calls = calls.lock().unwrap().clone();
-            // The prompt went to the agent on the server, in a new conversation there.
             assert!(
                 calls.iter().any(|c| c == "POST /sandboxes/bx_t/resume"),
                 "{name}: {calls:?}"

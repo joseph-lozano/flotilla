@@ -21,14 +21,12 @@ struct ThreadScreen: View {
 
     var body: some View {
         let summary = model.summary(id)
-        // Its older pages held, then its view's newest messages.
         let detail = model.paged(id)
         let older = model.older(id)
         let plan = detail.map { ThreadPlan.plan($0, summary: summary, partials: model.live[id] ?? [], local: model.localSends[id] ?? [], catalog: model.catalog, schedules: model.schedules) }
         ScrollViewReader { proxy in
             ScrollView {
                 if let starting = model.starting[id], detail?.thread == nil || plan?.rows.isEmpty == true {
-                    // Asked for from this phone: what was asked, until the thread shows itself.
                     VStack(alignment: .leading, spacing: 14) {
                         PromptCard(from: nil, text: starting.prompt, status: starting.written ? nil : "sending", attachments: starting.files, notKept: false)
                         HStack(spacing: 7) {
@@ -46,14 +44,9 @@ struct ThreadScreen: View {
                     } else {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             if older.more {
-                                // Scrolled up to it: the page above. The lazy stack keeps it while
-                                // a page goes in under it, so it may never appear again: while it's
-                                // near, each page in asks for the next.
                                 OlderRow(loading: older.loading)
                                     .onAppear { model.loadOlder(id) }
                                     .onGeometryChange(for: Bool.self) { g in
-                                        // Under the bars counts, and a screen above them: the page
-                                        // above is asked for before it's needed.
                                         let f = g.frame(in: .scrollView)
                                         let height = g.bounds(of: .scrollView)?.height ?? 0
                                         return f.maxY > -height && f.minY < height
@@ -61,8 +54,6 @@ struct ThreadScreen: View {
                                     .onDisappear { olderNear = false }
                                     .task(id: OlderAsk(near: olderNear, loading: older.loading)) {
                                         guard olderNear, !older.loading else { return }
-                                        // The page just in is laid out first: it may have moved
-                                        // the loader away.
                                         try? await Task.sleep(for: .milliseconds(120))
                                         guard !Task.isCancelled else { return }
                                         model.loadOlder(id)
@@ -70,7 +61,6 @@ struct ThreadScreen: View {
                             }
                             ForEach(Array(plan.rows.enumerated()), id: \.element.id) { i, row in
                                 rowView(row, proxy: proxy)
-                                    // Gone to from search: the selection's lavender behind it.
                                     .background {
                                         if marked == row.id {
                                             RoundedRectangle(cornerRadius: 12)
@@ -82,8 +72,6 @@ struct ThreadScreen: View {
                                     }
                                     .padding(.top, i == 0 ? 8 : spacing(row, after: plan.rows[i - 1]))
                                     .id(row.id)
-                                    // Where each row drawn is, to keep one still as older
-                                    // messages go in above.
                                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { y in
                                         keep.tops[row.id] = y
                                         if let ask = keep.correction(row.id, y) { position.scrollTo(y: ask) }
@@ -102,35 +90,25 @@ struct ThreadScreen: View {
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Bool.self) { g in
-                // How far the newest is below the bottom of what shows (which runs under the
-                // dock: the bottom inset).
                 g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY > JumpToLatest.after
             } action: { _, away in
                 awayFromLatest = away
             }
             .scrollPosition($position)
-            // Opened at a search hit: once its message is shown (its pages in), its row comes to
-            // the top, marked for a moment.
             .onChange(of: jumpRow(detail, plan), initial: true) { _, row in
                 if let row { go(to: row, proxy: proxy) }
             }
-            // Older messages are about to go in above: the first row on screen is noted, and
-            // kept exactly where it is as they go in and the lazy stack sizes them, until a
-            // finger moves the page or a few seconds pass.
             .onChange(of: model.arriving[id]) {
                 keep.note()
             }
-            // Sent from here, wherever the page was: down to what was sent.
             .onChange(of: model.localSends[id]?.count ?? 0) { was, now in
                 guard now > was, let last = plan?.rows.last?.id else { return }
                 Task {
-                    // The lazy stack places it first.
                     try? await Task.sleep(for: .milliseconds(60))
                     keep.scroll(proxy, to: last, anchor: .bottom, animation: reduceMotion ? nil : .smooth(duration: 0.35))
                 }
             }
             .onScrollPhaseChange { _, phase in
-                // A finger on the page: it goes where the finger takes it.
                 keep.touched = phase == .tracking || phase == .interacting
                 if keep.touched { keep.release() }
             }
@@ -140,7 +118,6 @@ struct ThreadScreen: View {
                 keep.last = new
             }
             .overlay(alignment: .bottomTrailing) {
-                // Above the dock (the scroll view's safe area ends there), at the thumb's side.
                 ZStack {
                     if awayFromLatest, let last = plan?.rows.last?.id {
                         JumpToLatest {
@@ -162,10 +139,8 @@ struct ThreadScreen: View {
             }
         }
         .background(Palette.background)
-        // A preview on its way: "Opening port 3000…".
         .overlay(alignment: .top) { PreviewNotice(id: id) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // An archive here (this thread's merge, or idle ones) can be undone here too.
             VStack(spacing: 0) {
                 if let notice = model.archived {
                     ArchivedBanner(notice: notice) { model.undoArchive() }
@@ -206,10 +181,8 @@ struct ThreadScreen: View {
 
     private func go(to row: String, proxy: ScrollViewProxy) {
         model.jumps[id] = nil
-        // A call folded into a subagent's card, or into a run of calls: it opens.
         if row.hasPrefix("agent:") || row.hasPrefix("sub:") || row.hasPrefix("calls:") { openCards.insert(row) }
         Task {
-            // The lazy stack places the rows that just went in first.
             try? await Task.sleep(for: .milliseconds(80))
             keep.scroll(proxy, to: row, anchor: .top)
             marked = row
@@ -242,7 +215,6 @@ struct ThreadScreen: View {
 
     /// Gaps: a turn starts with room above it; a run of tool calls sits tight.
     private func spacing(_ row: Row, after prev: Row) -> CGFloat {
-        // A run of calls ends with more room under it, folded or open.
         var afterCalls = false
         if case .calls = prev { afterCalls = true }
         switch row {
@@ -263,7 +235,6 @@ struct ThreadScreen: View {
             ReplyText(source: text)
         case .tool(_, let m):
             ToolRow(message: m, thread: id) {
-                // Its output goes in under it: bring the row up so the output shows, as a card does.
                 Task { keep.scroll(proxy, to: row.id, anchor: .top, animation: .default) }
             }
         case .calls(_, let calls):
@@ -280,7 +251,6 @@ struct ThreadScreen: View {
             CardView(card: card, open: Binding(get: { openCards.contains(card.id) }, set: { open in
                 if open {
                     openCards.insert(card.id)
-                    // The page keeps its bottom in place as it grows: bring the card back.
                     Task { keep.scroll(proxy, to: card.id, anchor: .top, animation: .default) }
                 } else {
                     openCards.remove(card.id)

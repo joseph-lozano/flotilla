@@ -1,5 +1,3 @@
-/* Flotilla docs. Colours, type and the header and footer come from the site (../../index.html). */
-
 :root {
   --plum: #311E36;
   --plum-ink: #24152A;
@@ -22,7 +20,6 @@
   --warn: #8A5A00;
   --warn-tint: #FBF0DC;
   --shadow-sm: 0 1px 2px rgb(49 30 54 / 0.05), 0 6px 16px -6px rgb(49 30 54 / 0.14);
-  /* App screenshots: an edge that shows against the page in either theme. */
   --shot-edge: rgb(49 30 54 / 0.2);
   --shot-shadow: 0 1px 2px rgb(49 30 54 / 0.08), 0 12px 32px -12px rgb(49 30 54 / 0.3);
 
@@ -136,8 +133,6 @@ a {
   padding-inline: var(--gutter);
 }
 
-/* Header, as on the site */
-
 .site-header {
   display: flex;
   align-items: center;
@@ -203,7 +198,6 @@ a {
   pointer-events: none;
 }
 
-/* This page as Markdown, beside the version picker */
 .md-link {
   display: inline-flex;
   align-items: center;
@@ -252,8 +246,6 @@ a {
 }
 
 .site-nav .nav-github svg { width: 16px; height: 16px; }
-
-/* Layout */
 
 .docs {
   display: grid;
@@ -308,8 +300,6 @@ a {
 .sidebar .sections { margin: 4px 0 8px 10px; padding-left: 10px; border-left: 1px solid var(--border); }
 .sidebar .sections a { padding: 3px 10px; color: var(--muted); font-size: 14px; }
 
-/* Search */
-
 .search { position: relative; }
 
 .search input {
@@ -360,8 +350,6 @@ a {
 .search .results .what { display: block; margin-top: 2px; color: var(--text-2); font-size: 13.5px; }
 .search .results mark { background: color-mix(in srgb, var(--lavender) 45%, transparent); color: inherit; border-radius: 2px; }
 .search .empty { padding: 7px 10px; color: var(--muted); font-size: 14px; }
-
-/* Content */
 
 .doc {
   max-width: 760px;
@@ -451,8 +439,6 @@ kbd {
   white-space: nowrap;
 }
 
-/* Commands: the site's dark command block */
-
 .cmd {
   position: relative;
   border-radius: 10px;
@@ -497,7 +483,6 @@ kbd {
   transition: background-color 150ms ease-out, transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* A prompt is prose: it wraps rather than scrolls. */
 .doc .cmd.prompt pre { margin-top: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .cmd:not(:has(.label)) .copy { position: absolute; top: 9px; right: 9px; }
@@ -508,8 +493,6 @@ kbd {
 @media (hover: hover) and (pointer: fine) {
   .cmd .copy:hover { background: #33243A; }
 }
-
-/* Tables */
 
 .table { overflow-x: auto; margin-top: 16px; }
 .table table { margin-top: 0; }
@@ -537,8 +520,6 @@ kbd {
 .doc td:first-child { white-space: nowrap; padding-right: 18px; }
 .doc td.wrap-ok { white-space: normal; }
 
-/* Notes */
-
 .note {
   padding: 12px 16px;
   border-radius: 8px;
@@ -549,8 +530,6 @@ kbd {
 
 .note strong:first-child { color: var(--text); }
 .note.warn { background: var(--warn-tint); }
-
-/* Screenshots */
 
 .doc figure picture, .doc figure > img {
   display: block;
@@ -582,13 +561,9 @@ kbd {
 .phones.two { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 506px; }
 .phones picture { border-radius: 22px !important; }
 
-/* Definition lists, for settings */
-
 .doc dl { display: grid; gap: 0; }
 .doc dt { margin-top: 14px; font-weight: 600; }
 .doc dd { margin: 4px 0 0; color: var(--text-2); }
-
-/* Page cards on the overview */
 
 .cards {
   display: grid;
@@ -619,8 +594,6 @@ kbd {
   .cards a:hover { background: var(--surface); border-color: var(--selection); }
 }
 
-/* Previous and next */
-
 .pager {
   display: flex;
   justify-content: space-between;
@@ -647,8 +620,6 @@ kbd {
   .pager a:hover { background: var(--surface); }
 }
 
-/* Footer, as on the site's end card */
-
 .site-footer {
   margin-top: 96px;
   padding: 28px 0 40px;
@@ -666,8 +637,6 @@ kbd {
 
 .site-footer a { color: #D4C7D9; text-decoration-color: rgb(212 199 217 / 0.4); }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
-
-/* Narrow screens: the sidebar folds into a Contents button above the page */
 
 @media (max-width: 900px) {
   .docs { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 8px; }
@@ -727,8 +696,6 @@ kbd {
   .site-nav a, .md-link, .cmd .copy, .cards a, .toc-toggle svg, .doc .anchor { transition: none; }
   .cmd .copy:active { transform: none; }
 }
-
-/* The app's Alpha tag */
 
 .tag {
   padding: 0 6px;

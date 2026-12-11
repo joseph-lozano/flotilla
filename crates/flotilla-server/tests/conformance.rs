@@ -272,7 +272,6 @@ impl Phone {
             self.steps
                 .push(json!({"down": raw, "taken": taken(&outcome)}));
             match outcome {
-                // What was in flight goes again or is lost; then what waited.
                 Outcome::Welcomed { send, lost, .. } => {
                     let again: Vec<ReqId> = send
                         .iter()
@@ -509,7 +508,6 @@ async fn a_session_the_swift_replica_replays() {
     phone.barrier().await;
     world.check(&phone, "subscribing");
 
-    // Deltas: messages appended and changed, rows moved, a new row, a rename.
     world.events(&server, "t1", 3);
     phone.barrier().await;
     world.events(&server, "t1", 4);
@@ -523,15 +521,12 @@ async fn a_session_the_swift_replica_replays() {
         partials: world.sample.iter().take(1).cloned().collect(),
     });
     phone.barrier().await;
-    // A field set whole (the open thread renamed), a row moved to the top (an order), a row gone.
     world.rename(&server, "t1", "Fix the flaky retry test, again");
     world.events(&server, "t3", 3);
     phone.barrier().await;
     world.store.delete_thread("t2").unwrap();
     server.engine(Event::Changed(Changes::thread("t2").with_sidebar()));
     phone.barrier().await;
-    // The account's usage, read from boat, near its limits (kept, so it's there after the
-    // restart too).
     world.usage = Some(flotilla_proto::Usage {
         vms: Some((3, 100)),
         minute: Some((12, 12)),
@@ -554,8 +549,6 @@ async fn a_session_the_swift_replica_replays() {
     phone.barrier().await;
     world.check(&phone, "deltas");
 
-    // Scheduled prompts: put by the phone (each kept with its next run), a run noted as the
-    // engine notes it (an entry changed in place), one paused (moved), one deleted (gone).
     phone.sub(ViewKey::Schedules).await;
     phone.barrier().await;
     let fresh = flotilla_proto::Fresh {
@@ -632,18 +625,14 @@ async fn a_session_the_swift_replica_replays() {
     phone.barrier().await;
     world.check(&phone, "schedules");
 
-    // A delta lost on the way: the next one doesn't fit, and the thread comes whole.
     phone.lose = Some(t1.clone());
     world.events(&server, "t1", 2);
     phone.barrier().await;
     world.events(&server, "t1", 2);
     phone.barrier().await;
-    // The resync's snapshot comes after the barrier's answer.
     phone.barrier().await;
     world.check(&phone, "a lost delta");
 
-    // A drop: changes meanwhile, then a hello that resumes. It says it got one less than it
-    // did, so the server sends that one again and the phone skips it.
     phone.ask(Request::MarkViewed(s("t1"))).await;
     phone.barrier().await;
     phone.drop_connection().await;
@@ -655,9 +644,6 @@ async fn a_session_the_swift_replica_replays() {
     phone.barrier().await;
     world.check(&phone, "a resumed drop");
 
-    // A drop with two requests in flight: the server took the first (its answer lost on the
-    // way), and never got the second. Resumed: the first isn't sent again, and its answer
-    // comes again; the second goes again (it's above `seen`).
     let took = phone.next_req;
     phone.lose_answer = Some(took);
     phone.ask(Request::MarkUnread(s("t3"))).await;
@@ -686,9 +672,6 @@ async fn a_session_the_swift_replica_replays() {
     );
     world.check(&phone, "a resumed drop with requests in flight");
 
-    // A drop with two requests in flight, and more said meanwhile than the server keeps for a
-    // session: the welcome, in the same server run, starts afresh. What the phone holds still
-    // counts; the send goes again (it has a client-made id), and the other is told lost.
     let send = phone.ask_dropped(Request::Send {
         thread: s("t1"),
         text: s("and the docs"),
@@ -725,9 +708,6 @@ async fn a_session_the_swift_replica_replays() {
     phone.barrier().await;
     world.check(&phone, "a welcome in the same run, not resumed");
 
-    // Snapshots the server didn't send: values this version doesn't know read as the iPhone
-    // reads them; data that doesn't read at all is kept and not asked for again. (The restart
-    // next sends everything whole again.)
     let rev = phone.core.replica().rev(&ViewKey::Sidebar).unwrap();
     let mut newer = world.view(&ViewKey::Sidebar);
     newer["engine"] = json!("paused");
@@ -769,7 +749,6 @@ async fn a_session_the_swift_replica_replays() {
     ));
     assert_eq!(phone.core.replica().rev(&ViewKey::Sidebar), Some(rev));
 
-    // A restart: a new epoch, so everything comes whole, with what changed meanwhile.
     phone.drop_connection().await;
     server.stop().await;
     world
@@ -843,7 +822,6 @@ fn long_events(turns: usize, edit: Option<(usize, &str)>) -> Vec<RawEvent> {
         let tool = |name: &str, input: Value, result: String| json!([{"use": {"id": format!("toolu_{k}"), "name": name, "input": input, "type": "tool_use"}, "result": {"content": result, "is_error": false, "tool_use_id": format!("toolu_{k}"), "type": "tool_result"}}]);
         match k {
             5 => {
-                // The cut lands inside a multibyte character in some lines.
                 let log: String = (0..4000)
                     .map(|i| format!("{}[{i:05}] backed off — ✓ 日本語\n", "é".repeat(i % 3)))
                     .collect();
@@ -966,7 +944,6 @@ async fn a_long_thread_the_swift_history_replays() {
         assert!(d.older > 0 && d.messages.iter().all(|m| m.seq >= d.older));
     }
 
-    // Scrolled up: the pages it wants, one at a time, over HTTP with the client's token.
     async fn fetch(
         phone: &mut Phone,
         target: &flotilla_client::Target,
@@ -1010,7 +987,6 @@ async fn a_long_thread_the_swift_history_replays() {
     assert!(more(&mut phone, &target, &secret).await);
     checkpoint(&mut phone, "two pages up");
 
-    // The thread grows past a page: the view moves on, and what left it is kept.
     turns += 30;
     world
         .store
@@ -1023,7 +999,6 @@ async fn a_long_thread_the_swift_history_replays() {
     fetch(&mut phone, &target, &secret).await;
     checkpoint(&mut phone, "the view moved on");
 
-    // A reply far up changes: only its page's mark moves, and that page comes again.
     world
         .store
         .apply_events(
@@ -1040,7 +1015,6 @@ async fn a_long_thread_the_swift_history_replays() {
     fetch(&mut phone, &target, &secret).await;
     checkpoint(&mut phone, "stale page fetched again");
 
-    // A delta lost on the way: the view comes whole, and the pages held still count.
     phone.lose = Some(key.clone());
     turns += 2;
     world
@@ -1071,8 +1045,6 @@ async fn a_long_thread_the_swift_history_replays() {
     fetch(&mut phone, &target, &secret).await;
     checkpoint(&mut phone, "after a resync");
 
-    // A search (over the socket, as any request) finds a reply on the first page; the thread
-    // opens at it: every page from those shown down to its own, one at a time here.
     let id = phone
         .ask(Request::Search {
             query: s("REPLY 12: done"),
@@ -1094,7 +1066,6 @@ async fn a_long_thread_the_swift_history_replays() {
     let Some(Ok(flotilla_proto::Reply::Hits(hits))) = answer else {
         panic!("{answer:?}")
     };
-    // Reply 12 alone ("12:" starts a word, so not Reply 112's), on page 0.
     let seqs: Vec<i64> = hits.iter().filter_map(|h| h.seq).collect();
     assert_eq!(hits.len(), 1, "{hits:?}");
     let seq = *seqs.iter().min().unwrap();
@@ -1138,7 +1109,6 @@ async fn a_long_thread_the_swift_history_replays() {
     assert!(phone.history.as_ref().unwrap().1.shows(seq));
     checkpoint(&mut phone, "opened at a search hit");
 
-    // Up to the very first message.
     while phone.history.as_ref().unwrap().1.more_above() {
         assert!(more(&mut phone, &target, &secret).await);
     }
@@ -1150,7 +1120,6 @@ async fn a_long_thread_the_swift_history_replays() {
     );
     assert_eq!(all.len(), world.store.messages("long").unwrap().len());
 
-    // Every cut string, whole, by its mark.
     let cut: Vec<_> = all.iter().filter(|m| !m.cut.is_empty()).cloned().collect();
     assert!(cut.len() >= 4, "{} cut", cut.len());
     for m in &cut {
@@ -1261,8 +1230,6 @@ fn delta_cases_the_swift_apply_replays() {
         json!({"id": "t1", "messages": [msg(0, "1.0"), {"seq": 1, "kind": "tool", "cost": 1.5}]}),
         json!({"id": "t1", "messages": [msg(0, "1.0"), {"seq": 1, "kind": "tool", "cost": 2.0}, {"seq": 2, "kind": "text", "text": "é ✓ 日本"}]}),
     );
-    // A thread's page marks go by page: one changed, one added and the view moved on, the
-    // thread shrunk.
     let mark = |page: i64, m: &str| json!({"page": page, "mark": m});
     let paged = json!({"id": "t1", "older": 100, "pages": [mark(0, "a0"), mark(1, "a1"), mark(2, "a2"), mark(3, "a3")], "messages": [msg(100, "x"), msg(150, "y")]});
     case(
@@ -1301,7 +1268,6 @@ fn delta_cases_the_swift_apply_replays() {
         rows,
         json!({"threads": [row("a", "A"), row("a", "A2")], "waiting": []}),
     );
-    // Random rows, as `delta`'s own test makes them.
     let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut next = move |n: u64| {
         seed ^= seed << 13;
@@ -1331,7 +1297,6 @@ fn delta_cases_the_swift_apply_replays() {
         case(&side, old, new.clone());
         old = new;
     }
-    // Ops that don't fit what's held: applying them must fail, so the view is asked for whole.
     let held = json!({"id": "t1", "messages": [msg(0, "a")]});
     for ops in [
         vec![Op::Del {
@@ -1363,7 +1328,6 @@ fn delta_cases_the_swift_apply_replays() {
         assert!(apply(&t, &mut got, &ops).is_err(), "{ops:?}");
         cases.push(json!({"view": key_json(&t), "old": held, "ops": ops, "new": null}));
     }
-    // One from a newer server is skipped.
     let unknown: Op = serde_json::from_str(r#"{"op":"splice","field":"messages","at":3}"#).unwrap();
     let mut got = held.clone();
     apply(&t, &mut got, std::slice::from_ref(&unknown)).unwrap();
@@ -1951,12 +1915,10 @@ fn search_cases_the_swift_search_follows() {
                 lists.len()
             );
         }
-        // As values: the keys' order depends on serde_json's features in the build.
         Err(_) => {
             let held: Value =
                 serde_json::from_str(&std::fs::read_to_string(&committed).unwrap_or_default())
                     .unwrap_or_default();
-            // Through the same parse: serde_json reads a float back within a unit of its last place.
             let out: Value =
                 serde_json::from_str(&serde_json::to_string_pretty(&out).unwrap()).unwrap();
             assert!(

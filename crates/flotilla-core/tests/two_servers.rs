@@ -158,7 +158,6 @@ fn answer(acc: &Mutex<Account>, line: &str, key: &str, body: &str) -> (&'static 
         }
         ("POST", "/sandboxes") => {
             let req: Value = serde_json::from_str(body).unwrap_or_default();
-            // Never comes up: the start stops there (only the VM it made matters here).
             let vm = json!({"id": format!("bx_new{}", acc.made.len()), "state": "error", "name": req["name"], "labels": req["labels"], "environment": req["environment"], "_key": key});
             acc.made.push(req);
             acc.vms.push(vm.clone());
@@ -284,8 +283,6 @@ fn core(base: &str, id: &str, key: &str) -> Core {
 
 #[test]
 fn each_flotilla_syncs_takes_in_and_cleans_up_only_its_own() {
-    // On the account: the Mac's thread from before the labels, one no database knows, and a
-    // setup VM of a project the Mac has (from before the labels).
     let (base, account) = boat(vec![
         thread_vm("bx_old", "t-mac", None, MAC_KEY),
         thread_vm("bx_stray", "t-gone", None, MAC_KEY),
@@ -298,7 +295,6 @@ fn each_flotilla_syncs_takes_in_and_cleans_up_only_its_own() {
     mac.store.insert_project(&project("p-mac"), &[]).unwrap();
     let mut server = core(&base, "srv_box", BOX_KEY);
 
-    // A fresh server takes in nothing it doesn't know: the Mac's thread stays the Mac's.
     let r = server.full_sync().unwrap();
     assert_eq!((r.sandboxes, r.created.len()), (0, 0));
     assert!(server.store.threads().unwrap().is_empty());
@@ -306,12 +302,10 @@ fn each_flotilla_syncs_takes_in_and_cleans_up_only_its_own() {
         r.others.as_deref(),
         Some("2 VMs on this boat account belong to an older Flotilla. This one leaves them alone")
     );
-    // The Mac keeps its own (not expired), and doesn't take in the stray.
     let r = mac.full_sync().unwrap();
     assert_eq!((r.sandboxes, r.created.len(), r.expired.len()), (1, 0, 0));
     assert_eq!(mac.store.threads().unwrap().len(), 1);
 
-    // The server starts a thread: its VM carries the server's id and machine.
     server
         .store
         .insert_thread(&Thread {
@@ -336,14 +330,12 @@ fn each_flotilla_syncs_takes_in_and_cleans_up_only_its_own() {
         parent: None,
         branch_tag: None,
     };
-    // The stand-in can't take prompts: only the VM matters here.
     let _ = server.launch_thread("t-box", &req, None);
     let made = account.lock().unwrap().made.clone();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0]["labels"][owner::SERVER_LABEL], "srv_box");
     assert_eq!(made[0]["labels"][owner::HOST_LABEL], owner::host_label());
 
-    // The Mac never takes it in, and says whose it is.
     let r = mac.full_sync().unwrap();
     assert!(mac.store.thread("t-box").unwrap().is_none());
     assert!(
@@ -354,13 +346,10 @@ fn each_flotilla_syncs_takes_in_and_cleans_up_only_its_own() {
         "{:?}",
         r.others
     );
-    // The server, having lost its database (a rebuild), takes its own back in from the label.
     server.store.delete_thread("t-box").unwrap();
     let r = server.full_sync().unwrap();
     assert_eq!(r.created, ["t-box"]);
 
-    // Cleaning up a project both databases have (one was copied from the other): only the
-    // remover's own setup VMs go, and the one from before the labels that it knows.
     server.store.insert_project(&project("p-mac"), &[]).unwrap();
     account.lock().unwrap().vms.extend([
         setup_vm("bx_setup_mac", "p-mac", Some("srv_mac"), MAC_KEY),
@@ -379,8 +368,6 @@ fn each_flotilla_syncs_takes_in_and_cleans_up_only_its_own() {
             .any(|vm| vm["id"] == "bx_setup_box")
     );
 
-    // Keys delete only their own VMs. One already gone deletes cleanly anyway (boat refuses
-    // such a key with a 403 even then); one that's there and another key's stays refused.
     let theirs = server.boat.delete_sandbox("bx_stray").unwrap_err();
     assert_eq!(
         (theirs.status(), theirs.is("api_key_action_forbidden")),
@@ -409,7 +396,6 @@ fn deleting_a_thread_whose_vm_is_another_flotillas_leaves_the_vm() {
     assert_eq!(copy.full_sync().unwrap().expired, ["t-box"]);
     copy.delete("t-box", None).unwrap();
     assert!(copy.store.thread("t-box").unwrap().is_none());
-    // Nor does removing a project there delete the VM the project was set up in.
     account
         .lock()
         .unwrap()
@@ -453,11 +439,9 @@ fn a_vm_made_while_the_list_is_read_isnt_called_gone() {
             ..thread("t-new", None)
         })
         .unwrap();
-    // A VM that went before the sync started is still called gone.
     store
         .insert_thread(&thread("t-old", Some("bx_deleted")))
         .unwrap();
-    // As `launch_thread` does once boat has made the VM: on its own connection.
     let at = db.clone();
     account.lock().unwrap().on_list = Some(Box::new(move || {
         let store = Store::open(&at).unwrap();
@@ -537,11 +521,9 @@ fn a_rebuild_brings_each_threads_history_back_from_the_agents_folder() {
     agents_conversation(&db, "server-1", "t-kept", false, "Hi from the server");
     agents_conversation(&db, "server-1-side", "t-kept", true, "Hi from the side");
     agents_conversation(&db, "server-2", "t-gone", false, "Gone");
-    // Written after: it would win if it counted.
     std::thread::sleep(std::time::Duration::from_millis(20));
     let side = flotilla_core::server_agents::dir_beside(&db).join("server-1-side/events.jsonl");
     std::fs::write(&side, std::fs::read_to_string(&side).unwrap()).unwrap();
-    // A first prompt that couldn't start Claude Code (the send failed): never the thread's.
     agents_conversation(&db, "server-1-failed", "t-kept", false, "Couldn't start");
     let failed = flotilla_core::server_agents::dir_beside(&db).join("server-1-failed/meta.json");
     let meta = std::fs::read_to_string(&failed).unwrap();
@@ -564,7 +546,6 @@ fn a_rebuild_brings_each_threads_history_back_from_the_agents_folder() {
         .filter_map(|m| m.text)
         .collect();
     assert_eq!(texts, ["Say hi", "Hi from the server"]);
-    // Gone with its VM; its conversation, and the old database, are still there.
     assert!(core.store.thread("t-gone").unwrap().is_none());
     assert_eq!(
         core.server_agents()

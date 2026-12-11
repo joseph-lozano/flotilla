@@ -420,7 +420,6 @@ impl ServerAgents {
             {
                 continue;
             }
-            // Listed first: one that fails to move is still ours to clear next time.
             put.push_str(&name);
             put.push('\n');
             let _ = std::fs::write(&list, &put);
@@ -564,7 +563,6 @@ impl ServerAgents {
                 }
             }
         }
-        // Nothing runs a turn after a restart: one left running was cut off.
         let unfinished: Vec<String> = conv
             .events
             .iter()
@@ -652,8 +650,6 @@ impl ServerAgents {
                 format!("{} can't run on the server yet", req.provider),
             ));
         }
-        // Its tools run in the VM: one that can't run anything fails the send (kept, to try
-        // again) rather than starting a turn that can do nothing.
         if let Err(e) = self.boat.exec(&vm.sandbox_id, "true", None, 20) {
             return Err(err(
                 503,
@@ -719,8 +715,6 @@ impl ServerAgents {
             hand_offs,
         });
         let instructions = tools::repo_instructions(&self.boat, &vm);
-        // The repo's own skills, commands and subagents, fresh each turn, in its working folder
-        // (where Claude Code reads a project's): written here, never anything else of the repo's.
         let work = c.path("work");
         let _ = std::fs::remove_dir_all(work.join(".claude"));
         for (path, bytes) in tools::repo_claude_files(&self.boat, &vm) {
@@ -730,9 +724,6 @@ impl ServerAgents {
             }
             let _ = std::fs::write(&to, bytes);
         }
-        // Yours from Settings: your instructions in its prompt, your skills in its folder. And
-        // whether the thread's setup is still running in the VM (its first prompt didn't wait
-        // for all of it), which this turn is told.
         let (yours, setup_running) = match crate::store::Store::open(&self.db) {
             Ok(store) => {
                 if let Err(e) = self.put_skills(&store) {
@@ -777,8 +768,6 @@ impl ServerAgents {
         let mut stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        // An agent that quit before reading it (a bad flag, no sign-in) fails its turn with
-        // its own words (see `follow`), not the send.
         if let Some(w) = stdin.as_mut()
             && writeln!(w, "{}", claude::user_line(req.prompt, req.attachments)).is_err()
         {
@@ -795,15 +784,12 @@ impl ServerAgents {
             last_output: Instant::now(),
             last_answer: None,
         });
-        // Its input closes once it has answered and gone quiet, so it can end.
         let watched = self
             .convs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&c.id)
             .cloned();
-        // boat doesn't see this turn, so it wouldn't keep the VM up for it: until it ends, the
-        // server renews the VM's auto-stop itself.
         if let Some(watched) = watched.clone() {
             let (boat, every) = (self.boat.clone(), self.renew_every);
             let (sandbox_id, turn) = (vm.sandbox_id.clone(), prompt_id.to_string());
@@ -869,7 +855,6 @@ impl ServerAgents {
                     e.close(&token);
                 }
             });
-        // Not followed, it would never end: stop it, so nothing keeps its VM up for it.
         if let Err(e) = followed {
             if let Some(r) = c.running.take() {
                 let _ = r.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
@@ -927,7 +912,6 @@ impl ServerAgents {
                         }
                         None => true,
                     };
-                    // Every message it was sent is answered: let it end.
                     if close && let Some(r) = c.running.as_mut() {
                         r.stdin = None;
                     }
@@ -1008,7 +992,6 @@ impl ServerAgents {
 
     /// A prompt's status, as boat's `prompt_status` gives it.
     pub fn prompt_status(&self, prompt_id: &str) -> BoatResult<PromptRun> {
-        // A turn on boat left unsettled: nothing runs it now.
         if !owns(prompt_id) {
             return Ok(PromptRun {
                 status: "interrupted".into(),
@@ -1042,7 +1025,6 @@ impl ServerAgents {
         limit: u32,
         if_none_match: Option<&str>,
     ) -> BoatResult<EventsPage> {
-        // One left on boat: its history is kept already, and nothing new comes to it.
         if !owns(conversation_id) {
             return Ok(EventsPage::Page {
                 events: Vec::new(),

@@ -188,7 +188,6 @@ impl SessionCore {
         let mut lost = vec![];
         let mut again = vec![];
         if w.resumed {
-            // Answers to what it took come with what it kept; what it never got goes again.
             for id in self
                 .inflight
                 .keys()
@@ -202,8 +201,6 @@ impl SessionCore {
                 });
             }
         } else {
-            // A new session: its numbering starts again, and answers to what was in flight
-            // won't come. What has a client-made id is safe to send again; the rest fails.
             self.got = None;
             for (id, req) in std::mem::take(&mut self.inflight) {
                 if req.resendable() {
@@ -232,7 +229,6 @@ impl SessionCore {
     pub fn received(&mut self, down: Down) -> Outcome {
         match self.phase {
             Phase::Down => return Outcome::Nothing,
-            // The welcome first: whether the server still had this session.
             Phase::Hello => {
                 return match down {
                     Down::Welcome(w) => {
@@ -249,8 +245,6 @@ impl SessionCore {
             }
             Phase::Live => {}
         }
-        // Answers, progress and notes are numbered: one got already (sent again after a
-        // drop) is skipped.
         if let Some(n) = down.n() {
             if self.got.is_some_and(|got| n <= got) {
                 return Outcome::Skipped;
@@ -320,7 +314,6 @@ impl SessionCore {
         }
         back.append(&mut self.waiting);
         self.waiting = back;
-        // What the app sent while the welcome was awaited folds as if sent while away.
         for msg in early {
             self.fold(msg);
         }
@@ -456,7 +449,6 @@ mod tests {
         let (ups, lost) = welcomed(&mut core, welcome(false, None, "e2"));
         assert_eq!(ups, vec![Up::Req { id: 1, req: send() }]);
         assert_eq!(lost, vec![2]);
-        // Its numbering starts again.
         assert_eq!(core.got, None);
         assert!(matches!(core.received(note(1)), Outcome::Deliver(_)));
     }
@@ -503,7 +495,6 @@ mod tests {
         live(&mut core);
         core.app(sub(t("t1")));
         core.lost(vec![]);
-        // The hello holds t1 (its snapshot hadn't come), so the server subscribes it again...
         let h = hello(&mut core);
         assert_eq!(
             h.subs,
@@ -512,7 +503,6 @@ mod tests {
                 rev: None
             }]
         );
-        // ...and closing it before the welcome must still reach the server, after the welcome.
         assert!(core.app(unsub(t("t1"))).is_empty());
         assert!(core.app(req(7, Request::CachedRepos)).is_empty());
         let (ups, _) = welcomed(&mut core, welcome(true, None, "e1"));
@@ -590,7 +580,6 @@ mod tests {
         live(&mut core);
         let mut ups = core.app(sub(t("t1")));
         ups.extend(core.app(unsub(t("t1"))));
-        // Neither was written before the socket went.
         core.lost(ups);
         assert!(core.waiting.is_empty());
         assert!(hello(&mut core).subs.is_empty());
@@ -602,7 +591,6 @@ mod tests {
         live(&mut core);
         core.app(req(1, Request::Archive("t".into())));
         let queued = core.app(req(2, Request::MarkUnread("t".into())));
-        // 1 was being written (it may have arrived); 2, queued behind it, never was.
         core.lost(queued);
         assert_eq!(core.inflight.keys().copied().collect::<Vec<_>>(), vec![1]);
         assert_eq!(
@@ -613,7 +601,6 @@ mod tests {
             }]
         );
         core.hello("a", "0", "ios");
-        // It arrived: it isn't sent again.
         let (ups, lost) = welcomed(&mut core, welcome(true, Some(1), "e1"));
         assert_eq!(
             (ups, lost),
@@ -628,7 +615,6 @@ mod tests {
         core.received(res(1, 1));
         core.received(res(2, 2));
         assert!(core.inflight.is_empty());
-        // A new session: whether it arrived can't be known, so it isn't run twice; it's lost.
         core.app(req(3, Request::Archive("t".into())));
         core.lost(vec![]);
         core.hello("a", "0", "ios");
@@ -669,7 +655,6 @@ mod tests {
             }),
             Outcome::Unreadable(ViewKey::Catalog, _)
         ));
-        // Kept, with its revision, and not asked for again.
         assert_eq!(core.replica.rev(&ViewKey::Catalog), Some(7));
     }
 
@@ -692,7 +677,6 @@ mod tests {
         assert!(matches!(core.received(Down::Synced), Outcome::Nothing));
         core.hello("a", "0", "ios");
         assert!(matches!(core.received(res(1, 1)), Outcome::Fail(_)));
-        // Not taken as had.
         assert_eq!(core.got, None);
         assert!(matches!(core.received(Down::Synced), Outcome::Fail(_)));
         assert_eq!(core.phase, Phase::Hello);
@@ -701,7 +685,6 @@ mod tests {
             Outcome::Welcomed { .. }
         ));
         assert_eq!(core.phase, Phase::Live);
-        // A welcome once welcomed is nothing to the session.
         assert!(matches!(
             core.received(Down::Welcome(welcome(true, None, "e1"))),
             Outcome::Nothing

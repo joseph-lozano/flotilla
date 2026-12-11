@@ -43,6 +43,15 @@ pub enum Request {
         id: String,
         to: String,
     },
+    /// A thread of its own (the `new_thread` tool), started as the user starts one from the
+    /// app: top-level, its own VM and branch, and no parent, so it isn't a hand-off and never
+    /// answers back. `thread` is whole, its agent, model and project already picked; its id is
+    /// the request's.
+    #[serde(rename = "new_thread")]
+    NewThread {
+        id: String,
+        thread: Box<flotilla_proto::NewThread>,
+    },
     /// A question for the user (the `ask` tool): its card in the thread, answered as Codex's
     /// own ask tool is (`flotilla_core::asks`).
     Ask {
@@ -58,6 +67,7 @@ impl Request {
             | Request::Agent { id, .. }
             | Request::Message { id, .. }
             | Request::Cancel { id, .. }
+            | Request::NewThread { id, .. }
             | Request::Ask { id, .. } => id,
         }
     }
@@ -248,7 +258,6 @@ mod tests {
                 Some((ID.to_string(), "Write tests.\nReport.".to_string())),
                 "{op}"
             );
-            // Not one that's still running, failed, or isn't a hand-off.
             let mut pending = m.clone();
             pending.pending = true;
             let mut failed = m.clone();

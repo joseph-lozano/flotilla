@@ -17,7 +17,7 @@ use flotilla_core::event::RawEvent;
 use flotilla_core::github::{
     BranchChoices, Gh, GhStatus, GitHub, RepoInfo, SetupScript, Suggestions,
 };
-use flotilla_core::lifecycle::{Core, NewThread, OnBranch, Sent, default_title};
+use flotilla_core::lifecycle::{Core, NewThread, OnBranch, Sent, default_title, new_title};
 use flotilla_core::store::{Activity, Store};
 use flotilla_core::summarize::{DEFAULT_MODEL, Summarizer};
 use std::collections::HashMap;
@@ -207,7 +207,6 @@ impl Action {
     /// comes with its outcome).
     pub fn changes(&self) -> Changes {
         match self {
-            // A project thread's start forgets a prepared VM that's gone.
             Action::New(req) | Action::Launch { req, .. } | Action::StartLater { req, .. } => {
                 let mut c = Changes::default().with_sidebar();
                 if let Action::Launch { thread, .. } | Action::StartLater { thread, .. } = self {
@@ -223,7 +222,6 @@ impl Action {
             }
             Action::AddProject { .. } => Changes::default().with_sidebar(),
             Action::RemoveProject(id) => Changes::project(id).with_sidebar(),
-            // Only read.
             Action::SetupFixPrompt { project, .. } => Changes::project(project),
             Action::ReviewPrompt(thread) => Changes::thread(thread),
             Action::Retry(thread)
@@ -243,7 +241,6 @@ impl Action {
             | Action::MergePr(thread)
             | Action::MarkReady(thread)
             | Action::LinkPr { thread, .. } => Changes::thread(thread).with_sidebar(),
-            // Its schedules go with it.
             Action::Delete(thread) => Changes {
                 schedules: true,
                 ..Changes::thread(thread).with_sidebar()
@@ -685,7 +682,6 @@ impl Engine {
         let alive = events.clone();
         let (tx, rx) = mpsc::channel();
         let poke = tx.clone();
-        // Summaries run on their own thread: a slow or failing `claude` never holds up syncing.
         let (sum_tx, sum_rx) = mpsc::channel();
         let (sum_db, sum_boat, sum_events) = (db.clone(), boat.clone(), events.clone());
         let (github_tx, github_rx) = mpsc::channel();
@@ -842,10 +838,7 @@ impl Engine {
 
     pub fn send(&self, cmd: Cmd) {
         match cmd {
-            // Straight to their own thread: queued behind a poll or a full sync, a send could
-            // wait seconds before it even started.
             Cmd::Act { action, req } => self.actions.spawn_with(action, None, req),
-            // Not behind the projects' checks, nor each other: a long repo list takes seconds.
             Cmd::ListRepos { req } => {
                 let _ = self.repos_tx.send(req);
             }
@@ -878,7 +871,6 @@ impl Engine {
                 let _ = self.schedules_tx.send(schedules::Job::RunNow(id));
             }
             Cmd::Open(ids) => {
-                // The projects worker reads the open threads' PRs on every sweep.
                 if let Ok(mut s) = self.selected.lock() {
                     s.clone_from(&ids);
                 }
@@ -1035,7 +1027,6 @@ impl Poller {
             let wait = next_tick.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
                 Ok(Cmd::Open(ids)) => {
-                    // Just opened somewhere: read now, not on the next tick.
                     let opened: Vec<String> = ids
                         .iter()
                         .filter(|id| !self.selected.contains(id))
@@ -1061,7 +1052,6 @@ impl Poller {
                 Ok(Cmd::TestSummaries) => {
                     let _ = self.summaries.send(SumJob::Test);
                 }
-                // Handled by the projects worker.
                 Ok(
                     Cmd::CheckGitHub
                     | Cmd::ListRepos { .. }
@@ -1074,7 +1064,6 @@ impl Poller {
                     | Cmd::ListBranches { .. }
                     | Cmd::CheckBranch { .. },
                 ) => {}
-                // Handled by the services worker, the usage worker, the meter worker and the schedule worker.
                 Ok(
                     Cmd::Services(_)
                     | Cmd::ReadUsage
@@ -1175,7 +1164,6 @@ impl Poller {
                         error = Some(w.clone());
                     }
                 }
-                // Not found: the VM may have been deleted outside Flotilla. Checked below.
                 Err(e) if e.boat().and_then(|b| b.status()) == Some(404) => {
                     maybe_gone.push(id.clone())
                 }
@@ -1215,7 +1203,6 @@ impl Poller {
         for id in finished {
             self.turn_finished(id);
         }
-        // A child's turn can end before any poll saw it running.
         for id in settled {
             self.wake_parent(&id);
         }
@@ -1229,7 +1216,6 @@ impl Poller {
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
-            // The turn's records are written by now: what it spent is read too.
             self.lineage_after.remove(&id);
             self.lineage_asked.insert(id.clone(), Instant::now());
             let _ = self.lineage.send(Meter::Spend(id));
@@ -1283,8 +1269,6 @@ impl Poller {
             Ok(report) => {
                 self.status.error = report.errors.first().cloned();
                 self.emit(Event::Status(self.status.clone()));
-                // Requests the agents made meanwhile, and a child's answer it read. (A full sync
-                // changes everything anyway.)
                 let synced: Vec<String> = report.synced.iter().cloned().collect();
                 self.orchestrate();
                 for id in report.finished {
@@ -1293,8 +1277,6 @@ impl Poller {
                 for id in &synced {
                     self.wake_parent(id);
                 }
-                // What a quit left behind: each thread once, after a sync that read its history
-                // (and never while an action is working on it).
                 let started = self.started.clone();
                 let mut skip = self.actions.busy_threads();
                 skip.extend(self.reconciled.iter().cloned());
@@ -1310,7 +1292,6 @@ impl Poller {
             }
             Err(e) => self.set_error(Some(e)),
         }
-        // Every thread's VM, new threads and gone ones, environments: anything.
         self.emit(Event::Changed(Changes::everything()));
     }
 
@@ -1318,7 +1299,6 @@ impl Poller {
     /// summarise the reply.
     fn turn_finished(&mut self, id: String) {
         self.emit(Event::TurnFinished(id.clone()));
-        // A question Codex asked in it comes in with the read after it.
         if self
             .core()
             .and_then(|c| c.store.thread(&id).ok().flatten())
@@ -1329,7 +1309,6 @@ impl Poller {
         self.ask_lineage(&id, Duration::ZERO);
         self.lineage_after
             .insert(id.clone(), Instant::now() + LINEAGE_AFTER);
-        // The turn may have added files or skills.
         self.ask_mentions(&id, Duration::ZERO);
         self.wake_parent(&id);
         let _ = self.summaries.send(SumJob::Reply(id));
@@ -1356,7 +1335,6 @@ impl Poller {
             {
                 continue;
             }
-            // The agents started in one turn answer together, and a turn starts so many.
             let batch = r.turn;
             let outcome = match r.request {
                 Request::Ask { id, questions } => self.ask_user(
@@ -1411,9 +1389,8 @@ impl Poller {
                     });
                 Some(Start::Message { wakes: !up })
             }
-            Request::Cancel { .. } | Request::Ask { .. } => None,
+            Request::Cancel { .. } | Request::Ask { .. } | Request::NewThread { .. } => None,
         };
-        // Only the agent that started a thread may message or stop it.
         let own = |to: &str| {
             side_of(store, parent, to).is_some()
                 || orch::parent(store, to).as_deref() == Some(parent)
@@ -1431,10 +1408,7 @@ impl Poller {
                 orch::MAX_CANCELS_PER_TURN
             );
         }
-        // Counted toward its turn first, so whatever refuses it, the turn is told only so often.
         let mut refused = start.and_then(|_| orch::this_turn(store, parent, batch).err());
-        // A thread it delegated to: not one the user archived or stopped, which the message
-        // would bring back.
         if refused.is_none()
             && let Request::Message { to, .. } = &request
             && side_of(store, parent, to).is_none()
@@ -1454,7 +1428,6 @@ impl Poller {
         if refused.is_none() {
             refused = start.and_then(|start| orch::room(store, parent, start).err());
         }
-        // Last, so only what would go counts toward the tree's hand-offs since the user wrote.
         if refused.is_none() {
             refused = start
                 .filter(|s| orch::spends(*s))
@@ -1481,8 +1454,9 @@ impl Poller {
                             "didn't get your message",
                         )
                     }
-                    // Never refused here (it starts nothing): `ask_user`'s own.
-                    Request::Ask { .. } => return format!("refused: {}", refused.why),
+                    Request::Ask { .. } | Request::NewThread { .. } => {
+                        return format!("refused: {}", refused.why);
+                    }
                 };
                 self.tell(parent, text);
             }
@@ -1517,13 +1491,34 @@ impl Poller {
                 title,
                 task,
             } => self.start_side(parent, &id, &agent, &model, &title, &task, batch),
-            // One of its own agents in its VM: a follow-up there, or a stop.
+            Request::NewThread { id, thread } => {
+                let title = new_title(&thread);
+                let project = thread.project_id.clone();
+                if let Err(refused) = orch::thread_start(store, parent, batch) {
+                    if refused.tell {
+                        self.tell(parent, orch::couldnt_start_text(&title, &id, &refused.why));
+                    }
+                    return format!("refused: {}", refused.why);
+                }
+                match self.start_thread(parent, &id, *thread) {
+                    Ok(t) => {
+                        let mut c = Changes::thread(&t).with_sidebar();
+                        if let Some(p) = &project {
+                            c.add_project(p);
+                        }
+                        added.merge(c);
+                        t
+                    }
+                    Err(e) => {
+                        self.tell(parent, orch::couldnt_start_text(&title, &id, &e));
+                        "failed".to_string()
+                    }
+                }
+            }
             Request::Message { to, text, .. } if side_of(store, parent, &to).is_some() => {
                 self.side_follow_up(parent, &to, &text, batch)
             }
             Request::Cancel { to, .. } if side_of(store, parent, &to).is_some() => {
-                // One that has answered has nothing to stop. Off the poll loop: it may take
-                // its time.
                 let side = side_of(store, parent, &to).filter(|s| s.running());
                 if let Some(conv) = side.and_then(|s| s.conversation) {
                     let server = core.server_agents();
@@ -1533,11 +1528,7 @@ impl Poller {
                 }
                 "cancelled".to_string()
             }
-            // Kept for the child and sent from there, as Flotilla's own messages are: one at a
-            // time, and never bringing back a thread the user archived or stopped since.
-            // It waits for the child's answer once the message reaches it (`tell_now`).
             Request::Message { to, text, .. } => {
-                // Waking its VM: it holds a place among the VMs up from now, until it's sent.
                 if start == Some(Start::Message { wakes: true }) {
                     let _ = orch::reserve_wake(store, &to);
                 }
@@ -1554,7 +1545,6 @@ impl Poller {
                 "sent".to_string()
             }
             Request::Cancel { to, .. } => {
-                // One that has answered (or was stopped already) has nothing to stop.
                 if orch::awaiting(store, &to).is_some() {
                     let _ = orch::set_awaiting(store, &to, false);
                     self.actions.spawn(Action::Interrupt(to));
@@ -1603,7 +1593,6 @@ impl Poller {
         }
         let _ = store.rebuild_messages(parent);
         added.merge(Changes::thread(parent).with_sidebar());
-        // News, as Codex's are, while it waits (a later message may have passed it already).
         let waiting = store.messages(parent).unwrap_or_default().iter().any(|m| {
             m.kind == asks::KIND
                 && m.tool_id.as_deref() == Some(id)
@@ -1646,10 +1635,6 @@ impl Poller {
         use flotilla_core::orchestrate::{self as orch, Start};
         use flotilla_core::store::ThreadState;
         let busy = self.actions.busy_threads();
-        // Codex threads whose turn just ended and whose question, if they asked one, may not be
-        // read yet: until a read begun a little after the turn is in, or a while has passed.
-        // Only the reads of threads waiting on one are kept: one begun before a turn ended never
-        // counts for it.
         let read: HashMap<String, Instant> = match self.lineage_read.lock() {
             Ok(mut r) => {
                 r.retain(|t, _| self.question_due.contains_key(t));
@@ -1679,8 +1664,6 @@ impl Poller {
                 .flatten()
                 .filter(|t| t.state != ThreadState::Expired)
             else {
-                // Its VM is gone: what was kept for it goes nowhere, its parent waits on it no
-                // longer, and a parent whose follow-up was among it is told.
                 let gone = store.thread(thread).ok().flatten();
                 let _ = orch::set_awaiting(store, thread, false);
                 if orch::held(store, thread).iter().any(|k| k.awaited)
@@ -1700,8 +1683,6 @@ impl Poller {
                 let _ = orch::clear_held(store, thread);
                 continue;
             };
-            // Nor while its agent waits on the user's answer to a question: what it's sent would
-            // pass the question. It goes once the user answers, or writes past it.
             if busy.contains(thread)
                 || unread.contains(thread)
                 || !orch::may_wake(store, thread)
@@ -1731,8 +1712,6 @@ impl Poller {
                 }
                 _ => 1,
             };
-            // A delegated thread's VM to start: room for it first (unless a place is held for
-            // it already), and a place held while it starts (`tell_now` lets it go).
             let wakes = !matches!(t.state, ThreadState::Idle | ThreadState::Running);
             if wakes
                 && let Some(p) = orch::parent(store, thread)
@@ -1741,8 +1720,6 @@ impl Poller {
                 if orch::room(store, &p, Start::Message { wakes: true }).is_err() {
                     continue;
                 }
-                // A follow-up asked for while the VM was up wakes it now: it counts toward the
-                // tree's hand-offs here, once. Past them, it doesn't go, and its sender is told.
                 if awaited && !charged {
                     match orch::spend(store, &p) {
                         Ok(()) => {
@@ -1771,8 +1748,6 @@ impl Poller {
             tried.insert(thread.clone(), (id.clone(), tries, Instant::now()));
             sends.push((thread.clone(), id, text));
         }
-        // A child whose VM went after what it was asked reached it (its queue empty): it
-        // won't answer, so its parent waits no longer, and is told.
         for child in orch::waited_on(store) {
             let Some(t) = store
                 .thread(&child)
@@ -1814,13 +1789,11 @@ impl Poller {
         agent: &str,
         model: &str,
     ) -> Result<(String, String), String> {
-        let core = self.core().ok_or("no database")?;
         let provider = if agent.is_empty() {
             parent.provider.clone()
         } else {
             agent.to_string()
         };
-        // Every agent runs on the server, and only these can.
         if !flotilla_core::server_agents::supports(&provider) {
             return Err(format!("{provider} can't run on the server yet"));
         }
@@ -1830,16 +1803,7 @@ impl Poller {
         if provider == parent.provider {
             return Ok((provider, parent.model.clone()));
         }
-        let catalog = match core
-            .store
-            .kv_get("catalog")
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-        {
-            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string())?,
-            None => core.catalog().map_err(|e| e.to_string())?,
-        };
+        let catalog = self.catalog()?;
         let offered = catalog
             .provider(&provider)
             .ok_or_else(|| format!("{provider} isn't available"))?;
@@ -1932,7 +1896,6 @@ impl Poller {
         let outcome = if s.running() { "started" } else { "failed" }.to_string();
         let _ = side::save(&core.store, parent, &s);
         self.emit(Event::Changed(Changes::thread(parent)));
-        // A failed one is reported with its batch, once the turn is over.
         outcome
     }
 
@@ -1952,11 +1915,9 @@ impl Poller {
         let (Some(conv), Some(sb)) = (s.conversation.clone(), t.sandbox_id.clone()) else {
             return "refused".into();
         };
-        // Its last answer goes back first: a follow-up now would take its place.
         if s.running() || !s.reported {
             return "refused: it hasn't answered yet".into();
         }
-        // One started in the VM before agents ran on the server can't carry on.
         let Some(server) = flotilla_core::server_agents::owns(&conv).then(|| core.server_agents())
         else {
             return "refused: it ran before agents ran on the server".into();
@@ -1975,7 +1936,6 @@ impl Poller {
         );
         match sent {
             Ok(resp) => {
-                // Its answer is that prompt's turn's, not the last one's.
                 s.turn = Some(resp.prompt_id);
                 s.status = "running".into();
                 s.batch = batch.to_string();
@@ -2008,7 +1968,6 @@ impl Poller {
             let mut reading = self.side_pages.remove(&s.id).unwrap_or_default();
             let Some(core) = self.core() else { return };
             let now = flotilla_core::util::now_ms();
-            // Its thread's VM gone: it won't answer.
             let t = core.store.thread(&thread).ok().flatten();
             let ended = match &t {
                 None => Some(("failed", "the thread was deleted")),
@@ -2024,21 +1983,16 @@ impl Poller {
                 s.status = status.into();
                 s.error = Some(why.into());
                 s.ended_ms = Some(now);
-                // No one left to tell about a thread that's gone.
                 s.reported |= t.as_ref().is_none_or(|t| t.state == ThreadState::Expired);
                 let _ = flotilla_core::side::save(&core.store, &thread, &s);
                 changes.add_thread(&thread);
                 continue;
             }
-            // Its VM stopped: what it answered by then is its answer; still at work (or with
-            // nothing to say), it was cut off, as its tools can't run. (Stopping: read on until
-            // it's stopped.)
             let stopped = t.as_ref().is_some_and(|t| t.state == ThreadState::Stopped);
             let before = s.clone();
             let server = core.server_agents();
             let read = match (s.conversation.clone(), t.and_then(|t| t.sandbox_id)) {
                 (Some(conv), Some(_)) => {
-                    // One started in the VM before agents ran on the server reads as nothing.
                     flotilla_core::side::read_events(&mut reading, SIDE_PAGES, |c| {
                         server.events_page(&conv, c, 200, None)
                     })
@@ -2070,8 +2024,6 @@ impl Poller {
                 changes.add_thread(&thread);
             }
         }
-        // Batches all answered, whose turn is over: report them (again after a failed send,
-        // now and then).
         if let Some(core) = self.core() {
             for (thread, batch) in flotilla_core::side::unreported(&core.store) {
                 let key = (thread.clone(), batch.clone());
@@ -2100,11 +2052,6 @@ impl Poller {
             return false;
         };
         let store = &core.store;
-        // Not to a VM that's stopped, or a thread that's archived (stopping is what ended them,
-        // often): the send would start the VM again and bring the thread back. It goes once
-        // the VM is up again. But a delegated thread's parent waits for its answer, which comes
-        // after this report: then it starts the VM, as an answer does a parent's (unless the
-        // user stopped or archived it), kept till it may.
         use flotilla_core::orchestrate as orch;
         let waited =
             orch::parent(store, thread).is_some() && orch::awaiting(store, thread).is_some();
@@ -2115,7 +2062,6 @@ impl Poller {
         }) {
             return false;
         }
-        // Not while the turn could still start more of them.
         let over = match store
             .turns(thread)
             .unwrap_or_default()
@@ -2135,8 +2081,6 @@ impl Poller {
         let Some((text, ids)) = flotilla_core::side::report(&sides, batch) else {
             return false;
         };
-        // Kept to go like Flotilla's other messages (one at a time, until boat has it), its
-        // agents counting as reported in the same write.
         let rows: Vec<(String, String)> = sides
             .into_iter()
             .filter(|s| ids.contains(&s.id))
@@ -2170,15 +2114,6 @@ impl Poller {
             .thread(parent)
             .map_err(|e| e.to_string())?
             .ok_or("the delegating thread is gone")?;
-        let catalog = match store
-            .kv_get("catalog")
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-        {
-            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string())?,
-            None => core.catalog().map_err(|e| e.to_string())?,
-        };
         let (provider, model) = self.pick_agent(&p, agent, model)?;
         let Some(core) = self.core() else {
             return Err("no database".into());
@@ -2202,32 +2137,85 @@ impl Poller {
             parent: Some(parent.to_string()),
             branch_tag: None,
         };
-        // Waiting from before its first prompt is written, so that prompt counts.
         orch::set_awaiting(store, id, true).map_err(|e| e.to_string())?;
-        let (child, local) = match flotilla_core::lifecycle::begin_thread(store, &catalog, &req) {
-            Ok(x) => x,
-            Err(e) => {
-                let _ = orch::set_awaiting(store, id, false);
-                return Err(e.to_string());
-            }
-        };
-        // A VM that doesn't start (boat at its limits, say) never answers: the parent is told,
-        // as when the thread couldn't even be made, and waits no longer.
         let title = orch::child_title(title, task);
         let asked = id.to_string();
-        let on_fail = tell_parent(parent, &child.id, move |why| {
-            orch::couldnt_start_text(&title, &asked, why)
+        let started = self.begin_and_launch(req, |child| {
+            Some(tell_parent(parent, child, move |why| {
+                orch::couldnt_start_text(&title, &asked, why)
+            }))
         });
+        if started.is_err()
+            && let Some(core) = self.core()
+        {
+            let _ = orch::set_awaiting(&core.store, id, false);
+        }
+        started
+    }
+
+    /// Start the thread `starter`'s `new_thread` request asked for (`id`, the request's): a
+    /// thread of its own, as New thread starts one, with no parent. Its own starts count toward
+    /// the starter's budget until the user writes in it (`orchestrate::started_by`). If its VM
+    /// doesn't start (boat at its limits, say), it shows why in its own row, with Try again, as
+    /// one you started would; the starter isn't told. Returns its id.
+    fn start_thread(
+        &mut self,
+        starter: &str,
+        id: &str,
+        mut req: NewThread,
+    ) -> Result<String, String> {
+        use flotilla_core::orchestrate as orch;
+        req.id = Some(id.to_string());
+        req.parent = None;
+        let core = self.core().ok_or("no database")?;
+        orch::set_started_by(&core.store, id, starter).map_err(|e| e.to_string())?;
+        let started = self.begin_and_launch(req, |_| None);
+        if started.is_err()
+            && let Some(core) = self.core()
+        {
+            let _ = orch::forget_started_by(&core.store, id);
+        }
+        started
+    }
+
+    /// Write a new thread and start its VM, as `thread.new` does (`Host::new_thread`):
+    /// `begin_thread`, then `Action::Launch`. `on_fail` (given its id) says what to do if the
+    /// VM doesn't start. Returns its id.
+    fn begin_and_launch(
+        &mut self,
+        req: NewThread,
+        on_fail: impl FnOnce(&str) -> Option<OnFail>,
+    ) -> Result<String, String> {
+        let catalog = self.catalog()?;
+        let core = self.core().ok_or("no database")?;
+        let (thread, local) = flotilla_core::lifecycle::begin_thread(&core.store, &catalog, &req)
+            .map_err(|e| e.to_string())?;
+        let on_fail = on_fail(&thread.id);
         self.actions.spawn_with(
             Action::Launch {
-                thread: child.id.clone(),
+                thread: thread.id.clone(),
                 req: Box::new(req),
                 local,
             },
-            Some(on_fail),
+            on_fail,
             None,
         );
-        Ok(child.id)
+        Ok(thread.id)
+    }
+
+    /// The models, as last kept, else from boat.
+    fn catalog(&mut self) -> Result<Catalog, String> {
+        let core = self.core().ok_or("no database")?;
+        match core
+            .store
+            .kv_get("catalog")
+            .ok()
+            .flatten()
+            .and_then(|c| serde_json::from_str(&c).ok())
+        {
+            Some(v) => Catalog::from_value(&v).map_err(|e| e.to_string()),
+            None => core.catalog().map_err(|e| e.to_string()),
+        }
     }
 
     /// Once a child has answered what its parent asked (its turn for it over, however this
@@ -2239,9 +2227,6 @@ impl Poller {
         if orch::awaiting(store, child).is_none() {
             return;
         }
-        // Agents it started in its own VM still out: its answer comes after theirs. And so it
-        // does after anything Flotilla still has to send it (their report, say, kept till it
-        // goes): that gives it another turn.
         if flotilla_core::side::of(store, child)
             .iter()
             .any(|s| s.running() || !s.reported)
@@ -2252,8 +2237,6 @@ impl Poller {
         let (Some(parent), Ok(Some(t))) = (orch::parent(store, child), store.thread(child)) else {
             return;
         };
-        // The waits this answer meets, no longer waiting, in one write: a follow-up's wait
-        // begun meanwhile stays, for its own answer.
         if !orch::answer_waits(store, child).unwrap_or(false) {
             return;
         }
@@ -2416,10 +2399,6 @@ impl Actions {
         let starts = self.starts.clone();
         let locks = self.locks.clone();
         let serial = match &action {
-            // A scheduled thread's start holds it until its first prompt is in, so a send of
-            // yours to it while the VM comes up goes after (as a steer), not first. A message of
-            // Flotilla's own checks the user's Stop and Archive with it held, so neither can
-            // land between that check and the send.
             Action::SendLater { thread, .. }
             | Action::StartLater { thread, .. }
             | Action::Send { thread, .. }
@@ -2439,15 +2418,12 @@ impl Actions {
                 let _turn = serial
                     .as_ref()
                     .map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
-                // A new thread's id is made here rather than in `begin_thread`, so what changes can
-                // name it from the start.
                 let mut run = action.clone();
                 if let Action::New(req) = &mut run
                     && req.id.is_none()
                 {
                     req.id = Some(uuid::Uuid::new_v4().to_string());
                 }
-                // A start (not a scheduled one, which holds the lock throughout) takes its turns.
                 let turns = match &run {
                     Action::Launch { thread, .. } | Action::Retry(thread) => {
                         Some(lock_in(&locks, thread))
@@ -2456,7 +2432,6 @@ impl Actions {
                     _ => None,
                 };
                 let mut changes = run.changes();
-                // Starting again on a project may forget its prepared VM too.
                 if let Action::Retry(t) = &run
                     && let Some(p) = Store::open(&db)
                         .ok()
@@ -2478,7 +2453,6 @@ impl Actions {
                     }),
                 );
                 after(&db, result.as_ref().map(|_| ()).map_err(String::as_str));
-                // A new thread gets a title from its prompt. (A new project's id is no thread's.)
                 let thread = match (&action, &result) {
                     (Action::AddProject { .. }, _) => None,
                     (_, Ok(Outcome::Created(id))) => {
@@ -2487,8 +2461,6 @@ impl Actions {
                     }
                     _ => action.thread().map(str::to_string),
                 };
-                // The VM is up with the prompt in (its first, a wake's or a resume): start the
-                // thread's services in the background, never ahead of the agent.
                 let started = result.is_ok()
                     && matches!(
                         action,
@@ -2536,7 +2508,6 @@ impl Actions {
                     (_, Ok(Outcome::Created(id))) => changes.add_thread(id),
                     _ => {}
                 }
-                // What changed first, so whoever reads the result sees it.
                 let _ = events.send_blocking(Event::Changed(changes));
                 let _ = events.send_blocking(Event::Done {
                     action,
@@ -2641,7 +2612,6 @@ fn setup_fix_prompt(
         .map_err(|e| e.to_string())?
         .ok_or("that setup run is gone")?;
     let scripts = store.scripts(project).map_err(|e| e.to_string())?;
-    // Nice to have: the prompt still says which commit without it.
     let title = github.commit_title(&p.owner, &p.repo, &run.sha).ok();
     Ok(Outcome::Prompt(flotilla_core::fix::setup(
         &p,
@@ -2659,15 +2629,11 @@ fn tell_now(core: &mut Core, thread: &str, id: &str, text: &str) -> flotilla_cor
     use flotilla_core::orchestrate as orch;
     let result = match orch::held(&core.store, thread).into_iter().next() {
         Some(kept) if kept.id == id => {
-            // A parent's follow-up: it waits for its answer from now, a wait of its own given
-            // up if the message doesn't go.
             let wait = if kept.awaited {
                 Some(orch::begin_wait(&core.store, thread)?)
             } else {
                 None
             };
-            // One not counted toward its tree's hand-offs (its VM was up when it was asked for)
-            // counts as it starts the VM again, once; past them, it doesn't.
             let over: Arc<Mutex<Option<orch::Refused>>> = Arc::default();
             if kept.awaited
                 && !kept.charged
@@ -2700,7 +2666,6 @@ fn tell_now(core: &mut Core, thread: &str, id: &str, text: &str) -> flotilla_cor
             }
             let refused = over.lock().unwrap_or_else(|e| e.into_inner()).take();
             match (sent, refused) {
-                // Past the tree's hand-offs: it doesn't go, and its sender is told (once).
                 (_, Some(refused)) => {
                     let _ = orch::delivered(&core.store, thread, id);
                     if refused.tell
@@ -2746,8 +2711,6 @@ fn run_action(
     let store = Store::open(&db).map_err(|e| e.to_string())?;
     let mut core = Core::new(boat, store);
     core.turns = turns;
-    // Nobody pressed anything for a scheduled prompt or a delegated thread's start: its VM only
-    // with starts to spare, keeping boat's reserve for the user's own.
     let delegated = matches!(action, Action::Launch { req, .. } if req.parent.is_some());
     if delegated || matches!(action, Action::SendLater { .. } | Action::StartLater { .. }) {
         core.scheduled = Some(starts);
@@ -2788,7 +2751,6 @@ fn run_action(
         Action::MakePrivate { thread, port } => {
             core.make_private(&thread, port).map(|_| Outcome::Done)
         }
-        // Marked as it was asked: nothing if it's been brought back since.
         Action::Archive(t) => core
             .archive_marked(&t, Some(github), flotilla_core::lifecycle::Waking::Yes)
             .map(|_| Outcome::Done),
@@ -2869,8 +2831,6 @@ fn repos_worker(
                 }
             })
             .map_err(|e| e.to_string());
-        // A failure may mean gh changed (signed out), and so may another account's list: the
-        // projects worker looks again, and shows it.
         if result.as_ref().map_or(true, |(login, _)| {
             github.gh.last_status().login() != Some(login.as_str())
         }) {
@@ -2980,7 +2940,6 @@ impl ProjectsWorker {
     /// Archive a thread on its own, as the menu's Archive does: under Archived at once, then
     /// (a VM that may be up) `.agents/archive` and the VM stopped, by `action`.
     fn archive(&self, store: &Store, id: &str, action: Action) -> bool {
-        // For sitting idle: not if a schedule has come to send to it since it was found idle.
         let archived = match action {
             Action::ArchiveIdle { .. } => store.archive_unless_scheduled(id),
             _ => store.set_archived(id, true).map(|()| true),
@@ -2988,8 +2947,6 @@ impl ProjectsWorker {
         if !matches!(archived, Ok(true)) {
             return false;
         }
-        // Read after the mark, as the host's Archive does. One still starting is stopped
-        // too, once its start has made the VM.
         let state = store.thread(id).ok().flatten().map(|t| t.state);
         self.emit(Event::Changed(Changes::thread(id).with_sidebar()));
         if !matches!(
@@ -3040,7 +2997,6 @@ impl ProjectsWorker {
             flotilla_core::util::now_ms(),
             usize::MAX,
         );
-        // A stopped VM in a project may be woken to run `.agents/archive`: a start spent.
         let may_wake = |id: &str| {
             store.thread(id).ok().flatten().is_some_and(|t| {
                 t.repo_project_id.is_some()
@@ -3052,8 +3008,6 @@ impl ProjectsWorker {
                     )
             })
         };
-        // Those that look stopped wait for a round that has a wake to spare (and boat's starts);
-        // the rest may not wake theirs, which only a VM that stopped since the last look needs.
         let (mut picked, mut wakes, mut room) = (Vec::new(), 0, None);
         for id in due {
             if picked.len() == Self::IDLE_PER_CHECK {
@@ -3276,8 +3230,6 @@ impl ProjectsWorker {
                     let before = store.set_pull_request(&thread, &pr, by_user).ok().flatten();
                     changes.merge(Changes::thread(&thread).with_sidebar());
                     if pr.state == "MERGED" && before.as_deref() != Some("MERGED") {
-                        // First seen already merged: still set the project up, but only say so
-                        // for a recent thread (a rebuild would otherwise announce old merges).
                         let recent = threads
                             .iter()
                             .find(|t| t.id == thread)
@@ -3312,7 +3264,6 @@ impl ProjectsWorker {
         if !changes.is_empty() {
             self.emit(Event::Changed(changes));
         }
-        // Settings → Archiving → "Archive a thread when its pull request merges".
         let summaries = if !merged.is_empty() && flotilla_core::tidy::on_merge(&store) {
             store.thread_summaries().unwrap_or_default()
         } else {
@@ -3326,7 +3277,6 @@ impl ProjectsWorker {
                 .find(|t| t.summary.thread.id == thread)
                 .is_some_and(|t| flotilla_core::tidy::merge_archives(t, &m, now_ms))
                 && self.archive(&store, &thread, Action::Archive(thread.clone()));
-            // An archive is said with its Undo, even for a merge too old to announce.
             if toast || archived {
                 self.emit(Event::PrMerged {
                     thread,
@@ -3348,9 +3298,6 @@ impl ProjectsWorker {
         let Ok(Some(mut p)) = store.project(id) else {
             return;
         };
-        // The VM new threads copy, deleted outside Flotilla (the dashboard, the CLI) or its disk
-        // gone: forget it and set the project up again, rather than have every thread clone the
-        // repo itself.
         if let Some(t) = p.template_sandbox_id.clone()
             && match self.boat.get_sandbox(&t) {
                 Ok(sb) => sb.data_expired_at.is_some(),
@@ -3366,7 +3313,6 @@ impl ProjectsWorker {
         }
         let sha = match self.head(&store, &p) {
             Some(sha) => sha,
-            // GitHub can't be asked: a manual run uses the last commit seen.
             None if manual => match p.head_sha.clone().or(p.template_sha.clone()) {
                 Some(sha) => sha,
                 None => return,
@@ -3441,25 +3387,20 @@ impl ProjectsWorker {
                 && t.state != flotilla_core::store::ThreadState::Expired
         }) {
             let Some(base) = &t.base_sha else { continue };
-            // Behind the default branch says nothing about a PR that merges into another one.
             if flotilla_core::lifecycle::base_branch(store, &t.id, &p.default_branch)
                 != p.default_branch
             {
                 continue;
             }
-            // Count from the branch as it is on GitHub, once pushed: the agent may have merged or
-            // rebased the default branch since the thread started from `base`.
             let tip = match t
                 .branch
                 .as_deref()
                 .map(|b| self.github.branch_head(&p.owner, &p.repo, b))
             {
                 Some(Ok((sha, _))) => sha,
-                // Never pushed, or deleted after a merge: keep the tip last counted from, if any.
                 None | Some(Err(flotilla_core::github::GitHubError::NotFound(_))) => {
                     store.behind_tip(&t.id).unwrap_or_default()
                 }
-                // Rate limits and blips: keep the last count until the next check.
                 Some(Err(_)) => continue,
             };
             let unchanged = store
@@ -3490,15 +3431,12 @@ impl ProjectsWorker {
 
     fn request(&mut self, project: &str, kind: &str, trigger: &str, sha: &str) {
         if let Some(active) = self.runs.get(project) {
-            // An automatic check during a run on the same commit adds nothing; only the user
-            // asks for a second run of it.
             if active.sha == sha && !matches!(trigger, "manual" | "fresh") {
                 return;
             }
             self.queue(project, kind, trigger, sha);
             return;
         }
-        // Merge with a run still waiting on boat's limits, so a fresh one isn't skipped.
         self.queue(project, kind, trigger, sha);
         if let Some((kind, trigger, sha)) = self.pending.remove(project) {
             self.start(project, &kind, &trigger, &sha);
@@ -3520,8 +3458,6 @@ impl ProjectsWorker {
 
     fn start(&mut self, project: &str, kind: &str, trigger: &str, sha: &str) {
         let Some(store) = self.store() else { return };
-        // boat won't start a VM right now, or only a few starts are left this hour (kept for
-        // threads): try again at the next check.
         if let Ok(l) = self.boat.limits()
             && (l.can_start == Some(false)
                 || l.starts_left()
@@ -3533,7 +3469,6 @@ impl ProjectsWorker {
         let Ok(run) = flotilla_core::setup::new_run(&store, project, kind, trigger, sha) else {
             return;
         };
-        // This run is the one try a deleted prepared VM gets.
         let _ = store.clear_template_gone(project);
         let cancel = Arc::new(AtomicBool::new(false));
         let (db, boat, events, flag) = (
@@ -3601,7 +3536,6 @@ impl ProjectsWorker {
                 self.start(&id, &kind, &trigger, &sha);
             }
         }
-        // Waiting on boat's start limits.
         let waiting: Vec<(String, (String, String, String))> = self
             .pending
             .iter()
@@ -3644,8 +3578,6 @@ fn lineage_worker(
     read_at: ReadAt,
 ) {
     use flotilla_core::store::ThreadState;
-    // When each account's limits, and each model's window, were last asked for; when the
-    // threads were last checked for what their agents spent.
     let mut limits_asked: HashMap<&'static str, Instant> = HashMap::new();
     let mut probed: HashMap<(String, String), Instant> = HashMap::new();
     let mut checked: Option<Instant> = None;
@@ -3660,7 +3592,6 @@ fn lineage_worker(
     };
     while let Ok(first) = asks.recv() {
         let mut jobs = vec![first];
-        // A burst of asks reads each thread once.
         while let Ok(job) = asks.try_recv() {
             jobs.push(job);
         }
@@ -3724,7 +3655,6 @@ fn lineage_worker(
             if flotilla_core::lineage::store(&store, &id, &l).unwrap_or(false) {
                 changes.add_thread(&id);
             }
-            // Read after its turn: what was kept for it may go (`Poller::send_held`).
             if let Ok(mut r) = read_at.lock() {
                 r.insert(id.clone(), began);
             }
@@ -3770,9 +3700,6 @@ fn lineage_worker(
 /// database refused), so what Flotilla kept for the thread waits (`Poller::send_held`). New ones
 /// not put in yet are kept in `unshown` until a later read puts them in; a read that found only
 /// questions kept before makes sure they're in too.
-// No read finds questions now: only Codex's, from its records in the VM, came through here
-// (Codex comes back in 0.2.x). Kept for `signed_hand_offs`'s test of it, which is being
-// rewritten apart from this; it can go with that test.
 #[allow(dead_code)]
 fn keep_questions(
     store: &Store,
@@ -3937,8 +3864,6 @@ fn mentions_worker(db: PathBuf, boat: BoatClient, asks: mpsc::Receiver<String>, 
                 .repo_project_id
                 .as_deref()
                 .and_then(|p| store.project(p).ok().flatten());
-            // Claude Code's built-in skills, as the thread's session lists them, or else the
-            // latest session of any thread.
             let transcript = t
                 .conversation_id
                 .as_deref()
@@ -4004,7 +3929,6 @@ fn usage_worker(boat: BoatClient, pokes: mpsc::Receiver<()>, events: Events) {
             Err(mpsc::RecvTimeoutError::Timeout) => false,
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
-        // A burst of actions reads once.
         while pokes.try_recv().is_ok() {}
     }
 }
@@ -4043,8 +3967,6 @@ fn plan_setup<'a>(
     if manual {
         return Some((kind, trigger));
     }
-    // Set up again after a deletion, once, even on a commit whose setup failed (it may have
-    // failed only as an update).
     if p.template_sandbox_id.is_none() && gone {
         return Some((kind, "gone"));
     }
@@ -4068,7 +3990,6 @@ fn plan_setup<'a>(
     } else {
         trigger
     };
-    // A commit whose setup failed stays failed until something changes.
     if last.is_some_and(|r| r.sha == sha && r.state == "failed") {
         return None;
     }
@@ -4095,7 +4016,6 @@ fn summary_worker(db: PathBuf, boat: BoatClient, jobs: mpsc::Receiver<SumJob>, e
             let _ = store.kv_set(SUMMARY_STATUS_KEY, &stored);
         }
         let _ = events.send_blocking(Event::Summaries(status));
-        // A new title, or the reply's line in the sidebar.
         if let (Ok(Some(true)), Some(thread)) = (result, thread) {
             let _ = events.send_blocking(Event::Changed(Changes::thread(&thread).with_sidebar()));
         }
@@ -4110,7 +4030,6 @@ fn run_summary(
     job: SumJob,
 ) -> Result<Option<bool>, String> {
     let s = |e: flotilla_core::Error| e.to_string();
-    // A fresh connection per job, so a Rebuild can move the database file.
     let store = Store::open(db).map_err(s)?;
     let model = store
         .kv_get(SUMMARY_MODEL_KEY)
@@ -4122,7 +4041,6 @@ fn run_summary(
     }
     let mut core = Core::new(boat.clone(), store);
     match job {
-        // Any answer, even one that isn't a title, says the model works.
         SumJob::Test => match Summarizer::new(&model).map_err(s)?.title("Say hello") {
             Ok(_) | Err(flotilla_core::Error::NoAnswer(_)) => Ok(Some(false)),
             Err(e) => Err(s(e)),
@@ -4134,13 +4052,11 @@ fn run_summary(
             ) else {
                 return Ok(None);
             };
-            // Renamed already (here or on another Mac): leave it.
             if t.title != default_title(&prompt)
                 || core.store.summary(&id, "title").map_err(s)?.is_some()
             {
                 return Ok(None);
             }
-            // An answer that isn't a title leaves the default one; summaries still work.
             let title = match Summarizer::new(&model).map_err(s)?.title(&prompt) {
                 Ok(t) => t,
                 Err(flotilla_core::Error::NoAnswer(_)) => return Ok(None),
@@ -4149,7 +4065,6 @@ fn run_summary(
             core.store
                 .set_summary(&id, "title", &id, &title)
                 .map_err(s)?;
-            // The name lives on boat; if renaming there fails, the default title just stays.
             Ok(Some(core.rename(&id, &title).is_ok()))
         }
         SumJob::Reply(id) => {
@@ -4420,7 +4335,6 @@ mod tests {
         };
         let told = at(1_000, 3);
         assert!(usage_news(None, &told));
-        // The same counts 30 s later: nothing to say. Changed counts, or five minutes on: say it.
         assert!(!usage_news(Some(&told), &at(31_000, 3)));
         assert!(usage_news(Some(&told), &at(31_000, 4)));
         assert!(usage_news(
@@ -4431,14 +4345,12 @@ mod tests {
 
     #[test]
     fn a_deleted_prepared_vm_is_set_up_again_once() {
-        // Set up on aaa, then a manual run on aaa failed, then the prepared VM was deleted.
         let forgotten = project(None);
         let failed = run("aaa", "failed");
         assert_eq!(
             plan_setup(&forgotten, "aaa", Some(&failed), "main", false, true),
             Some(("fresh", "gone"))
         );
-        // That try failed too: the commit stays failed until something changes.
         assert_eq!(
             plan_setup(&forgotten, "aaa", Some(&failed), "main", false, false),
             None
@@ -4895,8 +4807,6 @@ mod wire {
         events
     }
 
-    // Each list covers every variant: adding one breaks these matches, and its sample goes in
-    // the list above.
     fn cmd_variant(c: &Cmd) -> usize {
         match c {
             Cmd::Open(_) => 0,
@@ -5098,7 +5008,6 @@ mod wire {
             Action::RemoveProject(s("p1")).changes(),
             Changes::project("p1").with_sidebar()
         );
-        // Every action names something.
         assert!(actions().iter().all(|a| !a.changes().is_empty()));
     }
 
@@ -5193,13 +5102,11 @@ mod stopping {
         let asked_at = Instant::now();
         engine.stop();
         let stopped = Instant::now();
-        // It waited for what was in hand, rather than letting go at once.
         assert!(
             stopped.duration_since(asked_at) >= Duration::from_millis(1200),
             "{:?}",
             stopped.duration_since(asked_at)
         );
-        // Nothing asks after it's stopped, and everything asked was answered before.
         std::thread::sleep(Duration::from_millis(800));
         let a = asked.lock().unwrap();
         assert!(
@@ -5278,7 +5185,6 @@ mod archiving {
                 std::thread::spawn(move || {
                     let mut req = Vec::new();
                     let mut buf = [0u8; 16384];
-                    // Read the head, then the body by its length.
                     loop {
                         let n = conn.read(&mut buf).unwrap_or(0);
                         if n == 0 {
@@ -5310,7 +5216,6 @@ mod archiving {
                         let merged =
                             (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339();
                         let mut repo = serde_json::Map::new();
-                        // `t0: pullRequests(headRefName: "fix-a", …)`
                         for part in query.split(" t").skip(1) {
                             let Some((alias, rest)) =
                                 part.split_once(": pullRequests(headRefName: \"")
@@ -5421,7 +5326,6 @@ mod archiving {
                 if on_merge { "1" } else { "0" },
             )
             .unwrap();
-        // gh that hands over a token, and GitHub at the stand-in.
         let gh = dir.join("gh");
         std::fs::write(&gh, "#!/bin/sh\necho test-token\n").unwrap();
         std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -5478,7 +5382,6 @@ mod archiving {
     fn a_merge_seen_archives_its_thread_unless_kept_running_or_at_work() {
         let (mut w, store, rx, dir) = worker(true);
         w.check_prs(PrCheck::All);
-        // Each merge is said once; only the idle thread's says it was archived.
         assert_eq!(
             merges(&rx),
             [
@@ -5490,7 +5393,6 @@ mod archiving {
         assert!(store.is_archived("a").unwrap());
         assert!(!store.is_archived("b").unwrap());
         assert!(!store.is_archived("c").unwrap());
-        // Undo puts it back, and the next look at the pull requests doesn't archive it again.
         store.set_archived("a", false).unwrap();
         w.check_prs(PrCheck::All);
         assert!(merges(&rx).is_empty());
@@ -5520,10 +5422,8 @@ mod archiving {
         store
             .kv_set(flotilla_core::tidy::IDLE_DAYS_KEY, "3")
             .unwrap();
-        // Nothing has been idle for three days yet.
         w.archive_idle();
         assert!(rx.try_iter().all(|e| !matches!(e, Event::IdleArchived(_))));
-        // Seven idle threads from a month ago.
         let old = (chrono::Utc::now() - chrono::Duration::days(30))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         for i in 0..7 {
@@ -5549,7 +5449,6 @@ mod archiving {
         assert_eq!(said.len(), 1);
         assert_eq!(said[0].len(), ProjectsWorker::IDLE_PER_CHECK);
         assert!(said[0].iter().all(|id| store.is_archived(id).unwrap()));
-        // The rest go the next time; the recent threads stay.
         w.archive_idle();
         let rest: Vec<String> = rx
             .try_iter()
@@ -5665,12 +5564,9 @@ mod archiving {
         w.archive_idle();
         assert_eq!(archived(&rx), ["done", "none", "paused"]);
         assert!(!store.is_archived("weekly").unwrap());
-        // Nor on a later round.
         w.archive_idle();
         assert!(archived(&rx).is_empty());
         assert!(!store.is_archived("weekly").unwrap());
-        // Found idle, then a schedule made (or resumed) for it before the archive is written:
-        // it stays. A merge's archive isn't held.
         store
             .insert_thread(&Thread {
                 created_at: old.clone(),
@@ -5824,16 +5720,13 @@ mod archiving {
                 .flatten()
                 .collect()
         };
-        // boat can't be asked: only the thread with no VM to wake.
         w.archive_idle();
         assert_eq!(archived(&rx), ["novm"]);
-        // Starts to spare: one a round.
         w.boat = boat_with_starts(59);
         w.archive_idle();
         assert_eq!(archived(&rx).len(), 1);
         w.archive_idle();
         assert_eq!(archived(&rx).len(), 1);
-        // Only the reserve left: none.
         w.boat = boat_with_starts(flotilla_core::boat::START_RESERVE - 1);
         w.archive_idle();
         assert!(archived(&rx).is_empty());
@@ -6006,12 +5899,10 @@ mod handing_off {
         let s = &flotilla_core::side::of(&store, "t")[0];
         assert_eq!((s.status.as_str(), s.reported), ("interrupted", false));
         assert!(p.side_reported.is_empty(), "reported to a stopped VM");
-        // Archived, and up (for a moment, as it stops): still not.
         store.set_thread_state("t", ThreadState::Idle).unwrap();
         store.set_archived("t", true).unwrap();
         p.follow_sides();
         assert!(p.side_reported.is_empty(), "reported to an archived thread");
-        // Back, and up: reported.
         store.set_archived("t", false).unwrap();
         p.follow_sides();
         assert_eq!(
@@ -6048,6 +5939,127 @@ mod handing_off {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// `asker`'s agent asked, in turn `turn`, for thread `id` of its own (in `project`, if
+    /// given), as the `new_thread` tool asks.
+    fn new_thread_asked(p: &mut Poller, asker: &str, turn: &str, id: &str, project: Option<&str>) {
+        let new = NewThread {
+            environment: "base".into(),
+            project_id: project.map(str::to_string),
+            provider: "claude-code".into(),
+            model: "haiku".into(),
+            effort: None,
+            fast: false,
+            title: Some("Docs".into()),
+            machine_type: Some("large".into()),
+            prompt: "Write the docs".into(),
+            attachments: Vec::new(),
+            wait_ready: false,
+            on_branch: None,
+            id: Some(id.into()),
+            parent: None,
+            branch_tag: None,
+        };
+        p.core()
+            .unwrap()
+            .server_agents()
+            .request(flotilla_core::server_agents::Requested {
+                thread_id: asker.into(),
+                request: orch::Request::NewThread {
+                    id: id.into(),
+                    thread: Box::new(new),
+                },
+                turn: turn.into(),
+                call: Some(format!("toolu_{id}")),
+                at: flotilla_core::util::now_ms(),
+            });
+    }
+
+    /// A thread of its own that can't even be written (its project removed meanwhile), or that
+    /// gets past the tool over the turn's limit: no thread, and the asker is told, once a turn,
+    /// in words for a thread.
+    #[test]
+    fn a_new_thread_that_cant_start_tells_the_asker() {
+        let (mut p, store, rx, dir) = poller("new-thread-refused");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let gone = "0b5c0f6e-0000-4000-8000-000000000010";
+        new_thread_asked(&mut p, "asker", "turn-1", gone, Some("removed"));
+        p.orchestrate();
+        assert!(store.thread(gone).unwrap().is_none());
+        assert_eq!(orch::started_by(&store, gone), None, "nothing left of it");
+        p.send_held();
+        let text = sent_to(&rx, "asker").expect("the asker wasn't told");
+        let (title, id, why) = orch::parse_couldnt_start(&text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!((title, id), ("Docs", gone));
+        assert!(why.contains("removed"), "{why}");
+        let ids: Vec<String> = (0..=orch::MAX_PER_TURN)
+            .map(|n| format!("0b5c0f6e-0000-4000-8000-{:012}", 100 + n))
+            .collect();
+        for id in &ids {
+            new_thread_asked(&mut p, "asker", "turn-2", id, None);
+        }
+        p.orchestrate();
+        let started = ids
+            .iter()
+            .filter(|id| store.thread(id).unwrap().is_some())
+            .count();
+        assert_eq!(started, orch::MAX_PER_TURN);
+        let over = ids.last().unwrap();
+        let outcome = orch::handled(&store, "asker", over).unwrap().unwrap();
+        assert!(
+            outcome.starts_with("refused: one turn can start at most"),
+            "{outcome}"
+        );
+        assert!(
+            orch::held(&store, "asker")
+                .iter()
+                .any(|k| k.text.contains(over.as_str())
+                    && k.text.contains("this thread didn't start")),
+            "{:?}",
+            orch::held(&store, "asker")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A thread an agent starts with `new_thread` is one of its own, as New thread starts it:
+    /// no parent, nobody waiting on it, a row of its own in the sidebar. When its VM doesn't
+    /// start (here, boat can't be reached), it shows why itself, and the thread that asked for
+    /// it isn't told.
+    #[test]
+    fn a_new_thread_is_its_own_and_tells_no_one() {
+        let (mut p, store, rx, dir) = poller("new-thread");
+        store
+            .insert_thread(&thread("asker", ThreadState::Idle))
+            .unwrap();
+        let id = "0b5c0f6e-0000-4000-8000-000000000007";
+        new_thread_asked(&mut p, "asker", "turn-1", id, None);
+        let added = p.orchestrate();
+        assert!(
+            added.threads.iter().any(|t| t == id) && added.sidebar,
+            "{added:?}"
+        );
+        let t = store.thread(id).unwrap().expect("no thread started");
+        assert_eq!(t.title, "Docs");
+        assert_eq!(orch::parent(&store, id), None);
+        assert!(!orch::parents(&store).contains_key(id));
+        assert_eq!(orch::awaiting(&store, id), None);
+        assert_eq!(orch::started_by(&store, id).as_deref(), Some("asker"));
+        assert_eq!(
+            orch::handled(&store, "asker", id).unwrap().as_deref(),
+            Some(id)
+        );
+        launched(&rx, id);
+        p.send_held();
+        assert_eq!(sent_to_within(&rx, "asker", Duration::from_secs(1)), None);
+        assert!(orch::held(&store, "asker").is_empty());
+        assert!(
+            store.start_error(id).unwrap().is_some(),
+            "its own row says why"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A delegate whose VM doesn't start while its parent is archived: the parent waits no
     /// longer, and isn't told now, which would bring it back and start its VM again; it's told
     /// once the user has it back.
@@ -6057,7 +6069,6 @@ mod handing_off {
         store
             .insert_thread(&thread("parent", ThreadState::Idle))
             .unwrap();
-        // Archived by the time the child's launch ends (here, from before it starts).
         store.set_archived("parent", true).unwrap();
         let child = p
             .delegate(
@@ -6102,10 +6113,8 @@ mod handing_off {
             &[crate::hand_offs::message(rid, "child", "and the docs")],
         );
         p.orchestrate();
-        // It doesn't go (boat can't be reached here, so nor can the VM): it's kept, to go again.
         assert_eq!(sent_to(&rx, "child").as_deref(), Some("and the docs"));
         assert_eq!(orch::held(&store, "child").len(), 1);
-        // Its VM goes: the parent is told.
         store
             .set_thread_state("child", ThreadState::Expired)
             .unwrap();
@@ -6468,7 +6477,6 @@ mod hand_offs {
             );
         }
         assert_eq!(store.threads().unwrap().len(), 4);
-        // Taken: nothing more to carry out. And made again: nothing more starts.
         p.orchestrate();
         asked_for(&mut p, "p", "t2", &[d]);
         assert_eq!(store.threads().unwrap().len(), 4);
@@ -6538,7 +6546,6 @@ mod hand_offs {
                 .unwrap()
                 .is_some_and(|o| o.contains("needs 2 to 4 options"))
         );
-        // The call that asked is the question now; the one refused stays a call.
         let messages = store.messages("p").unwrap();
         assert_eq!(
             messages.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(),
@@ -6558,10 +6565,8 @@ mod hand_offs {
                 .count()
         };
         assert_eq!(news(&rx), 1);
-        // Read again: nothing new.
         p.orchestrate();
         assert_eq!((asks::stored(&store, "p").len(), news(&rx)), (1, 0));
-        // A turn that asks again and again: only so many.
         let asks: Vec<String> = (10..10 + orch::MAX_ASKS_PER_TURN + 2)
             .map(|n| ask(n, two))
             .collect();
@@ -6591,8 +6596,6 @@ mod hand_offs {
             .filter(|n| store.thread(&id(*n)).unwrap().is_some())
             .count();
         assert_eq!(started, orch::MAX_PER_TURN);
-        // The ones that started don't get a VM here (boat can't be reached), so each of those is
-        // told too; of the rest, only the first over.
         let _ = sent_to(&rx, "p", Duration::from_secs(3));
         let told: Vec<String> = orch::held(&store, "p")
             .into_iter()
@@ -6632,13 +6635,11 @@ mod hand_offs {
     /// interrupted at all.
     #[test]
     fn a_turn_stops_so_many_and_none_holds_up_the_poll() {
-        // A VM that runs commands: an agent on the server needs one to start.
         let base = fake_boat(Arc::new(AtomicBool::new(true)));
         let (mut p, store, rx, dir) = poller("cancels", Some(&base));
         store
             .insert_thread(&thread("p", ThreadState::Idle))
             .unwrap();
-        // An agent in p's VM still at work on the server, and one that has answered.
         assert_eq!(
             p.start_side("p", "a-running", "", "", "Review", "Review it [slow]", "t0"),
             "started"
@@ -6655,7 +6656,6 @@ mod hand_offs {
             orch::set_parent(&store, child, "p").unwrap();
             orch::set_awaiting(&store, child, waiting).unwrap();
         }
-        // Those that have answered: nothing to interrupt.
         asked_for(
             &mut p,
             "p",
@@ -6675,7 +6675,6 @@ mod hand_offs {
             server(&mut p).prompt_status(&turn).unwrap().status,
             "running"
         );
-        // A runaway turn: hundreds of stops, of an agent and a delegate still going.
         let requests: Vec<String> = (10..310)
             .map(|n| cancel(&id(n), if n % 2 == 0 { "a-running" } else { "c-waiting" }))
             .collect();
@@ -6694,14 +6693,12 @@ mod hand_offs {
             })
             .count();
         assert_eq!(refused, 300 - orch::MAX_CANCELS_PER_TURN);
-        // The agent's turn on the server stops; the delegate's is interrupted once.
         assert_eq!(turn_over(&mut p, &turn), "interrupted");
         assert_eq!(interrupts(&rx, Duration::from_secs(2)), 1);
         assert!(
             orch::awaiting(&store, "c-waiting").is_none(),
             "its parent waits no longer"
         );
-        // Another turn may stop as many.
         asked_for(&mut p, "p", "t3", &[cancel(&id(400), "a-running")]);
         assert_eq!(
             orch::handled(&store, "p", &id(400)).unwrap().as_deref(),
@@ -6733,7 +6730,6 @@ mod hand_offs {
         let mut ask = |n: usize, json: &str| {
             let t = ["p", "c"][n % 2];
             asked_for(&mut p, t, &format!("t{n}"), &[json.to_string()]);
-            // Each agent it started answers before the next turn (a VM runs only so many).
             for mut s in flotilla_core::side::of(&store, t) {
                 (s.status, s.reported) = ("finished".into(), true);
                 flotilla_core::side::save(&store, t, &s).unwrap();
@@ -6742,7 +6738,6 @@ mod hand_offs {
                 .unwrap()
                 .unwrap_or_default()
         };
-        // One a turn, from the parent and its child in turn.
         for n in 1..=orch::MAX_SINCE_YOU {
             assert!(!ask(n, &agent(n)).starts_with("refused"), "{n}");
         }
@@ -6766,11 +6761,7 @@ mod hand_offs {
                 "Hand-off limit reached (20 since your last message). Send a message to continue."
             )]
         );
-        // A follow-up for the child, its VM up, still goes.
         assert_eq!(ask(42, &message(&id(42), "c", "and the docs")), "sent");
-        // The user writes in the child (their message reaching its agent, as `Core`'s prompt
-        // and steer say: see lifecycle's `only_a_message_of_yours_that_goes_starts_the_hand_offs_again`):
-        // the whole tree may hand off again.
         orch::user_wrote(&store, "c").unwrap();
         for n in 50..50 + orch::MAX_SINCE_YOU {
             assert!(!ask(n, &agent(n)).starts_with("refused"), "{n}");
@@ -6795,7 +6786,6 @@ mod hand_offs {
         for _ in 0..orch::MAX_SINCE_YOU - 1 {
             orch::spend(&store, "p").unwrap();
         }
-        // Both asked for while the VMs are up: not counted.
         asked_for(
             &mut p,
             "p",
@@ -6810,7 +6800,6 @@ mod hand_offs {
             Some("sent")
         );
         let _ = sends(&rx, Duration::from_secs(2));
-        // The VMs stop before they go (boat can't be reached here, so nothing goes through).
         for c in ["c1", "c2"] {
             store.set_thread_state(c, ThreadState::Stopped).unwrap();
             let _ = orch::release_wake(&store, c);
@@ -6821,7 +6810,6 @@ mod hand_offs {
             .into_iter()
             .map(|(t, _)| t)
             .collect();
-        // The last hand-off left goes to one; the other doesn't go, and its sender is told.
         assert_eq!(first.len(), 1, "{first:?}");
         let (went, dropped) = if first[0] == "c1" {
             ("c1", "c2")
@@ -6835,7 +6823,6 @@ mod hand_offs {
             .filter(|t| t.contains("Hand-off limit"))
             .collect();
         assert_eq!(told.len(), 1, "{told:?}");
-        // Tried again (it didn't go through): counted once only, so it's tried, not dropped.
         assert!(orch::held(&store, went).first().is_some_and(|k| k.charged));
         let _ = orch::release_wake(&store, went);
         p.tell_tried.clear();
@@ -6854,8 +6841,6 @@ mod hand_offs {
         let vm = Arc::new(Mutex::new("archived".to_string()));
         let resumes = Arc::new(AtomicUsize::new(0));
         let (state, resumed) = (vm.clone(), resumes.clone());
-        // Its VM can be started, but nothing can be run in it (the agent on the server couldn't
-        // use its tools), so the send fails after the start.
         let base = serve(move |line, path, _| {
             if line.starts_with("GET") && path == "/api/v1/sandboxes/bx_c1" {
                 ok(serde_json::json!({"id": "bx_c1", "state": *state.lock().unwrap()}))
@@ -6888,7 +6873,6 @@ mod hand_offs {
                 .filter(|k| k.text.contains("Hand-off limit"))
                 .count()
         };
-        // At the limit: it doesn't start the VM.
         for _ in 0..orch::MAX_SINCE_YOU {
             orch::spend(&store, "p").unwrap();
         }
@@ -6901,8 +6885,6 @@ mod hand_offs {
         );
         assert!(orch::held(&store, "c1").is_empty());
         assert_eq!(limit(&store), 1);
-        // One left: it counts as it starts the VM (the send then fails here, so it's kept),
-        // and tried again it isn't counted again.
         orch::user_wrote(&store, "p").unwrap();
         for _ in 0..orch::MAX_SINCE_YOU - 1 {
             orch::spend(&store, "p").unwrap();
@@ -6959,7 +6941,6 @@ mod hand_offs {
             .unwrap();
         answered(&store, "c1");
         p.wake_parent("c1");
-        // And a delegate that can't start: an agent that can't run on the server.
         asked_for(&mut p, "p", "t1", &[delegate(&id(1), "nope")]);
         assert!(
             sends(&rx, Duration::from_millis(500)).is_empty(),
@@ -6970,15 +6951,12 @@ mod hand_offs {
             orch::awaiting(&store, "c1").is_none(),
             "the child's answer is in"
         );
-        // Back from the archive, but its VM still stopped by the user: still kept.
         store.set_archived("p", false).unwrap();
         p.send_held();
         assert!(
             sends(&rx, Duration::from_millis(500)).is_empty(),
             "started a VM the user stopped"
         );
-        // The user starts it again (a resume, or a message of theirs): both go, in order, one
-        // at a time.
         store
             .kv_delete(&flotilla_core::lifecycle::stopped_by_user_key("p"))
             .unwrap();
@@ -6999,13 +6977,11 @@ mod hand_offs {
         );
         assert!(orch::holding(&store).is_empty());
         assert_eq!(on_server(&mut p, "p"), told, "each reached its agent");
-        // A VM that stopped by itself is started for an answer.
         store.set_thread_state("p", ThreadState::Stopped).unwrap();
         answered(&store, "c2");
         p.wake_parent("c2");
         assert_eq!(sent_to(&rx, "p", Duration::from_secs(3)).len(), 1);
         assert_eq!(on_server(&mut p, "p").len(), 3);
-        // The parent's message to a child the user stopped: not sent, and the parent is told.
         store.set_thread_state("c2", ThreadState::Stopped).unwrap();
         store
             .kv_set(&flotilla_core::lifecycle::stopped_by_user_key("c2"), "1")
@@ -7038,12 +7014,9 @@ mod hand_offs {
         let first = sent_to(&rx, "p", Duration::from_secs(3));
         assert_eq!(first.len(), 1, "{first:?}");
         assert!(orch::parse_answer(&first[0]).is_some_and(|a| a.1 == "c1"));
-        // It didn't go (the VM couldn't be reached): both are still kept, and it isn't tried
-        // again at once.
         assert_eq!(orch::held(&store, "p").len(), 2);
         p.send_held();
         assert!(sent_to(&rx, "p", Duration::from_millis(500)).is_empty());
-        // Later, it goes, then the next.
         up.store(true, Ordering::SeqCst);
         due(&mut p, "p");
         p.send_held();
@@ -7120,7 +7093,6 @@ mod hand_offs {
         store.set_thread_state("p", ThreadState::Stopped).unwrap();
         assert!(!p.report_batch("p", "b1"));
         assert!(sends(&rx, Duration::from_millis(300)).is_empty());
-        // Back and up, with a child's answer already going: the batch is kept, and goes after.
         store.set_thread_state("p", ThreadState::Idle).unwrap();
         answered(&store, "c1");
         p.wake_parent("c1");
@@ -7159,7 +7131,6 @@ mod hand_offs {
         orch::hold(&store, "c", "[flotilla] \"X\" (g1) finished:\n\nDone.").unwrap();
         let orch::Kept { id, text, .. } = orch::held(&store, "c").remove(0);
         orch::reserve_wake(&store, "c").unwrap();
-        // The user stops it, then the send runs.
         store
             .kv_set(&flotilla_core::lifecycle::stopped_by_user_key("c"), "1")
             .unwrap();
@@ -7175,7 +7146,6 @@ mod hand_offs {
         );
         assert_eq!(orch::held(&store, "c").len(), 1);
         assert!(!orch::reserved(&store, "c"));
-        // Or archives it.
         store
             .kv_delete(&flotilla_core::lifecycle::stopped_by_user_key("c"))
             .unwrap();
@@ -7194,7 +7164,6 @@ mod hand_offs {
             store.is_archived("c").unwrap(),
             "brought back from the archive"
         );
-        // Back: it goes.
         store.set_archived("c", false).unwrap();
         p.actions.spawn(Action::Tell {
             thread: "c".into(),
@@ -7255,7 +7224,6 @@ mod hand_offs {
             1,
             "the second waits its turn"
         );
-        // The child answers the first before the second goes.
         let settle = |store: &Store, prompt: &str| {
             let mut turn = store
                 .turns("c")
@@ -7271,7 +7239,6 @@ mod hand_offs {
         assert_eq!(turn_over(&mut p, &first), "finished");
         settle(&store, &first);
         p.wake_parent("c");
-        // The second goes to the child, the first answer to the parent.
         p.send_held();
         let sends = sends(&rx, Duration::from_secs(3));
         assert!(
@@ -7288,7 +7255,6 @@ mod hand_offs {
             orch::awaiting(&store, "c").is_some(),
             "it waits for the second's answer"
         );
-        // Its answer goes back too.
         let second = store
             .turns("c")
             .unwrap()
@@ -7314,7 +7280,6 @@ mod hand_offs {
             .insert_thread(&thread("p", ThreadState::Idle))
             .unwrap();
         answered(&store, "c1");
-        // Its agents answered; their report is kept (boat can't be reached here).
         orch::hold(&store, "c1", "[flotilla] Review: Looks fine.").unwrap();
         p.wake_parent("c1");
         assert!(
@@ -7322,7 +7287,6 @@ mod hand_offs {
             "the parent was told too soon"
         );
         assert!(orch::awaiting(&store, "c1").is_some());
-        // It reached the child (and that turn is over): now it's the answer.
         let kept = orch::held(&store, "c1").remove(0);
         orch::delivered(&store, "c1", &kept.id).unwrap();
         p.wake_parent("c1");
@@ -7342,7 +7306,6 @@ mod hand_offs {
         store
             .insert_thread(&thread("p", ThreadState::Idle))
             .unwrap();
-        // Its task delivered, no answer yet; and another that had a follow-up delivered.
         for child in ["c1", "c2"] {
             store
                 .insert_thread(&thread(child, ThreadState::Running))
@@ -7472,12 +7435,10 @@ mod hand_offs {
         let told = sent_to(&rx, "p", Duration::from_secs(3));
         assert!(told.len() == 1 && told[0].contains("OLD"), "{told:?}");
         assert!(side_now(&store, "p", "s1").reported);
-        // That turn of the thread's ends (as a poll would find).
         for mut turn in store.turns("p").unwrap() {
             (turn.status, turn.done, turn.settled) = ("finished".into(), true, true);
             store.update_turn(&turn).unwrap();
         }
-        // A follow-up: its own turn, in its conversation.
         asked_for(&mut p, "p", "b2", &[message("m1", "s1", "NEW")]);
         let s = side_now(&store, "p", "s1");
         assert_eq!(s.conversation.as_deref(), Some(conv.as_str()));
@@ -7518,7 +7479,6 @@ mod hand_offs {
             store.insert_thread(&thread(c, ThreadState::Idle)).unwrap();
             orch::set_parent(&store, c, "p").unwrap();
             orch::set_awaiting(&store, c, true).unwrap();
-            // One answered; one answered, then had a follow-up still at work when the VM stopped.
             let (done, cut) = (format!("{c}1"), format!("{c}2"));
             for (id, task) in [(&done, "Looks fine. 9/10."), (&cut, "OLD ANSWER")] {
                 assert_eq!(p.start_side(c, id, "", "", "Review", task, "b1"), "started");
@@ -7573,7 +7533,6 @@ mod hand_offs {
             ),
             ("interrupted", None, Some("the VM stopped"))
         );
-        // Stopped on the server too.
         for turn in &slow {
             assert_eq!(turn_over(&mut p, turn), "interrupted");
         }
@@ -7594,9 +7553,7 @@ mod hand_offs {
             1,
             "the VM wasn't started for it"
         );
-        // Its answer comes after the report: its parent still waits for it.
         assert!(orch::awaiting(&store, "c").is_some());
-        // The one the user stopped: its report waits for them to start it again.
         assert!(
             flotilla_core::side::of(&store, "away")
                 .iter()
@@ -7633,7 +7590,6 @@ mod hand_offs {
                 .and_then(|m| m.status)
         };
         assert_eq!(status(&store).as_deref(), Some(asks::WAITING));
-        // Its child answers meanwhile.
         answered(&store, "c1");
         p.wake_parent("c1");
         p.send_held();
@@ -7643,7 +7599,6 @@ mod hand_offs {
         );
         assert!(on_server(&mut p, "p").is_empty());
         assert_eq!(status(&store).as_deref(), Some(asks::WAITING));
-        // Its send asked for already when the question came: kept.
         let orch::Kept { id: kept, text, .. } = orch::held(&store, "p").remove(0);
         p.actions.spawn(Action::Tell {
             thread: "p".into(),
@@ -7654,7 +7609,6 @@ mod hand_offs {
         assert!(on_server(&mut p, "p").is_empty());
         assert_eq!(status(&store).as_deref(), Some(asks::WAITING));
         assert_eq!(orch::held(&store, "p").len(), 1);
-        // The user answers (its message going as any of theirs does): then it goes.
         let answer = asks::Answer {
             answers: vec![vec!["Yes".into()]],
             local: "local-1".into(),
@@ -7730,7 +7684,6 @@ mod hand_offs {
             .conn()
             .execute_batch("DROP TRIGGER refuse_asks;")
             .unwrap();
-        // Put in by a later read that finds nothing new: said as new then, so it's shown.
         assert_eq!(
             keep_questions(&store, "p", &asked, &mut unshown),
             Some(vec!["call_1".to_string()])
@@ -7760,7 +7713,6 @@ mod hand_offs {
         let db = Arc::new(std::sync::OnceLock::<PathBuf>::new());
         let state = Arc::new(std::sync::Mutex::new(Boat::default()));
         let (path, shared) = (db.clone(), state.clone());
-        // A question comes in, asked in turn `t<n>`.
         let ask = move |b: &mut Boat| {
             b.asked += 1;
             let store = Store::open(path.get().unwrap()).unwrap();
@@ -7786,7 +7738,6 @@ mod hand_offs {
                     .strip_prefix("/api/v1/sandboxes/")
                     .is_some_and(|id| !id.contains('/') && !id.contains('?'))
             {
-                // Read before the message goes.
                 if b.armed {
                     b.armed = false;
                     ask(&mut b);
@@ -7811,7 +7762,6 @@ mod hand_offs {
                 .filter(|m| m.kind == asks::KIND && m.status.as_deref() == Some(asks::WAITING))
                 .count()
         };
-        // The send to the thread has run (it went or not, or it stopped short).
         let told = |rx: &mpsc::Receiver<Event>| {
             let until = Instant::now() + Duration::from_secs(10);
             while let Ok(e) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -7822,7 +7772,6 @@ mod hand_offs {
             }
             false
         };
-        // 1. A turn under way: the message would go as a steer.
         state.lock().unwrap().armed = true;
         printed(&store, "p", "t1", "working");
         store.insert_turn("p", "t1", "running").unwrap();
@@ -7832,8 +7781,6 @@ mod hand_offs {
         assert_eq!(state.lock().unwrap().asked, 1);
         assert!(on_server(&mut p, "p").is_empty(), "step 1");
         assert_eq!(waiting(&store), 1);
-        // 2. The user answered (their message is in the turn) and the turn ended: it goes
-        // again, as a prompt, and another question comes in as it does.
         let answer = asks::Answer {
             answers: vec![vec!["Yes".into()]],
             local: "local-2".into(),
@@ -7909,8 +7856,6 @@ mod counting_spend {
         let store = Store::open(&db).unwrap();
         let prices = flotilla_core::prices::for_db(&db);
         let now = flotilla_core::util::now_ms();
-        // The first fetch failed (dated a year on, so no real one is tried while this runs,
-        // however slowly: none is for a minute after a failure).
         let failed = now + 365 * 86_400_000;
         assert!(!prices.ensure_with(false, failed, || None));
         let t = Thread {
@@ -7974,7 +7919,6 @@ mod counting_spend {
                 }
             )
         );
-        // A minute on, the prices are fetched; the next read finds the same records.
         let doc: serde_json::Value = serde_json::from_str(include_str!(
             "../../flotilla-core/testdata/prices/litellm.json"
         ))

@@ -125,7 +125,6 @@ pub fn logo_of(account: &str) -> Option<&'static str> {
 /// The window closest to its limit across the accounts, with its account: what the readout
 /// beside boat's counts shows.
 pub fn tightest(all: &[AccountLimits], now_ms: i64) -> Option<(&AccountLimits, &LimitWindow)> {
-    // On a tie, the first (accounts come by name), as the iPhone picks.
     all.iter()
         .flat_map(|l| windows(l, now_ms).into_iter().map(move |w| (l, w)))
         .max_by(|a, b| a.1.used.cmp(&b.1.used).then(std::cmp::Ordering::Greater))
@@ -233,7 +232,6 @@ fn pace_from(
             (0, start)
         }
     };
-    // Percent per ms.
     let rate = f64::from(w.used.saturating_sub(from_used)) / (read_ms - from_at) as f64;
     let used = f64::from(w.used);
     let out = (rate > 0.).then(|| read_ms + ((100. - used) / rate) as i64);
@@ -383,13 +381,10 @@ mod tests {
             Pace::RunsOut { at_ms } => Some((at_ms - now) / hour),
             Pace::Ends { .. } => None,
         };
-        // 2 days in at 73%, with no reading from a day back: 36.5% a day since the reset, so
-        // out in about 17 hours.
         let fast = w(73, Some(&at(now + 5 * day)));
         let p = paces(&fast, now, now);
         assert_eq!(froms(&p), [PaceFrom::Reset]);
         assert_eq!(out_in(p[0].0), Some(17));
-        // 32% of it in the last day: out in about 20 hours, within 12 of 17: the sooner alone.
         let close = LimitWindow {
             earlier: a_day_back(41),
             ..fast.clone()
@@ -397,13 +392,11 @@ mod tests {
         let p = paces(&close, now, now);
         assert_eq!(froms(&p), [PaceFrom::Reset]);
         assert_eq!(out_in(p[0].0), Some(17));
-        // 60% in the last day: out in about 11 hours, the sooner now.
         let busy = LimitWindow {
             earlier: a_day_back(13),
             ..fast.clone()
         };
         assert_eq!(froms(&paces(&busy, now, now)), [PaceFrom::LastDay]);
-        // 3% in the last day: ending near 88%, far from the reset pace's 17 hours: both.
         let calm = LimitWindow {
             earlier: a_day_back(70),
             ..fast.clone()
@@ -414,7 +407,6 @@ mod tests {
             panic!("3% a day lasts");
         };
         assert_eq!(percent.round(), 88.);
-        // None in the last day: it ends where it is, and is never used up.
         let idle = LimitWindow {
             earlier: a_day_back(73),
             ..fast.clone()
@@ -423,10 +415,8 @@ mod tests {
             paces(&idle, now, now)[0],
             (Pace::Ends { percent: 73. }, PaceFrom::LastDay)
         );
-        // Read an hour ago: the projection runs from the reading, not from now.
         let p = paces(&busy, now - hour, now);
         assert_eq!(out_in(p[0].0), Some(9));
-        // Under a day since the reset: no last day's pace, whatever was kept.
         let young = LimitWindow {
             earlier: Some(flotilla_proto::LimitReading {
                 used: 1,
@@ -435,19 +425,16 @@ mod tests {
             ..w(30, Some(&at(now + 6 * day + hour)))
         };
         assert_eq!(froms(&paces(&young, now, now)), [PaceFrom::Reset]);
-        // Late in a slow week: 13% in 5 days 20 hours, about 16% by its reset.
         let slow = w(13, Some(&at(now + day + 4 * hour)));
         let p = paces(&slow, now, now);
         let Pace::Ends { percent } = p[0].0 else {
             panic!("13% in most of a week lasts");
         };
         assert_eq!(percent.round(), 16.);
-        // Too soon, used up, unused, or no reset: nothing to say.
         assert!(paces(&w(40, Some(&at(now + 7 * day - hour))), now, now).is_empty());
         assert!(paces(&w(100, Some(&at(now + day))), now, now).is_empty());
         assert!(paces(&w(0, Some(&at(now + day))), now, now).is_empty());
         assert!(paces(&w(50, None), now, now).is_empty());
-        // No length: only the last day's pace can say.
         let untold = |w: &LimitWindow| LimitWindow {
             minutes: None,
             ..w.clone()
@@ -473,7 +460,6 @@ mod tests {
             read_ms: now,
         };
         assert_eq!(windows(&l, now).len(), 1);
-        // A reset crossed since the last look, however long ago that was; none twice.
         let reset = iso_to_ms_or("2026-11-01T15:00:00Z");
         assert!(
             reset_between(std::slice::from_ref(&l), reset - 1_000, reset + 9_000),
@@ -512,7 +498,6 @@ mod tests {
             Some("chatgpt"),
             "a tie keeps the first"
         );
-        // Used up and not reset yet: the thread's account can't run a turn.
         let c = ContextUse {
             used: 1,
             account: Some("claude".into()),
@@ -535,7 +520,6 @@ mod tests {
             )
             .is_none()
         );
-        // A model's own window used up stops only threads on that model.
         let fable = [AccountLimits {
             windows: vec![LimitWindow {
                 id: "seven_day_fable".into(),

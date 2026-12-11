@@ -120,7 +120,6 @@ impl Backend {
     /// If another Flotilla holds the database, or it moved to another, none of it runs, and
     /// the UI is told why (and [`Backend::instead`] says what it can use instead).
     pub fn this_mac(db: &Path, offline: bool, to_ui: smol::channel::Sender<ServerMsg>) -> Backend {
-        // This Mac's last server, still finishing: it lets go of the database when it's done.
         wait_retired();
         let mode = if offline {
             flotilla_engine::host::Mode::Offline
@@ -183,7 +182,6 @@ impl Backend {
                 };
             }
         };
-        // Over the Unix socket this machine's user needs no token, and is the server's machine.
         let tcp = target.tcp();
         let client_id = token
             .as_ref()
@@ -460,7 +458,6 @@ mod tests {
         std::fs::create_dir_all(box_.parent().unwrap()).unwrap();
         thread(&mac, "t-mac", "On This Mac");
         thread(&box_, "t-box", "On the box");
-        // The box: another server, reached over its socket (as `flotilla serve` would be).
         let server = flotilla_server::Local::start(
             box_.clone(),
             Some(socket_for(&box_)),
@@ -480,8 +477,6 @@ mod tests {
         assert_eq!(sidebar(&first).threads[0].thread.title, "On This Mac");
         assert!(matches!(backend.uploader(), Uploader::Local(_)) && backend.access().is_some());
 
-        // To the box, as `switch` does: This Mac's server finishes off this thread, and its lock
-        // goes with it before This Mac can start again.
         backend.retire();
         wait_retired();
         assert_eq!(flotilla_core::lock::holder(&mac), None);
@@ -499,7 +494,6 @@ mod tests {
             ["On the box"]
         );
         assert!(backend.access().is_none());
-        // Nothing more comes from This Mac's: its channel is closed with it.
         std::thread::sleep(Duration::from_millis(200));
         while let Ok(m) = first.try_recv() {
             assert!(
@@ -509,7 +503,6 @@ mod tests {
         }
         assert!(first.is_closed() || first.sender_count() == 0);
 
-        // Back to This Mac: the lock is taken again.
         backend.retire();
         let (tx, third) = smol::channel::unbounded();
         let backend = Backend::this_mac(&mac, true, tx);

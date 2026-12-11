@@ -55,8 +55,6 @@ pub fn mcp_config(url: &str, token: &str) -> String {
         "type": "http",
         "url": url,
         "headers": {"Authorization": format!("Bearer {token}")},
-        // A build or test run in the VM can be quiet for minutes: Claude Code would give up
-        // on a call that's said nothing for 5.
         "timeout": 900_000,
     }}})
     .to_string()
@@ -116,7 +114,6 @@ done
             });
         match written {
             Ok(()) => path.to_string_lossy().into_owned(),
-            // Never the real one: one that ends at once without answering.
             Err(_) => "true".into(),
         }
     })
@@ -139,8 +136,6 @@ pub fn command(l: &Launch) -> Command {
         "--strict-mcp-config",
         "--mcp-config",
         &mcp_config(&l.mcp_url, l.mcp_token),
-        // `project`: the repo's skills, commands and subagents, which are all its working
-        // folder holds (its settings never are).
         "--setting-sources",
         "user,project",
         "--model",
@@ -154,7 +149,6 @@ pub fn command(l: &Launch) -> Command {
     if let Some(s) = l.session {
         c.args(["--resume", s]);
     }
-    // Its environment is only what it needs: nothing of the server's own secrets.
     c.env_clear();
     for k in PASSED_ENV {
         if let Some(v) = std::env::var_os(k) {
@@ -163,8 +157,6 @@ pub fn command(l: &Launch) -> Command {
     }
     c.env("CLAUDE_CONFIG_DIR", l.config_dir)
         .env("DISABLE_AUTOUPDATER", "1")
-        // A tool call in the VM can take minutes (a build, a test run), and waits for its
-        // answer: not moved to the background after 2.
         .env("MCP_TOOL_TIMEOUT", "900000")
         .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0");
     if let Some(t) = &l.token {
@@ -207,6 +199,16 @@ those are for you.
 - `message` sends one a follow-up (`to`: its id), answered the same way; `cancel` stops it.
 - The other agent sees only the task you write, so make it stand alone. Ask a delegated one to \
 commit and push its branch when you need its changes.
+
+## Starting a thread of its own
+
+`new_thread` starts a thread for the user as if they'd started it from the app: its own row in \
+their sidebar, its own VM and branch, and no parent. It isn't a hand-off: it never reports back \
+here, and `message` and `cancel` don't reach it. Use it only when the user asks for a separate \
+or standalone thread they'll follow themselves (\"start a new thread for X\"). For work whose \
+result you need, use `delegate`. Its `prompt` is all its agent sees, so make it stand alone. It \
+returns at once with the thread's id and title: tell the user you started it, by its title, and \
+read it later with `read_thread` if they ask.
 
 ## Asking the user
 
@@ -470,8 +472,6 @@ impl Turn {
             Some("result") => {
                 let ok = line.get("is_error").and_then(Value::as_bool) != Some(true)
                     && line.get("subtype").and_then(Value::as_str) == Some("success");
-                // A failure it explains only here (a sign-in that lapsed, a model it can't
-                // use): said in the thread.
                 if !ok
                     && let Some(why) = line
                         .get("result")

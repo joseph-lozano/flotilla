@@ -30,7 +30,6 @@ pub const CODEX_TOOL: &str = "request_user_input_async";
 /// names it.
 pub const FLOTILLA_TOOL: &str = "flotilla ask";
 
-// What one ask may hold (the `ask` tool checks as it's called).
 pub const MAX_QUESTIONS: usize = 3;
 pub const MIN_OPTIONS: usize = 2;
 pub const MAX_OPTIONS: usize = 4;
@@ -402,10 +401,8 @@ mod tests {
         let a = read();
         assert_eq!(store_new(&store, &a), Some(vec![a[0].id.clone()]));
         assert_eq!(store_new(&store, &a), None);
-        // Read again without it (a forked VM): kept.
         assert_eq!(store_new(&store, &[]), None);
         assert_eq!(stored(&store, "t1"), a);
-        // An answer, then the message that took it didn't go: it's forgotten.
         set_answer(
             &store,
             "t1",
@@ -423,7 +420,6 @@ mod tests {
         assert!(!drop_answer_of(&store, "t1", "local-2").unwrap());
         assert!(drop_answer_of(&store, "t1", "unsent-1").unwrap());
         assert_eq!(of_thread(&store, "t1")[0].answer, None);
-        // An answer and its message go together, and leave together.
         let answer = Answer {
             answers: vec![vec!["beta.txt".into()]],
             local: "local-3".into(),
@@ -453,7 +449,6 @@ mod tests {
                 && of_thread(&store, "t1")[0].answer.is_none()
         );
         assert!(!drop_with_message(&store, "t1", "local-3").unwrap());
-        // Its message reaches boat: the answer goes with it, to boat's id.
         let answer = Answer {
             answers: vec![vec!["beta.txt".into()]],
             local: "local-4".into(),
@@ -546,7 +541,6 @@ mod tests {
             ..q("A?", &[])
         };
         assert!(refused(vec![long]).contains("description"));
-        // Kept as asked by the call, in its turn.
         let a = from_request(
             "r1",
             vec![q("A?", &["a", "b"])],

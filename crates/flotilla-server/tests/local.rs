@@ -90,7 +90,6 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
     let db = dir.0.join("flotilla.db");
     let store = flotilla_core::store::Store::open(&db).unwrap();
     store.insert_thread(&thread("t1", "On This Mac")).unwrap();
-    // A link a past run (or `flotilla serve`) gave out doesn't lead here now.
     store
         .kv_set(
             flotilla_engine::host::SERVER_URL_KEY,
@@ -100,14 +99,12 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
     let socket = dir.0.join("run").join("server.sock");
 
     let local = Local::start(db.clone(), Some(socket.clone()), Mode::Offline).unwrap();
-    // The lock says it's the app's, and where the CLI goes.
     let holder = lock::holder(&db).unwrap();
     assert_eq!(
         (holder.kind.as_str(), holder.address.as_deref()),
         ("app", Some(format!("unix:{}", socket.display()).as_str()))
     );
     assert_eq!(local.socket(), Some(socket.as_path()));
-    // One engine per database: a second can't start, and another app is no server to use.
     assert_eq!(
         Local::start(db.clone(), None, Mode::Offline).err(),
         Some(Refusal {
@@ -116,7 +113,6 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
         })
     );
 
-    // The window, through the pipe.
     let door = local.doorway();
     let window = Seen::connect(Target::Memory(Pipe::new(move || door.open())), None);
     assert_eq!(
@@ -128,7 +124,6 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
             .collect::<Vec<_>>(),
         ["On This Mac"]
     );
-    // The CLI, through the socket: the same views, and requests that write.
     let cli = Seen::connect(Target::Unix(socket.clone()), None);
     assert_eq!(cli.sidebar().threads.len(), 1);
     assert_eq!(cli.ask(1, Request::MarkUnread(s("t1"))), Ok(Reply::Done));
@@ -143,7 +138,6 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
         },
         _ => None,
     });
-    // No clients yet: there's nothing to pair with.
     assert_eq!(
         window
             .ask(1, Request::PairCode { ttl_secs: None })
@@ -152,7 +146,6 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
         Some("Let other clients connect first")
     );
 
-    // Let clients in, on this machine: a phone pairs and connects with its token.
     let access = local.access();
     let opened = access.open(0, false).unwrap();
     assert!(
@@ -171,13 +164,11 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
         Some(paired.token.0.clone()),
     );
     assert_eq!(phone.sidebar().threads.len(), 1);
-    // Without a token, nothing.
     let stranger = Seen::connect(Target::parse(&opened.url).unwrap(), None);
     stranger.wait("a refusal", |m| {
         matches!(m, ServerMsg::Connection(Connection::Refused { .. })).then_some(())
     });
 
-    // No more clients: the phone is dropped, and no code can be made.
     access.close();
     phone.wait("the phone dropped", |m| {
         matches!(m, ServerMsg::Connection(Connection::Offline { .. })).then_some(())
@@ -189,11 +180,9 @@ fn the_apps_server_lets_in_its_window_the_cli_and_clients_it_allows_then_lets_go
             .as_deref(),
         Some("Let other clients connect first")
     );
-    // The window and the CLI carry on.
     assert!(window.ask(4, Request::CachedRepos).is_ok());
     assert!(cli.ask(2, Request::CachedRepos).is_ok());
 
-    // Stopped: the lock and the socket are gone the moment it returns.
     drop(local);
     assert_eq!(lock::holder(&db), None);
     assert!(!socket.exists());
@@ -219,7 +208,6 @@ fn retry_connects_at_once_rather_than_after_the_wait() {
         .insert_thread(&thread("t1", "Down at first"))
         .unwrap();
     let seen = Seen::connect(Target::Unix(socket.clone()), None);
-    // Five tries failed: the next waits at least 4 s × 0.67.
     for _ in 0..5 {
         seen.wait("a failed try", |m| {
             matches!(m, ServerMsg::Connection(Connection::Offline { .. })).then_some(())
@@ -252,14 +240,12 @@ fn letting_clients_in_from_a_stopped_server_changes_nothing_for_the_next() {
             .unwrap()
     };
     let first = Local::start(db.clone(), None, Mode::Offline).unwrap();
-    // Kept by something that finishes late (the app's background step).
     let late = first.access();
     late.open(0, false).unwrap();
     drop(first);
     assert_eq!(url(), None);
     let next = Local::start(db.clone(), None, Mode::Offline).unwrap();
     let opened = next.access().open(0, false).unwrap();
-    // The old one can neither open nor close the next one's door.
     assert!(late.open(0, false).is_err());
     late.close();
     assert_eq!(url(), Some(opened.url));
@@ -389,7 +375,6 @@ fn a_server_here_is_offered_and_a_moved_database_is_refused() {
     let _ = stop.send(());
     rt.block_on(serving).unwrap().unwrap();
 
-    // Moved: `flotilla serve` and This Mac's server each refuse, saying where, and hold nothing.
     let moved = flotilla_core::owner::Moved::to("srv_box", Some(s("https://box.tail1.ts.net")));
     flotilla_core::owner::mark_moved(&db, &moved).unwrap();
     let e = rt

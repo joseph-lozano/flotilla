@@ -299,8 +299,6 @@ impl Request {
             }
             Request::NewThread(n) if !n.attachments.is_empty() => Some(files),
             Request::Send { files: f, .. } if !f.is_empty() => Some(files),
-            // Named, not left to the rest: nothing an assistant asks makes a link public, or
-            // changes how long one stays public.
             Request::MakePublic { .. } | Request::MakePrivate { .. } => {
                 Some(format!("Assistants can't {}", self.verb()))
             }

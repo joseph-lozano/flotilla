@@ -138,7 +138,6 @@ mod tests {
     fn dev_vm_names_keep_the_title() {
         assert_eq!(Flavor::Dev.vm_name("Fix the build"), "dev · Fix the build");
         assert_eq!(Flavor::Dev.title_of("dev · Fix the build"), "Fix the build");
-        // Renamed outside Flotilla: the name is the title.
         assert_eq!(Flavor::Dev.title_of("Fix the build"), "Fix the build");
         assert_eq!(Flavor::Release.vm_name("dev · x"), "dev · x");
         assert_eq!(Flavor::Release.title_of("dev · x"), "dev · x");

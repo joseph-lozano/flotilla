@@ -62,14 +62,11 @@ struct UsageSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Palette.background)
-        // Just as tall as what it shows (large text: the whole screen).
         .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.height(height), .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Palette.background)
-        // A container, so what's in it keeps its own identifiers.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("usageSheet")
-        // Open: what the agents spent comes, and the VMs are checked (at most every 5 minutes).
         .onAppear { model.watchAgentUsage(true) }
         .onDisappear { model.watchAgentUsage(false) }
     }
@@ -187,7 +184,6 @@ struct UsageSheet: View {
             UsageRow(label: w.1, count: w.0, note: i == windows.count - 1 ? startsFree(u, windows.map(\.0)) : nil)
         }
         if let h = Format.vmHoursUsed(u) {
-            // Used against the plan, as every row here is: the meter fills as they go (as on the Mac).
             UsageRow(label: "VM hours used", count: h,
                      note: Format.date(u.renews).map { ("Renews \($0)", .plain) })
         }
@@ -220,7 +216,6 @@ private struct UsageRow: View {
             .foregroundStyle(color(tone, plain: Palette.text))
         VStack(alignment: .leading, spacing: 3) {
             if textSize.isAccessibilitySize {
-                // Large text: the label over its value and meter, each read whole.
                 Text(label).foregroundStyle(Palette.dim).font(Typeface.body)
                 HStack(spacing: 10) {
                     shown

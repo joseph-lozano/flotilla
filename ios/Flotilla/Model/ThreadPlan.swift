@@ -91,13 +91,11 @@ enum ThreadPlan {
     }
 
     static func plan(_ d: ThreadDetail, summary: ThreadSummary?, partials: [RawEvent], local: [LocalSend], catalog: Catalog?, schedules: [Schedule] = []) -> Plan {
-        // Prompts a schedule sent: by their id, what says so ("Scheduled · Daily at 09:00").
         let scheduled: [String: String] = Dictionary(d.sent.compactMap { p in
             p.schedule.map { id in (p.id, schedules.first { $0.id == id }.map { "Scheduled · \(Schedules.describe($0.when, locale: .current))" } ?? "Scheduled") }
         }, uniquingKeysWith: { a, _ in a })
         let working = summary?.activity == .working
         var messages = d.messages
-        // What this phone sent that the view doesn't list yet shows as sending.
         let listed = Set(d.sent.map(\.id))
         var seq = (messages.last?.seq ?? 0) + 1
         for l in local where !listed.contains(l.local) && !messages.contains(where: { $0.taskID == l.local }) {
@@ -110,8 +108,6 @@ enum ThreadPlan {
             for i in messages.indices where messages[i].status == "sending" { messages[i].status = "not sent" }
         }
 
-        // Subagents its harness recorded (by their place in `d.subagents`): by the call that
-        // started each, and the calls they own.
         let subs = d.subagents
         var byHost: [String: Int] = [:]
         var owned: [String: String] = [:]
@@ -123,7 +119,6 @@ enum ThreadPlan {
                 if listing[call]?.last != i { listing[call, default: []].append(i) }
             }
         }
-        // Each subagent's own calls, in order: one pass, not one per card.
         var own = Array(repeating: [Message](), count: subs.count)
         for m in messages {
             guard let call = m.toolID, let mine = listing[call] else { continue }
@@ -131,8 +126,6 @@ enum ThreadPlan {
         }
         let tools = Dictionary(messages.compactMap { m in m.toolID.map { ($0, m) } }, uniquingKeysWith: { a, _ in a })
         let children = Dictionary(d.children.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        // What subagents said, which a harness (Codex) also puts in the parent's reply in the
-        // same turn: by turn.
         let turn = turns(messages)
         let subTurn = turnsOf(subs, own: own, messages, turn)
         let said = saidByTurn(subs, subTurn)
@@ -147,28 +140,19 @@ enum ThreadPlan {
             stamps.append((m.timestamp, m.kind == "prompt"))
             if at[m.seq] == nil { at[m.seq] = row.id }
         }
-        // The messages that took your answers to the questions whose cards are here: each card
-        // says how its answer's going, in its place. (One whose card is on a page not loaded yet
-        // still shows.)
         let cards = Set(messages.filter { $0.kind == "ask" }.compactMap(\.toolID))
         var answers: [String: String] = [:]
         for m in messages where tookAnswer(m, cards: cards) {
             if let ask = m.answerTo, let s = answerStatus(m) { answers[ask] = s }
         }
-        // The card each subagent's calls fold into: its `Agent` call's, or its own.
         let cardOf = Dictionary(d.subagents.map { s in (s.id, s.parentCall.flatMap { tools[$0] != nil ? "agent:\($0)" : nil } ?? "sub:\(s.id)") }, uniquingKeysWith: { a, _ in a })
         var placed = Set<String>()
         for m in messages {
             let id = "m\(m.seq)"
-            // Your answer to a question: its card shows it, and a search for it goes there. (The
-            // message still starts its turn: `turns` counts it.)
             if tookAnswer(m, cards: cards), let ask = m.answerTo {
                 at[m.seq] = "ask:\(ask)"
                 continue
             }
-            // Flotilla's own, as a prompt or, into a running turn, a steer: the same either way.
-            // (A server from before it marked them marks none: its prompts are known by their
-            // text, as they were.)
             if m.fromFlotilla || m.kind == "prompt", let row = flotillas(m.text ?? "", id: id) {
                 add(row, m)
                 continue
@@ -185,12 +169,9 @@ enum ThreadPlan {
             case "steer":
                 add(.steer(id: id, text: m.text ?? "", status: m.status), m)
             case "ask":
-                // By its question, not its place: a reply arriving moves it, and its card keeps
-                // what you picked and typed.
                 add(.ask(id: "ask:\(m.toolID ?? id)", m, answer: m.toolID.flatMap { answers[$0] }), m)
             case "text":
                 guard let text = m.text.map({ Self.without(said[turn[m.seq] ?? 0] ?? [], in: $0) }), !text.isEmpty else {
-                    // All of it is what a subagent said: its card shows it.
                     let raw = m.text ?? ""
                     let by = subs.indices.first { i in
                         subTurn[i] == turn[m.seq] && subs[i].texts.contains { t in let t = t.trimmingCharacters(in: .whitespacesAndNewlines); return !t.isEmpty && raw.contains(t) }
@@ -200,20 +181,16 @@ enum ThreadPlan {
                 }
                 add(.text(id: id, text: text), m)
             case "tool":
-                // A subagent's own calls count on its card.
                 if let call = m.toolID, let sub = owned[call] {
                     at[m.seq] = cardOf[sub]
                     continue
                 }
-                // Claude Code's `Agent`, and OpenCode's `task`: a card in place of the call.
                 if m.toolName == "Agent" || m.toolName == "Task" || (m.toolName == "task" && provider == "opencode") {
                     let host = m.toolID.flatMap { byHost[$0] }
                     let card = agentCard(m, sub: host.map { subs[$0] }, own: host.map { own[$0] } ?? [], working: working, catalog: catalog, provider: provider ?? "claude-code")
                     add(.card(card), m)
                     continue
                 }
-                // Only agents Flotilla started get a card: a line that only looks like a request
-                // (a file or a comment the agent read) started nothing, and stays a call.
                 let handed = (m.pending ? [] : handOffs(m)).filter { children[$0.id] != nil }
                 if !handed.isEmpty {
                     for h in handed where !placed.contains(h.id) {
@@ -228,8 +205,6 @@ enum ThreadPlan {
             }
         }
 
-        // Subagents whose start no call shows (Codex): a card where they started, before the
-        // first reply or call after it.
         let recorded = subs.indices.filter { subs[$0].parentCall == nil || tools[subs[$0].parentCall!] == nil }.sorted { (subs[$0].startedMs ?? 0) < (subs[$1].startedMs ?? 0) }
         for i in recorded {
             let s = subs[i]
@@ -239,12 +214,10 @@ enum ThreadPlan {
             stamps.insert((s.startedMs, false), at: at)
         }
 
-        // Calls one after another fold into one line; a search hit among them goes to it.
         let (folded, into) = foldCalls(rows)
         rows = folded
         at = at.mapValues { into[$0] ?? $0 }
 
-        // The running turn's text as it streams.
         if summary?.turnStartedMs != nil {
             for p in partials.sorted(by: { $0.timestamp < $1.timestamp }) {
                 if let text = p.streamingText { rows.append(.partial(id: "live:\(p.id)", text: text)) }
@@ -320,16 +293,12 @@ enum ThreadPlan {
         return s
     }
 
-    // MARK: Cards
-
     /// A Claude Code `Agent` call (or OpenCode's `task`): its description, its model, how it went.
     /// `own`: its subagent's own calls, in order.
     static func agentCard(_ m: Message, sub: Subagent?, own: [Message], working: Bool, catalog: Catalog?, provider: String = "claude-code") -> Card {
         let input = m.toolInputJSON.flatMap { try? JSON(parsing: $0) } ?? .null
         let openCode = m.toolName == "task"
         if openCode, let sub {
-            // OpenCode's call says little (a placeholder boat never shows ending): its records
-            // say the rest, on the card in the call's place (as `subagents.rs` has it).
             var card = recordedCard(sub, provider: provider, own: own, working: working, catalog: catalog)
             card.id = "agent:\(m.toolID ?? "\(m.seq)")"
             if sub.name.isEmpty, let d = input["description"]?.string?.nilIfBlank ?? input["title"]?.string?.nilIfBlank { card.title = d }
@@ -338,7 +307,6 @@ enum ThreadPlan {
             return card
         }
         let background = input["run_in_background"]?.bool == true || sub?.background == true
-        // OpenCode's call without its records: done once the turn is.
         let running = background ? (sub?.running == true && working) : m.pending && (!openCode || working)
         var meta: [String] = []
         if let model = sub?.model { meta.append(Format.modelName(provider: provider, model: model, catalog: catalog)) }
@@ -392,8 +360,6 @@ enum ThreadPlan {
     /// is genuine: the server carries out only those its VM signed.
     static func handOffs(_ m: Message) -> [HandOff] {
         guard let result = m.toolResultJSON else { return [] }
-        // No line can start `FLOTILLA ` unless the result has it, or a `\u` escape that might
-        // spell it (as JSON inside JSON too): most results aren't parsed at all.
         guard has(result, "FLOTILLA ") || has(result, "\\u") else { return [] }
         var texts: [String] = []
         if let v = try? JSON(parsing: result) { strings(v, into: &texts) } else { texts = [result] }
@@ -407,7 +373,6 @@ enum ThreadPlan {
                 let id = String(rest[..<space])
                 guard id.count == 36, id.allSatisfy({ $0.isHexDigit || $0 == "-" }), !out.contains(where: { $0.id == id }) else { continue }
                 var body = rest[rest.index(after: space)...]
-                // The signature (64 hex digits) before the JSON.
                 if let gap = body.firstIndex(of: " "), body.distance(from: body.startIndex, to: gap) == 64, body[..<gap].allSatisfy(\.isHexDigit) {
                     body = body[body.index(after: gap)...]
                 }
@@ -431,7 +396,6 @@ enum ThreadPlan {
     private static func strings(_ v: JSON, into out: inout [String]) {
         switch v {
         case .string(let s):
-            // A tool's output is sometimes JSON inside a string.
             if let inner = try? JSON(parsing: s), inner.array != nil || inner.object != nil { strings(inner, into: &out) } else { out.append(s) }
         case .array(let a): a.forEach { strings($0, into: &out) }
         case .object(let o): o.values.forEach { strings($0, into: &out) }
@@ -441,7 +405,6 @@ enum ThreadPlan {
 
     static func handOffCard(_ h: HandOff, child: ChildCard?, catalog: Catalog?) -> Card {
         guard let c = child else {
-            // Before the server lists it: what the request said.
             let model = [h.agent, h.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             let title = h.title?.nilIfBlank.map { Format.ellipsize($0, 80) }
                 ?? h.task?.split(whereSeparator: \.isNewline).first.map { Format.ellipsize(String($0), 60) } ?? "Delegated task"
@@ -533,7 +496,6 @@ enum ThreadPlan {
     /// A subagent's report without the harness's bookkeeping lines.
     private static func cleanReport(_ s: String) -> String {
         var t = s
-        // OpenCode's: `<task id=… state=…><task_result>…</task_result></task>`.
         if let a = t.range(of: "<task_result>") {
             t = String(t[a.upperBound...])
             if let b = t.range(of: "</task_result>") { t = String(t[..<b.lowerBound]) }
@@ -545,8 +507,6 @@ enum ThreadPlan {
         }
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
-
-    // MARK: Prompts that aren't the user's
 
     /// What a request of the agent's that came through cut short shows as.
     static let unreadableLine = "Couldn't read a request from the agent: it was cut short"
@@ -616,8 +576,6 @@ enum ThreadPlan {
         return nil
     }
 
-    // MARK: Tool detail
-
     /// What a tool row shows when opened (`tool_detail`).
     /// What a tool call's Copy takes, whole (its line is cut to 120 characters): the command,
     /// else the path, pattern, query or address, as the server picks its summary, and its menu
@@ -654,7 +612,6 @@ enum ThreadPlan {
             let new = (r?["new_string"]?.string ?? r?["newString"]?.string ?? "").split(separator: "\n", omittingEmptySubsequences: false).map { "+ \($0)" }
             text = ([r?["path"]?.string ?? r?["file_path"]?.string ?? ""] + old + new).joined(separator: "\n")
         default:
-            // Plain text (kept as a JSON string), or an `output`.
             if let s = r?.string { text = s }
             else if let out = r?["output"] { text = out.string ?? out.text }
             else { text = m.toolInputJSON ?? "" }

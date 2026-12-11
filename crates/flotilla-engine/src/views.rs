@@ -77,7 +77,6 @@ pub fn thread(
     };
     let project = match &t.repo_project_id {
         Some(pid) => store.project(pid)?.map(|p| {
-            // Only a count for the base the thread has now.
             let behind = store
                 .behind(id)
                 .ok()
@@ -108,8 +107,6 @@ pub fn thread(
         .map(|s| child_card(store, s))
         .collect();
     children.extend(flotilla_core::side::of(store, id).iter().map(side_card));
-    // Only its newest whole pages, cut to size, and every page's mark (see
-    // `flotilla_proto::history`): the marks come from the store without reading the messages.
     let marks = store.message_marks(id)?;
     let older = flotilla_proto::history::window_start(marks.len() as i64);
     let messages = store
@@ -154,8 +151,6 @@ fn child_card(store: &Store, s: &ThreadSummary) -> ChildCard {
         _ => ChildState::Done,
     };
     let running = state.running();
-    // Its own messages: the task it was handed (its first prompt), and its latest turn's calls,
-    // the latest of them, its answer and how long it took.
     let messages = store.messages(&t.id).unwrap_or_default();
     let task = messages
         .iter()
@@ -185,9 +180,6 @@ fn child_card(store: &Store, s: &ThreadSummary) -> ChildCard {
         .find(|m| m.kind == "text")
         .and_then(|m| m.text.clone())
         .filter(|_| !running);
-    // Timed as its live timer is (the summary's `turn_started_ms`): from when its latest prompt
-    // was sent, before any VM boots for it, to when its turn was seen to end, both by this
-    // server's clock. A turn not sent from here (a rebuilt database) goes by its messages' times.
     let (started, ended) = match sent_turn(store, &t.id) {
         Some((a, b)) => (Some(a), b),
         None => (
@@ -462,8 +454,6 @@ mod tests {
         let sent = flotilla_core::util::iso_to_ms(&store.sent_prompts("child").unwrap()[0].sent_at)
             .unwrap();
         store.insert_turn("child", "p1", "running").unwrap();
-        // boat's stamps: the prompt 2.4 s after the hand-off (the VM booted), the answer 2.2 s
-        // after that.
         let event = |id: &str, kind: &str, ts: i64, data: serde_json::Value| {
             RawEvent::from_value(
                 serde_json::json!({"id": id, "type": kind, "timestamp": ts, "taskId": "p1", "conversationId": "c_child", "data": data}),
@@ -495,14 +485,12 @@ mod tests {
                 .children
                 .remove(0)
         };
-        // Working: the timer starts at the hand-off.
         let working = card(&store);
         assert_eq!(
             (working.started_ms, working.duration_ms),
             (Some(sent), None)
         );
 
-        // Seen to end 9.1 s after the hand-off.
         let mut turn = store.turns("child").unwrap().remove(0);
         turn.status = "finished".into();
         (turn.done, turn.settled) = (true, true);

@@ -144,7 +144,6 @@ pub fn holder(db: &Path) -> Option<Holder> {
     let path = path_for(db);
     let file = File::open(&path).ok()?;
     match file.try_lock_shared() {
-        // No one: let go at once.
         Ok(()) => {
             let _ = file.unlock();
             None
@@ -202,7 +201,6 @@ mod tests {
         let db = dir.join("flotilla.db");
         assert_eq!(holder(&db), None);
         let lock = Lock::take(&db, &Holder::new("server")).unwrap();
-        // A second taker (another open file, as another process would have) loses.
         let busy = Lock::take(&db, &Holder::new("app")).unwrap_err();
         assert!(matches!(&busy, Busy::Held(Some(h)) if h.kind == "server"));
         assert_eq!(busy.to_string(), BUSY);

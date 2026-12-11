@@ -1,6 +1,3 @@
-# FlotillaKit, the iPhone app's protocol client: `swift test` on a Mac. It runs on a push to
-# main that changes the package, or the fixtures its conformance tests share with the Rust side.
-# Pull requests are checked by script/signoff instead.
 name: FlotillaKit
 
 on:
@@ -9,7 +6,6 @@ on:
     paths:
       - "ios/FlotillaKit/**"
       - "mobile/fixtures/**"
-      # The push relay's encryption vectors, which the tests read.
       - "relay/test/vectors.json"
       - ".github/workflows/flotillakit.yml"
   workflow_dispatch:
@@ -24,7 +20,6 @@ concurrency:
 jobs:
   swift-test:
     name: swift test
-    # The package needs macOS 26 to run its tests.
     runs-on: macos-26
     timeout-minutes: 30
     steps:

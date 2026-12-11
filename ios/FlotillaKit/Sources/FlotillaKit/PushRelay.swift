@@ -2,11 +2,6 @@ import CryptoKit
 import Foundation
 import Security
 
-// The phone's side of Flotilla's push relay (relay/README.md). A server without the app's APNs
-// key sends through the relay; the phone registers with the relay, gives its server what it
-// got and a key of its own (`push.register`), and its Notification Service Extension opens what
-// arrives (`PushSeal.open`) into the notification the server would have sent Apple.
-
 /// Flotilla's push encryption: ChaCha20-Poly1305 with the phone's 32-byte key, a 12-byte
 /// nonce, no associated data; base64 of nonce ‖ ciphertext ‖ tag (`ChaChaPoly.SealedBox`'s
 /// `combined`). The same as `flotilla_core::push::seal`, checked against `relay/test/vectors.json`.

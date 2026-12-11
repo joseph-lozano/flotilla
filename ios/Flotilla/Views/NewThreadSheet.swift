@@ -31,7 +31,6 @@ struct NewThreadSheet: View {
             NavigationStack {
                 form.toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    // Large text: Send later and Start in the bar at the top, clear of the page.
                     if textSize.isAccessibilitySize {
                         ToolbarItem(placement: .primaryAction) {
                             Button(action: sendLater) { Image(systemName: "clock") }
@@ -66,7 +65,6 @@ struct NewThreadSheet: View {
                     TextField("What should the agent do?", text: prompt, axis: .vertical)
                         .font(.body)
                         .foregroundStyle(Palette.text)
-                        // Large text: fewer empty lines, so the project and branch fit above the keyboard.
                         .lineLimit(textSize.isAccessibilitySize ? 2...8 : 4...12)
                         .focused($typing)
                         .padding(.horizontal, 14)
@@ -104,12 +102,10 @@ struct NewThreadSheet: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
-                // Opaque: the page stops above Start, never showing under it.
                 .background(Palette.background)
             }
         }
         .sheet(item: $later) { draft in
-            // Kept: the prompt goes (unless it's been changed since), and New thread with it.
             ScheduleSheet(draft: draft) { sent in
                 guard (model.drafts[""] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == sent else { return }
                 model.drafts[""] = nil
@@ -129,7 +125,6 @@ struct NewThreadSheet: View {
         }
         .onAppear(perform: setUp)
         .onChange(of: model.catalog) { _, _ in setUp() }
-        // Something else chosen: a refusal said before may not hold.
         .onChange(of: keys) { _, _ in refusal = nil }
         .onChange(of: branch) { _, _ in refusal = nil }
         .onChange(of: project) { _, _ in refusal = nil }
@@ -191,7 +186,6 @@ struct NewThreadSheet: View {
             .font(.callout.weight(.semibold))
             .foregroundStyle(empty ? Palette.dim : Palette.onPrimary)
             .padding(.horizontal, 18)
-            // Taller with the text (in Threads' bar, the first screen, it stays at large sizes).
             .frame(minHeight: 44)
             .background(Capsule().fill(empty ? Palette.muted : Palette.primary))
         }
@@ -225,11 +219,8 @@ struct NewThreadSheet: View {
         project = start.project.flatMap { id in model.sidebar?.projects.contains { $0.id == id } == true ? id : nil }
         branch = project == nil ? nil : start.branch
         if let project { model.loadBranches(project) }
-        // A sheet opened to write in; the first screen waits for a tap.
         if bar == nil { typing = true }
     }
-
-    // MARK: The agent
 
     /// Attach, then the model, effort and fast; the model on a line of its own when they don't
     /// fit on one (several models' names).
@@ -338,8 +329,6 @@ struct NewThreadSheet: View {
             .background(Capsule().fill(on ? Palette.selection : Palette.muted))
             .overlay(Capsule().stroke(on ? Palette.ring : .clear, lineWidth: 1))
     }
-
-    // MARK: Where
 
     /// The project and its branch, joined under the box.
     private var where_: some View {
@@ -462,7 +451,6 @@ struct BranchPicker: View {
             Image(systemName: icon).font(.footnote).foregroundStyle(Palette.dim).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(main)
-                    // A branch's name is data; the rest is words.
                     .font({ if case .branch = row.kind { Typeface.mono(.subheadline) } else { Typeface.body } }())
                     .foregroundStyle(row.disabled ? Palette.dim : Palette.text)
                     .lineLimit(1)
@@ -499,7 +487,6 @@ struct ModelPicker: View {
         self.chosen = chosen
         self.pick = pick
         self.pickSeveral = pickSeveral
-        // Several chosen already: open as they were picked.
         _selecting = State(initialValue: chosen.count > 1)
         _selected = State(initialValue: chosen)
     }
@@ -526,11 +513,9 @@ struct ModelPicker: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Palette.background)
-            // Open at the model chosen now.
             .onAppear { if let c = chosen.first { proxy.scrollTo("\(c.provider)/\(c.model)", anchor: .center) } }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search models")
-            // Choosing several: Done and the count stay up while searching.
             .searchPresentationToolbarBehavior(selecting ? .avoidHidingContent : .automatic)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)

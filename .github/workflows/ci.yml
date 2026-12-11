@@ -1,10 +1,3 @@
-# The Rust checks: rustfmt, clippy (with and without the snapshot feature) and the tests, on
-# Linux, for each push to main. Pull requests don't run them here: script/signoff runs the same
-# checks where the work was done and signs off on each (gh-signoff), and those are the checks
-# a pull request needs. The Mac runs clippy where it's free (a public repo), or when run by
-# hand. FlotillaKit's Swift tests are in flotillakit.yml.
-#
-# Nothing here names the repo: the same file works in any fork or copy.
 name: CI
 
 on:
@@ -13,7 +6,6 @@ on:
     paths:
       - "crates/**"
       - "mobile/fixtures/**"
-      # The push relay's encryption vectors, which the tests read.
       - "relay/test/vectors.json"
       - "m0-samples/**"
       - "Cargo.toml"
@@ -25,7 +17,6 @@ on:
 permissions:
   contents: read
 
-# A newer push replaces the run still going for the same branch.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -33,7 +24,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # No debug info: smaller caches and faster links. Backtraces still name functions.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
 
@@ -57,7 +47,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig-dev libxkbcommon-x11-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Only main saves: branches and pull requests read its cache without crowding it out.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: rustfmt
         run: cargo fmt --all --check
@@ -70,8 +59,6 @@ jobs:
 
   macos:
     name: macOS (clippy)
-    # Free in a public repo; in a private one the Mac costs ten times Linux's minutes, so it
-    # runs only when started by hand.
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     runs-on: macos-26
     timeout-minutes: 60

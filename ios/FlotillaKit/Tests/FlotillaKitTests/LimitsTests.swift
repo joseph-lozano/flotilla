@@ -13,9 +13,7 @@ import Testing
         let d = try ThreadDetail(json: thread)
         #expect(d.context == ContextUse(used: 23_767, window: 1_000_000, model: "claude-haiku-5-5", account: "claude", atMs: 1_793_539_520_284))
         #expect(d.context?.percent.map(Limits.percent) == "2.4%")
-        // An older server's view: no context, nothing shown.
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t", "messages": []}"#)).context == nil)
-        // Before the window is known: the count alone.
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t", "context": {"used": 900, "window": null}}"#)).context?.percent == nil)
 
         let sidebar = try JSON(parsing: #"""
@@ -53,7 +51,7 @@ import Testing
     }
 
     @Test func `a window whose reset passed isn't shown, and a used-up one stops the thread's account`() {
-        let now: Int64 = 1_793_541_600_000 // 2026-11-01T14:00:00Z
+        let now: Int64 = 1_793_541_600_000
         let claude = AccountLimits(account: "claude", windows: [
             LimitWindow(id: "seven_day", label: "Weekly", used: 92, resetsAt: "2026-11-01T15:00:00Z"),
             LimitWindow(id: "five_hour", label: "5-hour", used: 100, resetsAt: "2026-11-01T13:00:00Z"),
@@ -61,7 +59,6 @@ import Testing
         let chatgpt = AccountLimits(account: "chatgpt", windows: [LimitWindow(id: "seven_day", label: "Weekly", used: 10, resetsAt: "2026-11-04T19:09:31Z")], readMs: now)
         #expect(claude.windows(now: now).map(\.id) == ["seven_day"])
         #expect(Limits.tightest([chatgpt, claude], now: now).map { "\($0.0.account) \($0.1.used)" } == "claude 92")
-        // A tie keeps the first, as the Mac picks.
         let tied = AccountLimits(account: "chatgpt", windows: [LimitWindow(id: "seven_day", label: "Weekly", used: 92)], readMs: now)
         #expect(Limits.tightest([tied, claude], now: now)?.0.account == "chatgpt")
         let thread = ContextUse(used: 1, account: "claude")
@@ -70,7 +67,6 @@ import Testing
         full.windows[0].used = 100
         #expect(Limits.reached([full], context: thread, now: now)?.1.id == "seven_day")
         #expect(Limits.reached([full], context: ContextUse(used: 1, account: "chatgpt"), now: now) == nil)
-        // A model's own window used up stops only threads on that model.
         let fable = AccountLimits(account: "claude", windows: [LimitWindow(id: "seven_day_fable", label: "Weekly · Fable", used: 100, resetsAt: "2026-11-01T15:00:00Z", scope: "Fable")], readMs: now)
         #expect(Limits.reached([fable], context: ContextUse(used: 1, model: "claude-haiku-5-5", account: "claude"), now: now) == nil)
         #expect(Limits.reached([fable], context: ContextUse(used: 1, model: "claude-fable-5-1[1m]", account: "claude"), now: now) != nil)
@@ -82,7 +78,7 @@ import Testing
     /// As Rust's `only_weekly_windows_are_shown`: a 5-hour window, however full, is left out of
     /// the readout, its details and "limit reached", whether its length is told or only its id.
     @Test func `only weekly windows are shown`() {
-        let now: Int64 = 1_793_541_600_000 // 2026-11-01T14:00:00Z
+        let now: Int64 = 1_793_541_600_000
         let claude = AccountLimits(account: "claude", windows: [
             LimitWindow(id: "five_hour", label: "5-hour", used: 100, resetsAt: "2026-11-01T15:00:00Z", minutes: 300),
             LimitWindow(id: "primary", label: "5-hour", used: 97, resetsAt: "2026-11-01T15:00:00Z", minutes: 300),

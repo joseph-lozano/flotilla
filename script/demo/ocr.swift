@@ -1,4 +1,3 @@
-// ocr.swift <dir>: every .png/.jpg in <dir>, OCR'd with Vision (accurate), as "<file>\t<line>" rows.
 import Foundation
 import Vision
 import AppKit

@@ -69,7 +69,6 @@ pub fn find_anywhere(name: &str) -> Option<PathBuf> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
-    // A shell whose start-up waits on something isn't waited for.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while child.try_wait().ok()?.is_none() {
         if std::time::Instant::now() > until {
@@ -80,7 +79,6 @@ pub fn find_anywhere(name: &str) -> Option<PathBuf> {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let out = child.wait_with_output().ok()?;
-    // Start-up can print other lines; the answer is the last absolute path.
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .rev()

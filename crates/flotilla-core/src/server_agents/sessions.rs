@@ -98,7 +98,6 @@ mod tests {
             crate::util::now_ms()
         ));
         let work = root.join("server-agents/server-1/work");
-        // As Claude Code named it in a real run.
         assert_eq!(
             project_name(Path::new("/tmp/scratch-cc/work/server-abc_1/work")),
             "-tmp-scratch-cc-work-server-abc-1-work"
@@ -110,7 +109,6 @@ mod tests {
         let s = find(&config, &work, "s1").unwrap();
         assert_eq!(s.project(), own);
         assert_eq!(s.subagents(), own.join("s1/subagents"));
-        // Under a name of Claude Code's own.
         let other = config.join("projects/-shortened-1234");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("s2.jsonl"), "{}\n").unwrap();

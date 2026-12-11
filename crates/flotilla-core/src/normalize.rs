@@ -84,10 +84,6 @@ pub fn normalize_with(
 
     let events: Vec<&RawEvent> = events.iter().filter(|e| !e.is_partial()).collect();
 
-    // Each question goes in place of the call that asked (`flotilla ask`), or where a reply
-    // shows its text (the reply nearest when it was asked, each showing of the text taken
-    // once: the same question asked again goes by its own), else on its own in the turn it was
-    // asked in.
     let calls: HashMap<&str, &str> = events
         .iter()
         .filter(|e| e.kind == "response")
@@ -156,7 +152,6 @@ pub fn normalize_with(
         }
     }
 
-    // A turn = all events sharing a prompt event's taskId.
     for p in events.iter().filter(|e| e.is_prompt()) {
         let task = Some(p.task_id.clone().unwrap_or_else(|| p.id.clone()));
         by_task.insert(task.clone(), groups.len());
@@ -173,7 +168,6 @@ pub fn normalize_with(
             steers.push(e);
             continue;
         }
-        // Orphans (no matching prompt) are grouped by taskId.
         let idx = *by_task.entry(e.task_id.clone()).or_insert_with(|| {
             groups.push(Group {
                 task_id: e.task_id.clone(),
@@ -199,8 +193,6 @@ pub fn normalize_with(
                     start: ts,
                 });
             }
-            // Replies with no prompt event: boat failed it at once and said why outside the
-            // thread's conversation (`sync::stray_replies`). The prompt is the one sent here.
             std::collections::hash_map::Entry::Occupied(e) => {
                 let g = &mut groups[*e.get()];
                 if g.prompt.is_none() && g.local_prompt.is_none() {
@@ -211,16 +203,12 @@ pub fn normalize_with(
         }
     }
 
-    // A turn starts at the minimum timestamp of its events: after a steer rewrite, the prompt
-    // event's own timestamp is later than the turn's first responses.
     for g in &mut groups {
         for it in &g.items {
             g.start = g.start.min(it.sort_key().0);
         }
     }
 
-    // Steers belong to the turn whose rewritten prompt quotes them, else to the latest turn
-    // that started at or before the steer.
     let steer_items: Vec<Item> = {
         let steer_ids: std::collections::HashSet<&str> =
             steers.iter().filter_map(|s| s.task_id.as_deref()).collect();
@@ -276,12 +264,8 @@ pub fn normalize_with(
         }
     }
 
-    // A question no reply shows (yet: it streams) goes in its turn: the one whose prompt is the
-    // one the harness got, else the latest that started before it was asked, give or take the
-    // VM's clock against boat's.
     for a in loose {
         let at = a.asked.at_ms;
-        // Asked in a turn boat names (`flotilla ask`, its call not found): that one.
         if let Some(i) = a.asked.turn.as_deref().and_then(|t| {
             groups
                 .iter()
@@ -333,16 +317,12 @@ pub fn normalize_with(
         }
     }
 
-    // Turns by start time; within a turn the prompt first, then responses and steers by (timestamp, id).
     groups.sort_by(|a, b| {
         a.start
             .cmp(&b.start)
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
 
-    // A question waits until answered, unless the thread moved on: you wrote to the agent after
-    // it (its own record says), a turn after its own, or a steer in its turn after the reply
-    // that shows it (boat's clock against boat's: the VM's can differ).
     let mut states: HashMap<&str, &'static str> = HashMap::new();
     for (gi, g) in groups.iter().enumerate() {
         let later_turn = groups[gi + 1..].iter().any(Group::is_turn);
@@ -404,7 +384,6 @@ pub fn normalize_with(
                 kind: "prompt".into(),
                 task_id: Some(s.id.clone()),
                 text: Some(s.text.clone()),
-                // boat answered it, so it got it.
                 status: Some(if g.items.is_empty() {
                     placeholder_status(s).into()
                 } else {
@@ -456,7 +435,6 @@ pub fn normalize_with(
     mark_answers(&mut out, asks);
     for (i, m) in out.iter_mut().enumerate() {
         m.seq = i as i64;
-        // Flotilla's own, however it went: as a prompt, or as a steer into a running turn.
         m.from_flotilla = matches!(m.kind.as_str(), "prompt" | "steer")
             && m.text
                 .as_deref()
@@ -631,7 +609,6 @@ fn split_reply<'a>(
     let mut pieces: Vec<Result<String, (&Ask, &str)>> = vec![Ok(content.to_string())];
     for (a, state) in asks {
         let text = a.asked.text.trim();
-        // Not there (any more): after the reply, never left out.
         let Some(at) = pieces
             .iter()
             .position(|p| p.as_ref().is_ok_and(|t| t.contains(text)))
@@ -733,7 +710,6 @@ fn event_messages(
             if let Some(tools) = e.data.get("tools").and_then(Value::as_array) {
                 for t in tools {
                     let mut m = tool_message(t, model.clone(), base.clone());
-                    // An interrupted turn can keep its in-flight tool call, pending forever.
                     if m.pending
                         && let Some(how) = turn_ended
                     {
@@ -744,7 +720,6 @@ fn event_messages(
                             how.to_string()
                         });
                     }
-                    // A question it asked: in its place.
                     if let Some((a, state)) = t
                         .pointer("/use/id")
                         .and_then(Value::as_str)
@@ -798,7 +773,6 @@ fn tool_message(t: &Value, model: Option<String>, base: Message) -> Message {
         .and_then(|u| u.get("input"))
         .cloned()
         .unwrap_or(Value::Null);
-    // `result.content` is a JSON string with its own `type`.
     let parsed: Option<Value> = result.and_then(|r| r.get("content")).map(|c| match c {
         Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone())),
         other => other.clone(),
@@ -935,7 +909,6 @@ mod tests {
             m[2].text.as_deref(),
             Some("Which file name would you like: **alpha.txt** (recommended) or **beta.txt**?")
         );
-        // Without it, the reply is as boat has it.
         let plain = normalize("t", &codex_turn(), &[]);
         assert_eq!(
             plain.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(),
@@ -946,7 +919,6 @@ mod tests {
     #[test]
     fn answered_passed_or_waiting() {
         let mut events = codex_turn();
-        // Answered: what was picked comes with it, however the thread went on.
         let answered = Ask {
             asked: asked(SHOWN),
             answer: Some(Answer {
@@ -962,7 +934,6 @@ mod tests {
             flotilla_proto::ask::answers(a),
             Some(vec![vec!["beta.txt".to_string()]])
         );
-        // Not answered, and something else was sent after it: passed.
         let unanswered = Ask {
             answer: None,
             ..answered.clone()
@@ -976,7 +947,6 @@ mod tests {
                 .as_deref(),
             Some(crate::asks::PASSED)
         );
-        // A message on its way counts too.
         let sending = SentPrompt {
             id: "local-9".into(),
             kind: "prompt".into(),
@@ -1002,7 +972,6 @@ mod tests {
 
     #[test]
     fn the_same_question_asked_again_has_its_own_card() {
-        // Asked in one turn, answered in prose (a later turn), asked again in that turn.
         let mut events = codex_turn();
         events.push(RawEvent::from_value(json!({"id": "p2", "type": "prompt", "timestamp": 1793571300000_i64, "taskId": "p2", "data": {"prompt": "Not sure, ask again.", "status": "finished"}})));
         events.push(RawEvent::from_value(json!({"id": "r2", "type": "response", "timestamp": 1793571310000_i64, "taskId": "p2", "data": {"content": format!("{SHOWN}\nWhich one?")}})));
@@ -1037,7 +1006,6 @@ mod tests {
                 (Some("call_again"), Some("p2"), Some("waiting"))
             ]
         );
-        // Neither reply shows the question's text any more.
         assert!(
             m.iter().filter(|m| m.kind == "text").all(|m| !m
                 .text
@@ -1049,7 +1017,6 @@ mod tests {
 
     #[test]
     fn a_vm_clock_behind_boats_doesnt_pass_a_new_question() {
-        // The VM says it was asked before boat says the turn's prompt came: still its turn's.
         let ask = Ask {
             asked: Asked {
                 at_ms: 1793571130000,
@@ -1066,7 +1033,6 @@ mod tests {
                 .as_deref(),
             Some("waiting")
         );
-        // A steer after the reply that shows it, in the same turn, moves the thread on.
         let mut events = codex_turn();
         events.push(RawEvent::from_value(json!({"id": "s1", "type": "steer", "timestamp": 1793571146000_i64, "taskId": "s1", "data": {"message": "Use gamma.txt", "mode": "native"}})));
         let m = normalize_with(
@@ -1090,7 +1056,6 @@ mod tests {
 
     #[test]
     fn a_question_still_streaming_goes_in_the_turn_its_vm_says_even_behind_boats_clock() {
-        // Two turns; the second's reply isn't in yet, and the VM's clock is 5 s behind boat's.
         let mut events = codex_turn();
         events.push(RawEvent::from_value(json!({"id": "p2", "type": "prompt", "timestamp": 1793571300000_i64, "taskId": "p2", "data": {"prompt": "Now ask again.", "status": "running"}})));
         let ask = Ask {
@@ -1128,8 +1093,6 @@ mod tests {
 
     #[test]
     fn a_question_still_streaming_goes_in_the_turn_of_its_prompt() {
-        // The reply isn't in yet; 20 s after it was asked you sent another prompt. By its
-        // turn's prompt it's the first turn's, and the second passed it.
         let mut events = vec![codex_turn().remove(0)];
         events.push(RawEvent::from_value(json!({"id": "p2", "type": "prompt", "timestamp": 1793571165443_i64, "taskId": "p2", "data": {"prompt": "Never mind, use gamma.txt.", "status": "running"}})));
         let ask = Ask {
@@ -1145,8 +1108,6 @@ mod tests {
             (a.task_id.as_deref(), a.status.as_deref()),
             (Some("f55b"), Some("passed"))
         );
-        // Its own record says you wrote again (a steer that reached it): passed, whatever the
-        // clocks say.
         let steered = Ask {
             asked: Asked {
                 followed: true,
@@ -1168,7 +1129,6 @@ mod tests {
     /// A Claude Code turn that asked with `flotilla ask` (the call's output is its request
     /// line), then said one line and ended.
     fn claude_turn() -> Vec<RawEvent> {
-        // The `flotilla` MCP server's `ask`, as `server_agents` keeps its call.
         let questions = json!({"questions": [{"question": "Which file name should I create?", "options": ["alpha.txt", "beta.txt"]}]});
         let said = json!({"type": "generic_tool", "pending": false, "toolName": "ask", "output": "Asked: …", "error": false});
         vec![
@@ -1215,7 +1175,6 @@ mod tests {
             ),
             (Some("7c11d703"), Some("p1"), Some(crate::asks::WAITING))
         );
-        // A steer after it passes it; one before it doesn't.
         for (at, state) in [
             (1_000_500, crate::asks::WAITING),
             (1_003_000, crate::asks::PASSED),
@@ -1233,8 +1192,6 @@ mod tests {
                 "steer at {at}"
             );
         }
-        // Its call not among the events: in the turn it names, even with a later turn begun
-        // within a minute (which a time alone would put it in).
         let mut events = claude_turn();
         events.remove(1);
         events.push(RawEvent::from_value(json!({"id": "p2", "type": "prompt", "timestamp": 1_010_000, "taskId": "p2", "data": {"prompt": "Never mind.", "status": "running"}})));
@@ -1266,7 +1223,6 @@ mod tests {
         };
         let text =
             crate::asks::reply_text(&ask.asked.questions, &ask.answer.as_ref().unwrap().answers);
-        // Sending: its placeholder.
         let sending = SentPrompt {
             id: "local-1".into(),
             kind: "prompt".into(),
@@ -1285,7 +1241,6 @@ mod tests {
             .find(|m| m.kind == "prompt" && m.status.as_deref() == Some("sending"))
             .unwrap();
         assert_eq!(p.answer_to.as_deref(), Some("7c11d703"));
-        // Taken by boat: its turn, with the reply under it.
         let mut events = claude_turn();
         events.push(RawEvent::from_value(json!({"id": "p2", "type": "prompt", "timestamp": 1_100_000, "taskId": "pr-2", "data": {"prompt": text, "status": "finished"}})));
         events.push(RawEvent::from_value(json!({"id": "r3", "type": "response", "timestamp": 1_101_000, "taskId": "pr-2", "data": {"content": "Made beta.txt."}})));
@@ -1320,7 +1275,6 @@ mod tests {
             ]
         );
         assert_eq!(m[1].status.as_deref(), Some(crate::asks::ANSWERED));
-        // Not answered: the same words typed are just a prompt.
         let m = normalize_with(
             "t",
             &events,
@@ -1331,7 +1285,6 @@ mod tests {
             }],
         );
         assert!(m.iter().all(|m| m.answer_to.is_none()));
-        // An answer kept before answers named their message: the first after its card that says it.
         let m = normalize_with(
             "t",
             &events,
@@ -1346,13 +1299,11 @@ mod tests {
                 .as_deref(),
             Some("7c11d703")
         );
-        // A steer that took it (the turn still ran).
         let mut events = claude_turn();
         events.push(RawEvent::from_value(json!({"id": "s1", "type": "steer", "timestamp": 1_001_500, "taskId": "st-1", "data": {"message": text, "mode": "native"}})));
         let m = normalize_with("t", &events, &[], &[delivered("st-1")]);
         let s = m.iter().find(|m| m.kind == "steer").unwrap();
         assert_eq!(s.answer_to.as_deref(), Some("7c11d703"));
-        // Codex's answered the same way.
         let mut events = codex_turn();
         events.push(RawEvent::from_value(json!({"id": "d825", "type": "prompt", "timestamp": 1793571422000_i64, "taskId": "d825", "data": {"prompt": "Which file name should I create?\nbeta.txt", "status": "finished"}})));
         let m = normalize_with(
@@ -1475,8 +1426,6 @@ mod tests {
 
     #[test]
     fn a_question_no_reply_shows_goes_in_its_turn() {
-        // The reply isn't in yet (or shows it otherwise): the question still shows, in the
-        // turn it was asked in, by when.
         let events = vec![
             codex_turn().remove(0),
             RawEvent::from_value(
@@ -1494,7 +1443,6 @@ mod tests {
         );
         assert_eq!(m[1].task_id.as_deref(), Some("f55b"));
         assert_eq!(m.iter().map(|m| m.seq).collect::<Vec<_>>(), [0, 1, 2]);
-        // In the middle of a reply: before, the question, after.
         let mid = vec![RawEvent::from_value(
             json!({"id": "r", "type": "response", "timestamp": 1793571145446_i64, "taskId": "f55b", "data": {"content": format!("Looking.\n{SHOWN}\nWaiting.")}}),
         )];

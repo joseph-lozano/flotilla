@@ -1,0 +1,715 @@
+#!/usr/bin/env python3
+"""Fail on code comments: the code says what it does, and the commit says why.
+
+Doc comments stay: Rust's /// and //! (and /** */, /*! */), Swift's /// and /** */, TypeScript's
+/// and /** */, and Python's docstrings. So do comments a tool reads: a shebang, Swift's
+swift-tools-version, a Dockerfile's parser directives, shellcheck/noqa/type:/@ts-/eslint
+directives, and the version after a pinned GitHub Action's SHA.
+
+    script/lint-comments           every file in the repo; exits 1 if any has a comment
+    script/lint-comments --fix     delete them
+    script/lint-comments PATH...   these files only
+
+Only Python's standard library.
+"""
+
+import io
+import re
+import subprocess
+import sys
+import tokenize
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+SKIP = {"Cargo.lock"}
+
+DIRECTIVE = re.compile(
+    r"(shellcheck\s|noqa\b|type:\s*ignore|@ts-|eslint-|prettier-ignore|swiftlint:|"
+    r"swift-tools-version:|-\*-\s*coding)"
+)
+
+
+class Spans:
+    def __init__(self, text):
+        self.text = text
+        self.found = []
+
+    def add(self, start, end, keep=False):
+        body = self.text[start:end]
+        if not keep and DIRECTIVE.search(body):
+            keep = True
+        if not keep and start == 0 and body.startswith("#!"):
+            keep = True
+        self.found.append((start, end, keep))
+
+
+def line_end(text, i):
+    j = text.find("\n", i)
+    return len(text) if j < 0 else j
+
+
+def skip_quoted(text, i, quote, escape=True):
+    n = len(text)
+    i += len(quote)
+    while i < n:
+        if escape and text[i] == "\\":
+            i += 2
+            continue
+        if text.startswith(quote, i):
+            return i + len(quote)
+        i += 1
+    return n
+
+
+def block_end(text, i, nested):
+    n = len(text)
+    depth = 0
+    while i < n:
+        if text.startswith("/*", i):
+            depth += 1
+            i += 2
+            if not nested:
+                break
+        elif text.startswith("*/", i):
+            depth -= 1
+            i += 2
+            if depth == 0:
+                return i
+        else:
+            i += 1
+    if not nested:
+        j = text.find("*/", i)
+        return n if j < 0 else j + 2
+    return n
+
+
+def is_block_doc(body):
+    return (body.startswith("/**") and not body.startswith("/***") and not body.startswith("/**/")) or body.startswith("/*!")
+
+
+def is_line_doc(body, inner=True):
+    return (body.startswith("///") and not body.startswith("////")) or (inner and body.startswith("//!"))
+
+
+IDENT = re.compile(r"[A-Za-z0-9_]")
+
+
+def scan_rust(text):
+    s = Spans(text)
+    n = len(text)
+    i = 0
+    raw = re.compile(r'(?:b|c)?r(#*)"')
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = line_end(text, i)
+            s.add(i, j, is_line_doc(text[i:j]))
+            i = j
+        elif text.startswith("/*", i):
+            j = block_end(text, i, True)
+            s.add(i, j, is_block_doc(text[i:j]))
+            i = j
+        elif c in "bcr" and (i == 0 or not IDENT.match(text[i - 1])) and (m := raw.match(text, i)):
+            close = '"' + m.group(1)
+            j = text.find(close, m.end())
+            i = n if j < 0 else j + len(close)
+        elif c == '"':
+            i = skip_quoted(text, i, '"')
+        elif c == "'":
+            if i + 1 < n and text[i + 1] == "\\":
+                j = i + 3
+                while j < n and text[j] != "'":
+                    j += 1
+                i = j + 1
+            elif i + 2 < n and text[i + 2] == "'":
+                i += 3
+            else:
+                i += 1
+        else:
+            i += 1
+    return s
+
+
+def scan_swift(text):
+    s = Spans(text)
+
+    def string(i):
+        m = re.compile(r'(#*)("""|")').match(text, i)
+        hashes, quote = m.group(1), m.group(2)
+        close = quote + hashes
+        escape = "\\" + hashes
+        i = m.end()
+        n = len(text)
+        while i < n:
+            if text.startswith(escape + "(", i):
+                i = code(i + len(escape) + 1, True)
+            elif text.startswith(escape, i):
+                i += len(escape) + 1
+            elif text.startswith(close, i):
+                return i + len(close)
+            else:
+                i += 1
+        return n
+
+    def code(i, interpolation=False):
+        n = len(text)
+        depth = 0
+        while i < n:
+            c = text[i]
+            if text.startswith("//", i):
+                j = line_end(text, i)
+                s.add(i, j, is_line_doc(text[i:j], inner=False))
+                i = j
+            elif text.startswith("/*", i):
+                j = block_end(text, i, True)
+                s.add(i, j, is_block_doc(text[i:j]) and not text.startswith("/*!", i))
+                i = j
+            elif c == '"' or (c == "#" and re.compile(r'#+"').match(text, i)):
+                i = string(i)
+            elif interpolation and c == "(":
+                depth += 1
+                i += 1
+            elif interpolation and c == ")":
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+        return n
+
+    code(0)
+    return s
+
+
+REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+REGEX_KEYWORDS = {"return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "else", "do", "yield", "await"}
+
+
+def scan_js(text):
+    s = Spans(text)
+    n = len(text)
+
+    def regex_allowed(i):
+        j = i - 1
+        while j >= 0 and text[j] in " \t\r\n":
+            j -= 1
+        if j < 0:
+            return True
+        if text[j] in REGEX_BEFORE:
+            return True
+        m = re.search(r"[A-Za-z_$][\w$]*$", text[: j + 1])
+        return bool(m and m.group(0) in REGEX_KEYWORDS)
+
+    def regex(i):
+        i += 1
+        in_class = False
+        while i < n and text[i] != "\n":
+            c = text[i]
+            if c == "\\":
+                i += 2
+                continue
+            if c == "[":
+                in_class = True
+            elif c == "]":
+                in_class = False
+            elif c == "/" and not in_class:
+                i += 1
+                while i < n and IDENT.match(text[i]):
+                    i += 1
+                return i
+            i += 1
+        return i
+
+    def template(i):
+        i += 1
+        while i < n:
+            if text[i] == "\\":
+                i += 2
+            elif text.startswith("${", i):
+                i = code(i + 2, True)
+            elif text[i] == "`":
+                return i + 1
+            else:
+                i += 1
+        return n
+
+    def code(i, interpolation=False):
+        depth = 0
+        while i < n:
+            c = text[i]
+            if text.startswith("//", i):
+                j = line_end(text, i)
+                s.add(i, j, is_line_doc(text[i:j], inner=False))
+                i = j
+            elif text.startswith("/*", i):
+                j = block_end(text, i, False)
+                s.add(i, j, is_block_doc(text[i:j]) and not text.startswith("/*!", i))
+                i = j
+            elif c in "'\"":
+                i = skip_quoted(text, i, c)
+            elif c == "`":
+                i = template(i)
+            elif c == "/" and regex_allowed(i):
+                i = regex(i)
+            elif interpolation and c == "{":
+                depth += 1
+                i += 1
+            elif interpolation and c == "}":
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+        return n
+
+    code(0)
+    return s
+
+
+def scan_css(text):
+    s = Spans(text)
+    n = len(text)
+    i = 0
+    while i < n:
+        c = text[i]
+        if text.startswith("/*", i):
+            j = block_end(text, i, False)
+            s.add(i, j)
+            i = j
+        elif c in "'\"":
+            i = skip_quoted(text, i, c)
+        else:
+            i += 1
+    return s
+
+
+def scan_html(text):
+    s = Spans(text)
+    n = len(text)
+    i = 0
+    embedded = re.compile(r"<(script|style)\b[^>]*>", re.I)
+    while i < n:
+        if text.startswith("<!--", i):
+            j = text.find("-->", i)
+            j = n if j < 0 else j + 3
+            s.add(i, j)
+            i = j
+            continue
+        m = embedded.match(text, i)
+        if m:
+            tag = m.group(1).lower()
+            close = re.compile(r"</" + tag + r"\s*>", re.I).search(text, m.end())
+            end = n if not close else close.start()
+            inner = (scan_js if tag == "script" else scan_css)(text[m.end():end])
+            for a, b, keep in inner.found:
+                s.add(m.end() + a, m.end() + b, keep)
+            i = end
+            continue
+        i += 1
+    return s
+
+
+def scan_python(text):
+    s = Spans(text)
+    starts = [0]
+    for line in text.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if tok.type == tokenize.COMMENT:
+            (r1, c1), (r2, c2) = tok.start, tok.end
+            s.add(starts[r1 - 1] + c1, starts[r2 - 1] + c2)
+    return s
+
+
+def scan_shell(text, s=None, offset=0):
+    s = s or Spans(text)
+    n = len(text)
+    heredocs = []
+
+    def heredoc_bodies(i):
+        while heredocs and i < n:
+            delim, strip = heredocs.pop(0)
+            while i < n:
+                j = line_end(text, i)
+                line = text[i:j]
+                i = j + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+        return i
+
+    def dquote(i):
+        i += 1
+        while i < n:
+            c = text[i]
+            if c == "\\":
+                i += 2
+            elif text.startswith("$(", i):
+                i = code(i + 2, ")")
+            elif text.startswith("${", i):
+                i = brace(i + 2)
+            elif c == "`":
+                i = skip_quoted(text, i, "`")
+            elif c == '"':
+                return i + 1
+            else:
+                i += 1
+        return n
+
+    def brace(i):
+        depth = 0
+        while i < n:
+            c = text[i]
+            if c == "\\":
+                i += 2
+            elif c == "'":
+                i = skip_quoted(text, i, "'", escape=False)
+            elif c == '"':
+                i = dquote(i)
+            elif text.startswith("$(", i):
+                i = code(i + 2, ")")
+            elif text.startswith("${", i):
+                i = brace(i + 2)
+            elif c == "{":
+                depth += 1
+                i += 1
+            elif c == "}":
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+        return n
+
+    heredoc = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+    def code(i, until=None):
+        depth = 0
+        word_start = True
+        while i < n:
+            c = text[i]
+            starts_word = False
+            if c == "\\":
+                i += 2
+            elif c == "'":
+                i = skip_quoted(text, i, "'", escape=False)
+            elif c == '"':
+                i = dquote(i)
+            elif text.startswith("$'", i):
+                i = skip_quoted(text, i + 1, "'")
+            elif text.startswith("$(", i):
+                i = code(i + 2, ")")
+            elif text.startswith("${", i):
+                i = brace(i + 2)
+            elif c == "`":
+                i = skip_quoted(text, i, "`")
+            elif c == "#" and word_start:
+                j = line_end(text, i)
+                s.add(offset + i, offset + j)
+                i = j
+            elif text.startswith("<<", i) and not text.startswith("<<<", i) and (m := heredoc.match(text, i)):
+                heredocs.append((m.group(3), m.group(1) == "-"))
+                i = m.end()
+            elif c == "\n":
+                i = heredoc_bodies(i + 1)
+                starts_word = True
+            elif until and c == "(":
+                depth += 1
+                i += 1
+                starts_word = True
+            elif until and c == until:
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+                i += 1
+                starts_word = True
+            else:
+                starts_word = c in " \t;&|()"
+                i += 1
+            word_start = starts_word
+        return n
+
+    code(0)
+    return s
+
+
+def scan_hash_lines(text):
+    s = Spans(text)
+    i = 0
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith("#"):
+            s.add(i, i + len(line.rstrip("\r\n")))
+        i += len(line)
+    return s
+
+
+def scan_dockerfile(text):
+    s = Spans(text)
+    i = 0
+    directives = True
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        directives = directives and re.match(r"#\s*(syntax|escape|check)\s*=", stripped) is not None
+        if stripped.startswith("#"):
+            s.add(i, i + len(line.rstrip("\r\n")), directives)
+        i += len(line)
+    return s
+
+
+def scan_toml(text):
+    s = Spans(text)
+    n = len(text)
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == "#":
+            j = line_end(text, i)
+            s.add(i, j)
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            i = skip_quoted(text, i, text[i : i + 3], escape=c == '"')
+        elif c in "'\"":
+            i = skip_quoted(text, i, c, escape=c == '"')
+        else:
+            i += 1
+    return s
+
+
+PINNED = re.compile(r"\buses:\s*\S+@[0-9a-f]{40}\s+$")
+
+
+def scan_yaml(text):
+    s = Spans(text)
+    lines = text.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    block = None
+    k = 0
+    while k < len(lines):
+        line = lines[k]
+        body = line.rstrip("\r\n")
+        indent = len(body) - len(body.lstrip(" "))
+        if block is not None:
+            if body.strip() == "" or indent > block[0]:
+                k += 1
+                continue
+            _, first, is_run = block
+            block = None
+            if is_run:
+                scan_run_block(s, lines, starts, first, k)
+        if body.lstrip().startswith("#"):
+            s.add(starts[k] + indent, starts[k] + len(body))
+            k += 1
+            continue
+        end = yaml_value_end(body)
+        if end < len(body):
+            keep = PINNED.search(body[:end]) is not None
+            s.add(starts[k] + end, starts[k] + len(body), keep)
+        value = body[:end].rstrip()
+        m = re.search(r"(?:^|:\s|-\s)\s*[|>][+-]?[0-9]?$", value)
+        if m:
+            is_run = re.match(r"\s*(?:-\s+)?run:", value) is not None
+            block = (indent, k + 1, is_run)
+        k += 1
+    if block is not None and block[2]:
+        scan_run_block(s, lines, starts, block[1], len(lines))
+    return s
+
+
+def scan_run_block(s, lines, starts, first, last):
+    chunk = "".join(lines[first:last])
+    if not chunk.strip():
+        return
+    inner = scan_shell(chunk)
+    for a, b, keep in inner.found:
+        s.add(starts[first] + a, starts[first] + b, keep)
+
+
+def yaml_value_end(body):
+    i = 0
+    n = len(body)
+    quote = None
+    while i < n:
+        c = body[i]
+        if quote:
+            if quote == '"' and c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                if quote == "'" and i + 1 < n and body[i + 1] == "'":
+                    i += 2
+                    continue
+                quote = None
+        elif c in "'\"" and (i == 0 or body[i - 1] in " :[{,-"):
+            quote = c
+        elif c == "#" and (i == 0 or body[i - 1] in " \t"):
+            return i
+        i += 1
+    return n
+
+
+def scan_sql(text):
+    s = Spans(text)
+    n = len(text)
+    i = 0
+    while i < n:
+        c = text[i]
+        if text.startswith("--", i):
+            j = line_end(text, i)
+            s.add(i, j)
+            i = j
+        elif text.startswith("/*", i):
+            j = block_end(text, i, False)
+            s.add(i, j)
+            i = j
+        elif c in "'\"":
+            i = skip_quoted(text, i, c, escape=False)
+        else:
+            i += 1
+    return s
+
+
+SCANNERS = {
+    ".rs": scan_rust,
+    ".swift": scan_swift,
+    ".ts": scan_js,
+    ".js": scan_js,
+    ".mjs": scan_js,
+    ".css": scan_css,
+    ".html": scan_html,
+    ".entitlements": scan_html,
+    ".plist": scan_html,
+    ".py": scan_python,
+    ".sh": scan_shell,
+    ".toml": scan_toml,
+    ".yml": scan_yaml,
+    ".yaml": scan_yaml,
+    ".sql": scan_sql,
+}
+
+NAMES = {
+    "Dockerfile": scan_dockerfile,
+    ".gitignore": scan_hash_lines,
+    ".dockerignore": scan_hash_lines,
+}
+
+
+def scanner(path, text):
+    if path.name in SKIP:
+        return None
+    if path.name in NAMES:
+        return NAMES[path.name]
+    if path.suffix in SCANNERS:
+        return SCANNERS[path.suffix]
+    if path.suffix == "" and text.startswith("#!"):
+        first = text.split("\n", 1)[0]
+        if "python" in first:
+            return scan_python
+        if "node" in first:
+            return scan_js
+        if re.search(r"\b(ba|z)?sh\b", first):
+            return scan_shell
+    return None
+
+
+OPENERS = ("{", "(", "[", ":")
+CLOSERS = ("}", ")", "]")
+
+
+def remove(text, spans):
+    out = []
+    pos = 0
+    for start, end, _ in sorted(spans):
+        if start < pos:
+            continue
+        line_start = text.rfind("\n", 0, start) + 1
+        line_stop = line_end(text, end)
+        before = text[line_start:start]
+        after = text[end:line_stop]
+        if before.strip() == "" and after.strip() == "":
+            out.append(text[pos:line_start])
+            out.append("\0\n" * (text.count("\n", line_start, line_stop) + 1))
+            pos = min(line_stop + 1, len(text))
+        elif after.strip() == "":
+            out.append(text[pos:start].rstrip(" \t"))
+            pos = end
+        else:
+            out.append(text[pos:start])
+            pos = end
+            while pos < len(text) and text[pos] in " \t":
+                pos += 1
+            if IDENT.match(text[start - 1]) and IDENT.match(text[pos]):
+                out.append(" ")
+    out.append(text[pos:])
+    lines = "".join(out).split("\n")
+    result = []
+    k = 0
+    while k < len(lines):
+        if lines[k] != "\0":
+            result.append(lines[k])
+            k += 1
+            continue
+        while k < len(lines) and lines[k] == "\0":
+            k += 1
+        prev = result[-1] if result else None
+        nxt = lines[k] if k < len(lines) else None
+        if nxt is not None and nxt.strip() == "" and k < len(lines) - 1:
+            if prev is None or prev.strip() == "" or prev.rstrip().endswith(OPENERS):
+                k += 1
+        elif prev is not None and prev.strip() == "" and (nxt is None or nxt.lstrip().startswith(CLOSERS)):
+            result.pop()
+    new = "\n".join(result).lstrip("\n").rstrip("\n")
+    return new + "\n" if text.endswith("\n") and new else new
+
+
+def files(args):
+    if args:
+        return [Path(a) for a in args]
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    return [ROOT / p for p in listed.split("\0") if p and (ROOT / p).is_file()]
+
+
+def main(argv):
+    fix = "--fix" in argv
+    args = [a for a in argv if a != "--fix"]
+    if any(a.startswith("-") for a in args):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    found = 0
+    for path in files(args):
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        scan = scanner(path, text)
+        if scan is None:
+            continue
+        banned = [span for span in scan(text).found if not span[2]]
+        if not banned:
+            continue
+        if fix:
+            path.write_text(remove(text, banned))
+            continue
+        name = path.relative_to(ROOT) if path.is_absolute() else path
+        for start, end, _ in banned:
+            line = text.count("\n", 0, start) + 1
+            body = text[start:end].split("\n", 1)[0]
+            print(f"{name}:{line}: {body[:100]}")
+            found += 1
+    if found:
+        print(f"script/lint-comments: {found} comments; AGENTS.md bans them (script/lint-comments --fix deletes them)", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

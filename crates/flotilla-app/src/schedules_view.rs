@@ -104,7 +104,6 @@ impl SchedulesView {
                             .font_medium()
                             .child(first),
                     )
-                    // A one-off that ran has nothing to pause.
                     .when(!done, |el| {
                         let id = id.clone();
                         el.child(

@@ -44,7 +44,6 @@ pub fn ring(percent: f64, lit: Hsla, unlit: Hsla) -> impl IntoElement {
                 let a = std::f32::consts::TAU * turn - std::f32::consts::FRAC_PI_2;
                 point(c.x + r * a.cos(), c.y + r * a.sin())
             };
-            // A whole circle is two half arcs.
             let arc = |from: f32, to: f32| {
                 let mut b = PathBuilder::stroke(px(RING_STROKE));
                 b.move_to(at(from));
@@ -165,8 +164,6 @@ pub fn readout(
     } else {
         color(theme, tone)
     };
-    // The account's logo (not a gauge: boat's counts are beside it) and its share, in its tone,
-    // and its name too once there's room.
     let logo = match lim::logo_of(&l.account)
         .and_then(|p| crate::assets::provider_logo(p, theme.mode.is_dark()))
     {
@@ -490,7 +487,6 @@ pub fn agents_body(
         .clone()
         .filter(|(p, m)| all.models.iter().any(|x| &x.provider == p && &x.model == m));
     let mut body = v_flex().gap_4();
-    // Each account's weekly limits: what's left now, first (T3's Usage opens on them).
     let accounts: Vec<&AccountLimits> = card
         .limits
         .iter()
@@ -509,7 +505,6 @@ pub fn agents_body(
             .gap_3()
             .child(div().font_semibold().child("Last 30 days"));
         let cost = all.cost;
-        // The whole, then what it's made of.
         let head = match cost {
             Some(c) => h_flex()
                 .items_baseline()
@@ -586,7 +581,6 @@ pub fn agents_body(
                 });
         }
         spent = spent.child(top);
-        // The trend: the model picked, or all of them.
         let shown = match &selected {
             Some((p, m)) => card.summary(Some((p.as_str(), m.as_str()))),
             None => all.clone(),
@@ -627,7 +621,6 @@ pub fn agents_body(
                             .child(format!("{} – today", day_name(first))),
                     ),
             );
-        // Each model: its cost (none without a price), its tokens. A click shows its trend.
         let rows = all.models.iter().map(|m| {
             let key = (m.provider.clone(), m.model.clone());
             let on = selected.as_ref() == Some(&key);
@@ -696,7 +689,6 @@ pub fn agents_body(
         spent = spent.child(v_flex().gap(px(2.)).children(rows));
         body = body.child(spent);
     }
-    // The way out to each provider's own usage page: the accounts seen here.
     let mut pages: Vec<&'static str> = card
         .limits
         .iter()

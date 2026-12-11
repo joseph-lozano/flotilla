@@ -85,7 +85,6 @@ fn fake_boat(home: PathBuf) -> String {
                             .unwrap_or(0);
                         let mut r = done.lock().unwrap().get(&pid).cloned().unwrap_or(json!({}));
                         r["running"] = json!(false);
-                        // Each read gives what's new: all of it the first time.
                         if path.contains("stdoutOffset=0") {
                             r
                         } else {
@@ -202,7 +201,6 @@ fn claude_on_the_server_works_in_the_vm() {
         assert!(used.iter().any(|u| u == t), "{t} wasn't used: {used:?}");
     }
 
-    // The next turn resumes the same conversation.
     let second = agents
         .prompt(
             vm,
@@ -295,7 +293,6 @@ fn a_subagent_uses_the_vm_tools_too() {
     let evs = events(&agents, &r.conversation_id);
     let used = tools_used(&evs);
     println!("tools used: {used:?}");
-    // Claude Code calls its subagent tool `Agent` (`Task` in `--tools`).
     assert!(
         used.iter().any(|u| u == "Agent" || u == "Task"),
         "no subagent: {used:?}"
@@ -321,7 +318,6 @@ fn interrupt_then_carry_on() {
             ),
         )
         .unwrap();
-    // Until its tool call is under way.
     let start = Instant::now();
     while !tools_used(&events(&agents, &r.conversation_id))
         .iter()

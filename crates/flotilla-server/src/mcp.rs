@@ -38,7 +38,6 @@
 //! has it, used once within two minutes and bound to its PKCE verifier); no CORS, and requests
 //! from web pages refused but for the approval page's own form; nothing cached.
 
-// A refusal is an answer to send (a `Response`), which is large; it's made once per request.
 #![allow(clippy::result_large_err)]
 
 use crate::{App, bearer, drain_small, ip_of, pair_source};
@@ -343,7 +342,6 @@ impl Listener {
             inner.links.clear();
             inner.auth_codes.drain().map(|(_, g)| g.assistant).collect()
         };
-        // Now, as the server stops (one missed is the next start's to revoke).
         for assistant in assistants {
             revoke_now(&self.db, &assistant, None);
         }
@@ -499,7 +497,6 @@ impl Listener {
             }
         }
         if !inner.links.contains_key(assistant) && inner.links.len() >= ASSISTANTS_MAX {
-            // The assistant whose latest use is oldest.
             let mut last: HashMap<&String, Instant> = HashMap::new();
             for s in inner.sessions.values() {
                 let e = last.entry(&s.assistant).or_insert(s.used);
@@ -599,7 +596,6 @@ impl Listener {
 /// sign-in is still pending (noted at or before `before_ms`, when given): one whose client has
 /// its token by now keeps it.
 fn revoke_now(db: &std::path::Path, assistant: &str, before_ms: Option<i64>) {
-    // As `flotilla assistants revoke` does: a rebuild can't carry it over meanwhile.
     let _held = flotilla_core::clients::hold(db);
     match flotilla_core::store::Store::open(db)
         .and_then(|s| s.revoke_noted(PENDING, assistant, before_ms))
@@ -710,8 +706,6 @@ async fn guard(State(l): State<Listener>, req: axum::extract::Request, next: Nex
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    // The approval page's form says where it's posted from (`no-referrer` would make its Origin
-    // `null`); nothing leaves for another site.
     h.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static(if approval_page {
@@ -721,7 +715,6 @@ async fn guard(State(l): State<Listener>, req: axum::extract::Request, next: Nex
         }),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    // A streamed answer holds its room until it ends.
     if permit.is_some()
         && r.headers()
             .get(header::CONTENT_TYPE)
@@ -752,9 +745,6 @@ async fn admit(
     let (mut parts, body) = req.into_parts();
     let path = parts.uri.path();
     if let Some(origin) = parts.headers.get(header::ORIGIN) {
-        // A form posted from the approval page itself is the one thing a browser sends here: its
-        // origin ours, or `null` (an in-app browser, or a policy that hides it) when the browser
-        // itself says the page posting it is ours (`Sec-Fetch-Site`, which no page can set).
         let same_site = parts
             .headers
             .get("sec-fetch-site")
@@ -776,13 +766,11 @@ async fn admit(
             .await);
         }
     }
-    // What takes a body, and how big; anything else is answered without reading one.
     let (max, form) = match (&parts.method, path) {
         (&Method::POST, MCP_PATH) => (BODY_MAX, false),
         (&Method::POST, "/register" | "/authorize" | "/token") => (FORM_MAX, true),
         _ => return Ok(axum::extract::Request::from_parts(parts, Body::empty())),
     };
-    // Room for the body as it arrives, by the length it says (the most, when it doesn't).
     let said = parts
         .headers
         .get(header::CONTENT_LENGTH)
@@ -937,7 +925,6 @@ fn loopback_host(host: &str) -> bool {
 fn random_id(n: usize) -> String {
     let mut buf = vec![0u8; n];
     if getrandom::fill(&mut buf).is_err() {
-        // No randomness is no way to make a secret: an id nobody can use.
         panic!("no randomness for a session or code");
     }
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
@@ -1083,7 +1070,6 @@ async fn mcp_post(
             "No such session (it ended, or the server restarted): initialize again",
         );
     };
-    // A notification or a response: taken, nothing to say.
     let Some(id) = id.filter(|_| method.is_some()) else {
         let _ = tokio::task::spawn_blocking(move || mcp.handle_value(msg, &|_| {})).await;
         return StatusCode::ACCEPTED.into_response();
@@ -1099,7 +1085,6 @@ async fn mcp_post(
     if stream_ok && method.as_deref() == Some("tools/call") {
         return stream(mcp, msg, pending, calling);
     }
-    // Answered as JSON, progress has nowhere to go: the call waits as one that takes none.
     let mut msg = msg;
     if let Some(meta) = msg
         .pointer_mut("/params/_meta")
@@ -1157,7 +1142,6 @@ fn stream(mcp: Arc<Mcp>, msg: Value, pending: Pending, calling: Calling) -> Resp
     let events = futures_util::stream::unfold(Some(run), |run| async move {
         let mut run = run?;
         if run.first {
-            // The interval's first tick is at once.
             run.first = false;
             run.tick.tick().await;
         }
@@ -1180,8 +1164,6 @@ fn stream(mcp: Arc<Mcp>, msg: Value, pending: Pending, calling: Calling) -> Resp
         .body(Body::from_stream(events))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
-
-// OAuth.
 
 /// What a registered client is: its name and where its codes may go. The client id is this,
 /// encoded: registering keeps nothing, so anyone may (as dynamic registration lets anyone).
@@ -1694,7 +1676,6 @@ async fn authorize(
     if code.is_empty() {
         return approval(StatusCode::BAD_REQUEST, &c, &a, Some("Type a pairing code"));
     }
-    // Wrong codes count against the same limit as the main API's pairing.
     let ip = ip_of(&ext, &headers);
     let taken = l
         .app
@@ -1732,7 +1713,6 @@ async fn authorize(
         platform: PLATFORM.into(),
         scope: Some(Scope::Assistant),
     };
-    // Noted with the assistant, in the same write, until its client has the token.
     l.app
         .host
         .pair_noting(req, ip.clone(), Some(PENDING), move |r| {
@@ -1852,7 +1832,6 @@ async fn token(
     let Some(code) = f.code.filter(|c| c.len() <= 128) else {
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Send code");
     };
-    // Used once, right or wrong.
     let Some(auth_code) = l.lock().auth_codes.remove(&sha256(&code)) else {
         l.lock().limits.wrong.add(&from, Instant::now());
         return oauth_error(
@@ -1901,11 +1880,8 @@ async fn token(
             "That code doesn't go with this request",
         );
     }
-    // Before the token goes, in one write: a assistant whose client has its token is never revoked
-    // as pending, and one revoked first (its code ran out meanwhile) gives no token.
     let (db, assistant) = (l.db.clone(), auth_code.assistant.clone());
     let settled = tokio::task::spawn_blocking(move || {
-        // Not between a rebuild reading the assistants and its swap: it would carry the note.
         let _held = flotilla_core::clients::hold(&db)?;
         flotilla_core::store::Store::open(&db).and_then(|s| s.settle_noted(PENDING, &assistant))
     })
@@ -1986,7 +1962,6 @@ mod tests {
             c.redirect(Some("https://grok.com/cb")).as_deref(),
             Some("https://grok.com/cb")
         );
-        // A loopback redirect on any port.
         assert_eq!(
             c.redirect(Some("http://127.0.0.1:51234/callback"))
                 .as_deref(),
@@ -1994,9 +1969,7 @@ mod tests {
         );
         assert_eq!(c.redirect(Some("http://127.0.0.1:51234/other")), None);
         assert_eq!(c.redirect(Some("https://grok.com/cb2")), None);
-        // Two registered: say which.
         assert_eq!(c.redirect(None), None);
-        // Forged ones that would carry a bad redirect or name don't parse.
         let forge = |c: &Client| {
             format!(
                 "{CLIENT_PREFIX}{}",
@@ -2041,7 +2014,6 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8787"));
         assert_eq!(base_of(None, &h), "http://127.0.0.1:8787");
-        // Behind Funnel, a tunnel or exe.dev's proxy: the address the client asked for.
         h.insert(
             "x-forwarded-host",
             HeaderValue::from_static("box.tail1234.ts.net:8443"),
@@ -2055,14 +2027,12 @@ mod tests {
             base_of(Some("https://mcp.example.com"), &h),
             "https://mcp.example.com"
         );
-        // Asked on this machine's own address: that one, whatever's published.
         let mut local = HeaderMap::new();
         local.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8787"));
         assert_eq!(
             base_of(Some("https://mcp.example.com"), &local),
             "http://127.0.0.1:8787"
         );
-        // A host that isn't one isn't repeated back.
         h.insert(
             header::HOST,
             HeaderValue::from_static("evil.example/\"\"><script>"),

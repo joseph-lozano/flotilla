@@ -2,7 +2,6 @@
 
 mod add_project;
 mod app;
-// Linux only; its tests run everywhere.
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod appimage;
@@ -73,22 +72,15 @@ gpui_kit::actions!(
 );
 
 fn main() {
-    // A debug build is Flotilla Dev: its own database, key, VMs and environments.
     let name = flotilla_model::flavor::init(cfg!(debug_assertions)).app_name();
-    // `flotilla-app --version`: the version, and no window (the release checks run it).
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{name} {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    // FLOTILLA_DB points a build at a scratch database.
     let db = std::env::var_os("FLOTILLA_DB")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(flotilla_core::lifecycle::default_db_path);
-    // `flotilla://pair…` links opened on this computer, for the window to pair with. An empty
-    // one (Linux: the app started again with no link) only brings the window forward.
     let (links, opened) = smol::channel::unbounded::<String>();
-    // Linux: `xdg-open` runs the app with the link. The first app on this database takes it
-    // (and later ones' links); a later start hands its own over and goes.
     #[cfg(target_os = "linux")]
     {
         appimage::integrate();
@@ -115,7 +107,6 @@ fn main() {
         gpui_kit::init(cx);
         theme::install(cx);
         notify::init(cx);
-        // ⌘ on a Mac, Ctrl elsewhere.
         macro_rules! key {
             ($k:literal) => {
                 if cfg!(target_os = "macos") {
@@ -127,24 +118,15 @@ fn main() {
         }
         cx.bind_keys([
             KeyBinding::new(key!("n"), NewThread, None),
-            // Search threads and messages, and run commands (T3 Code's palette). Global, so it
-            // opens from a text field too; gpui-kit's fields don't use it.
             KeyBinding::new(key!("k"), OpenPalette, None),
             KeyBinding::new(key!(","), OpenSettings, None),
             KeyBinding::new(key!("q"), Quit, None),
             KeyBinding::new(key!("w"), CloseWindow, None),
             KeyBinding::new(key!("r"), SyncNow, None),
-            // In the app's own context, not global: a global binding beat text fields' own
-            // ⌘Z. With a field focused its Undo runs, and the app root captures that while an
-            // archive can be undone (see FlotillaApp::render).
             KeyBinding::new(key!("z"), UndoArchive, Some("Flotilla")),
-            // Archive the open thread and open the next that needs you (T3 Code's settle and
-            // advance). Nothing else here, in gpui-kit or its text fields uses it.
             KeyBinding::new(key!("shift-s"), ArchiveAndNext, None),
-            // Thread switching, as in T3 Code.
             KeyBinding::new(key!("shift-]"), NextThread, None),
             KeyBinding::new(key!("shift-["), PreviousThread, None),
-            // macOS's Show/Hide Sidebar; F9 shows and hides GNOME apps' sidebars.
             KeyBinding::new(
                 if cfg!(target_os = "macos") {
                     "ctrl-cmd-s"
@@ -203,21 +185,17 @@ fn main() {
                 title: Some(name.into()),
                 ..Default::default()
             }),
-            // Wayland: the desktop finds the app's .desktop file (its icon, its name) by this.
             app_id: cfg!(target_os = "linux")
                 .then(|| flotilla_model::flavor::get().app_id().to_string()),
             ..Default::default()
         };
         let (window, app) = gpui_kit::open_window(options, cx, |window, cx| {
-            // X11 takes it from the window's class, set here.
             #[cfg(target_os = "linux")]
             window.set_app_id(flotilla_model::flavor::get().app_id());
             cx.new(|cx| app::FlotillaApp::new(db.clone(), window, cx))
         })
         .expect("failed to open the Flotilla window");
         let app = app.downgrade();
-        // ⌘K from inside a dialog (the palette's own field, Settings): the app's root, which
-        // hears it otherwise, isn't on the way there, so it comes here.
         let palette = app.clone();
         cx.on_action(move |_: &OpenPalette, cx| {
             let palette = palette.clone();
@@ -227,7 +205,6 @@ fn main() {
                 });
             });
         });
-        // A banner clicked: the window comes forward with its thread.
         let clicked = app.clone();
         notify::on_click(cx, move |tag, cx| {
             let _ = window.update(cx, |_, window, cx| {
@@ -242,8 +219,6 @@ fn main() {
                 let _ = window.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| app.open_link(url, window, cx));
                     cx.activate(true);
-                    // Linux's GPUI doesn't bring an app forward; its window can be. A later
-                    // start that handed this over hears that it was taken.
                     #[cfg(target_os = "linux")]
                     {
                         window.activate_window();

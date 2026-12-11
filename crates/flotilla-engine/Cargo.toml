@@ -16,10 +16,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
-# `flotilla_core::public::testing`, a stand-in for boat's host API; and a stand-in for Claude
-# Code, so tests never run it (`flotilla_core::server_agents`).
 flotilla-core = { workspace = true, features = ["testing"] }
 
 [features]
-# Dev only: stand-ins for boat, gh and GitHub (see `new_boat_client`, `new_github`).
 snapshot = []

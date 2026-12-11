@@ -14,8 +14,6 @@ public enum JSON: Sendable, Hashable {
     case object([String: JSON])
 }
 
-// MARK: Reading
-
 extension JSON {
     public subscript(key: String) -> JSON? {
         if case .object(let fields) = self { return fields[key] }
@@ -74,8 +72,6 @@ extension JSON {
         return v.isNull ? nil : v
     }
 }
-
-// MARK: Parsing
 
 public struct JSONError: Error, CustomStringConvertible, Sendable {
     public let description: String
@@ -191,7 +187,7 @@ private struct Parser {
     }
 
     mutating func string() throws(JSONError) -> String {
-        i += 1 // the opening quote
+        i += 1
         var out = [UInt8]()
         while true {
             guard i < bytes.count else { throw JSONError("unterminated string") }
@@ -214,7 +210,6 @@ private struct Parser {
                 case UInt8(ascii: "u"):
                     var scalar = try hex4()
                     if (0xD800..<0xDC00).contains(scalar) {
-                        // A surrogate pair: the low half must follow.
                         guard i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "u") else { throw JSONError("lone surrogate") }
                         i += 2
                         let low = try hex4()
@@ -254,8 +249,6 @@ private struct Parser {
     }
 }
 
-// MARK: Writing
-
 extension JSON {
     /// Compact JSON text, keys sorted (as serde_json's map writes them).
     public var text: String {
@@ -271,7 +264,6 @@ extension JSON {
         case .int(let i): out += String(i)
         case .double(let d):
             if d.isFinite {
-                // serde_json writes a float that's whole with ".0" (2.0), which Swift does too.
                 out += "\(d)"
             } else {
                 out += "null"
@@ -313,8 +305,6 @@ extension JSON {
         out += "\""
     }
 }
-
-// MARK: Literals
 
 extension JSON: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral, ExpressibleByNilLiteral, ExpressibleByFloatLiteral {
     public init(stringLiteral value: String) { self = .string(value) }

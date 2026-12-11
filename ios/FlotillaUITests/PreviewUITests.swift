@@ -89,7 +89,6 @@ final class PreviewUITests: FlotillaUITestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 10), "the in-app Safari view")
         sleep(2)
         shot("preview-4-in-app-safari")
-        // Safari's Done is drawn by another process: a tap on the element doesn't reach it.
         done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         XCTAssertTrue(any("composer").waitForExistence(timeout: 5), "back on the thread")

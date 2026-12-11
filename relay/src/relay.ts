@@ -1,15 +1,3 @@
-// Flotilla's push relay: a Cloudflare Worker that lets anyone's Flotilla server notify the
-// Flotilla iPhone app, whose pushes only the app's team can sign.
-//
-// - A phone registers its APNs token here and gets a random handle and a secret, which it
-//   gives its own server with a key the relay never sees.
-// - The server sends the relay a notification encrypted with that key. The relay checks the
-//   secret and asks APNs to show a neutral alert carrying the ciphertext; the phone's
-//   Notification Service Extension decrypts it and puts in the words.
-//
-// The API is in README.md. Nothing here logs a token, a secret, a payload or an address.
-// The Worker's entry is src/index.ts (a Worker's main module exports only its handler).
-
 import * as apns from "./apns";
 
 export interface Env extends apns.ApnsEnv {
@@ -72,7 +60,6 @@ class Refusal extends Error {
 /// The request's JSON object, or a refusal. Read a chunk at a time, so a body without a
 /// length is refused as soon as it's too large.
 async function body(request: Request): Promise<Record<string, unknown>> {
-  // JSON only: a form a browser posts without asking first is refused unread.
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/json") throw new Refusal(error(415, "Send JSON (content-type: application/json)"));
   const tooLarge = () => new Refusal(error(413, "Too large"));
@@ -95,7 +82,6 @@ async function body(request: Request): Promise<Record<string, unknown>> {
     const value = JSON.parse(text);
     if (value && typeof value === "object" && !Array.isArray(value)) return value;
   } catch {
-    // Below.
   }
   throw new Refusal(error(400, "Send a JSON object"));
 }
@@ -151,7 +137,6 @@ async function owned(env: Env, o: Record<string, unknown>): Promise<Row> {
   )
     .bind(handle)
     .first<Row>();
-  // Marked, so a server tells it from any other 404 (a wrong path, a host Cloudflare doesn't route).
   if (!row || !same(row.secret_hash, await hash(secret)))
     throw new Refusal(json(404, { error: "No such handle", code: "no_such_handle" }));
   return row;
@@ -198,7 +183,6 @@ async function register(request: Request, env: Env): Promise<Response> {
   const t = now();
   const [, made] = await env.DB.batch([
     expired(env, token, handle, t),
-    // Only under the cap, counted in the same statement.
     env.DB.prepare(
       "INSERT INTO handles (handle, secret_hash, token, topic, sandbox, created_at, used_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6 WHERE (SELECT count(*) FROM handles WHERE token = ?3) < ?7",
     ).bind(handle, await hash(secret), token, topic, isSandbox ? 1 : 0, t, HANDLES_PER_TOKEN),
@@ -216,7 +200,6 @@ async function refresh(request: Request, env: Env): Promise<Response> {
   const t = now();
   const [, moved] = await env.DB.batch([
     expired(env, token, row.handle, t),
-    // Onto another phone's token only under its cap.
     env.DB.prepare(
       "UPDATE handles SET token = ?2, sandbox = ?3, used_at = ?4 WHERE handle = ?1 AND (token = ?2 OR (SELECT count(*) FROM handles WHERE token = ?2) < ?5)",
     ).bind(row.handle, token, isSandbox ? 1 : 0, t, HANDLES_PER_TOKEN),
@@ -259,7 +242,6 @@ async function push(request: Request, env: Env): Promise<Response> {
         await env.DB.prepare("UPDATE handles SET used_at = ?2 WHERE handle = ?1").bind(row.handle, t).run();
       return none();
     case "gone": {
-      // Only if it's still the token APNs refused: a refresh meanwhile moved it on.
       const dropped = await env.DB.prepare("DELETE FROM handles WHERE handle = ?1 AND token = ?2 AND sandbox = ?3")
         .bind(row.handle, row.token, row.sandbox)
         .run();

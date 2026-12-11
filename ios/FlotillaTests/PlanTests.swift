@@ -55,7 +55,6 @@ func detail(_ id: String) throws -> ThreadDetail {
             ["seq": 3, "kind": "steer", "text": "[flotilla] \"Lint\" (c7) finished:\n\nClean.", "status": "native", "from_flotilla": true],
             ["seq": 4, "kind": "steer", "text": "[flotilla] Couldn't read your request c9: it was cut short, and its copy in the VM couldn't be read. Make it again.", "status": "native", "from_flotilla": true],
             ["seq": 5, "kind": "steer", "text": "Use gamma.txt", "status": "native"],
-            // From a server that doesn't mark them: a prompt is still known by its text.
             ["seq": 6, "kind": "prompt", "text": "[flotilla] \"Old\" (c8) finished:\n\nFrom an older server.", "status": "finished"],
         ]]
         guard case .thread(let d) = try ServerView(key: .thread("x"), data: data) else { Issue.record("no thread"); return }
@@ -116,10 +115,8 @@ func detail(_ id: String) throws -> ThreadDetail {
         #expect(kinds == ["prompt:Ask me first.", "ask:running", "text:I've asked which name to use.", "text:Made beta.txt."])
         #expect(running.row(for: 4) == "ask:q1")
         #expect(ThreadPlan.turns(d.messages)[5] == 2, "the reply is still the answer's turn")
-        // Its turn over: the card just says it was answered.
         guard case .ask(_, _, let answer) = try plan("finished").0.rows[1] else { Issue.record("no card"); return }
         #expect(answer == nil)
-        // Its card on a page not loaded yet: the message shows, and a search for it goes there.
         var later = d
         later.messages.removeAll { $0.seq < 3 }
         let alone = ThreadPlan.plan(later, summary: nil, partials: [], local: [], catalog: nil)
@@ -137,7 +134,6 @@ func detail(_ id: String) throws -> ThreadDetail {
             rows.compactMap { if case .prompt(_, let from, _, _, _, _) = $0 { from } else { nil } }.first ?? nil
         }
         #expect(from(ThreadPlan.plan(marked, summary: nil, partials: [], local: [], catalog: nil, schedules: [daily]).rows)?.hasPrefix("Scheduled · Daily at") == true)
-        // The schedule deleted since: still Scheduled.
         #expect(from(ThreadPlan.plan(marked, summary: nil, partials: [], local: [], catalog: nil).rows) == "Scheduled")
         #expect(from(ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil).rows) == nil)
     }
@@ -166,7 +162,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         let plan = ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil)
         #expect(plan.pinned.map(\.title) == ["Run it 200 times"])
         #expect(plan.pinned.first?.task == "Run the suite")
-        // Without a record of the subagent, the call it made shows at top level.
         #expect(plan.rows.contains { if case .tool(_, let m) = $0 { m.toolID == "toolu_B" } else { false } })
     }
 
@@ -187,8 +182,6 @@ func detail(_ id: String) throws -> ThreadDetail {
     }
 
     @Test func `OpenCode's placeholder task call takes its record's card, as the Mac's does`() throws {
-        // subagents.rs's opencode_subagents_take_the_place_of_their_task_call: a placeholder
-        // call that never ends, and none of its calls; the record says the rest.
         var d = try detail(id)
         d.thread?.provider = "opencode"
         var task = Message(seq: 100, kind: "tool", status: "unfinished", taskID: "t", timestamp: 30)
@@ -222,13 +215,10 @@ func detail(_ id: String) throws -> ThreadDetail {
         d.messages += [agent, call]
         d.subagents = [try subagent(["id": "s1", "parent_call": "toolu_A", "calls": ["toolu_B"], "texts": []])]
         let plan = ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil)
-        // The call made by the subagent has no row: it goes to the subagent's card.
         #expect(!plan.rows.contains { $0.id == "m101" })
         #expect(plan.row(for: 101) == "agent:toolu_A")
         #expect(plan.row(for: 100) == "agent:toolu_A")
-        // A message with a row of its own goes to it.
         #expect(plan.row(for: 0) == "m0")
-        // One with no row (a reply said in its subagents' cards) goes to the nearest before it.
         var said = plan
         said.at[101] = nil
         #expect(said.row(for: 101) == "agent:toolu_A")
@@ -241,22 +231,17 @@ func detail(_ id: String) throws -> ThreadDetail {
         call.toolID = "exec-1"
         d.messages.append(call)
         d.messages.append(Message(seq: 201, kind: "text", text: "Spawned.\nAll checks pass.\nDone.", taskID: "t9", timestamp: 9_001))
-        // A subagent in the last turn said "All checks pass." and "Done."
         d.subagents = [try subagent(["id": "s1", "calls": ["exec-1"], "texts": ["All checks pass.", "Done."]])]
-        // An earlier turn's reply that is exactly "Done." stays.
         d.messages.insert(Message(seq: 3, kind: "text", text: "Done.", taskID: "x", timestamp: 1), at: 1)
         let texts = ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil).rows.compactMap { row -> String? in
             if case .text(_, let t) = row { t } else { nil }
         }
         #expect(texts.contains("Done."))
         #expect(texts.last == "Spawned.")
-        // A reply that is all what the subagent said has no row: a search hit on it goes to
-        // the subagent's card.
         d.messages.append(Message(seq: 202, kind: "text", text: "All checks pass.", taskID: "t9", timestamp: 9_002))
         let plan = ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil)
         #expect(!plan.rows.contains { $0.id == "m202" })
         #expect(plan.row(for: 202) == "sub:s1")
-        // The same words from a subagent in a later turn: that turn's reply goes to its card.
         var call2 = Message(seq: 204, kind: "tool", taskID: "t10", timestamp: 9_100)
         call2.toolName = "Bash"
         call2.toolID = "exec-2"
@@ -265,7 +250,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         let later = ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil)
         #expect(later.row(for: 205) == "sub:s2")
         #expect(later.row(for: 202) == "sub:s1")
-        // Not part of a line.
         #expect(ThreadPlan.without(["Done."], in: "Done. Then more.") == "Done. Then more.")
     }
 
@@ -282,7 +266,6 @@ func detail(_ id: String) throws -> ThreadDetail {
             Message(seq: n + 1, kind: "prompt", text: "One", taskID: "a"), call(n + 2, "exec-a", "a"), Message(seq: n + 3, kind: "text", text: "All checks pass.", taskID: "a"),
             Message(seq: n + 4, kind: "prompt", text: "Two", taskID: "b"), call(n + 5, "exec-b", "b"), Message(seq: n + 6, kind: "text", text: "All checks pass.", taskID: "b"),
         ]
-        // Its calls in both turns, the later one listed first, and one twice.
         d.subagents = [try subagent(["id": "s1", "calls": ["exec-b", "exec-a", "exec-b"], "texts": ["All checks pass."]])]
         let plan = ThreadPlan.plan(d, summary: nil, partials: [], local: [], catalog: nil)
         #expect(plan.row(for: n + 3) == "sub:s1", "the first turn's reply is what it said")
@@ -293,7 +276,6 @@ func detail(_ id: String) throws -> ThreadDetail {
     @Test func `a hand-off line is found however its JSON escapes it`() throws {
         let id = "0af928b2-5236-41ce-9310-6b0d65a4acc4"
         let line = "FLOTILLA \(id) {\"id\":\"\(id)\",\"title\":\"Review slug.py\"}"
-        // JSON inside the output's JSON, its `F` written `F`.
         let inner = String(decoding: try JSONSerialization.data(withJSONObject: ["stdout": line]), as: UTF8.self).replacingOccurrences(of: "FLOTILLA", with: "\\u0046LOTILLA")
         var m = Message(seq: 1, kind: "tool")
         m.toolResultJSON = String(decoding: try JSONSerialization.data(withJSONObject: ["output": inner]), as: UTF8.self)
@@ -301,7 +283,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         #expect(ThreadPlan.handOffs(m).map(\.title) == ["Review slug.py"])
         m.toolResultJSON = #"{"output":"no requests here"}"#
         #expect(ThreadPlan.handOffs(m).isEmpty)
-        // Signed, as the command prints it now.
         let signed = "FLOTILLA \(id) \(String(repeating: "ab", count: 32)) {\"op\":\"delegate\",\"id\":\"\(id)\",\"agent\":\"codex\",\"model\":\"\",\"title\":\"Add tests\",\"task\":\"Write them\"}"
         m.toolResultJSON = String(decoding: try JSONSerialization.data(withJSONObject: ["output": signed]), as: UTF8.self)
         let found = ThreadPlan.handOffs(m)
@@ -355,7 +336,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         #expect(ThreadPlan.parseAnswer("[flotilla] \"X\" (id) was stopped without an answer.")!.how == "was stopped without an answer")
         #expect(ThreadPlan.parseReport("[flotilla] Agents answered (2):\n\n### \"A\" (1) finished:\n\nx\n\n### \"B\" (2) failed:")!.map(\.title) == ["A", "B"])
         #expect(ThreadPlan.taskOf("Do it" + ThreadPlan.childNote) == "Do it")
-        // As `orchestrate::couldnt_start_text` writes it.
         #expect(ThreadPlan.parseCouldntStart("[flotilla] Couldn't start \"Add tests\" (c1): boat said 402")! == ("Add tests", "boat said 402"))
         #expect(ThreadPlan.parseCouldntStart("[flotilla] \"Add tests\" (c1) finished.") == nil)
         #expect(ThreadPlan.parseAnswer("[flotilla] Couldn't start \"Add tests\" (c1): boat said 402") == nil)
@@ -400,7 +380,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         var search = tool(#"{"query":"x"}"#)
         search.toolResultJSON = JSON.string("found 3 results").text
         #expect(ThreadPlan.toolDetail(search) == "found 3 results")
-        // As the server cuts one over 32 KB: still a JSON string.
         search.toolResultJSON = JSON.string("result line\n" + "more…").text
         #expect(ThreadPlan.toolDetail(search, whole: true) == "result line\nmore…")
     }
@@ -417,7 +396,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         #expect(Groups(sidebar).idle.map(\.id) == ["a"] && Groups(sidebar).unread.map(\.id) == ["b"])
         let hiding = Groups(sidebar, hiding: ["b"])
         #expect(hiding.idle.map(\.id) == ["a"] && hiding.unread.isEmpty)
-        // A thread handed its task by one being deleted shows by itself meanwhile.
         let child = try? ServerView(key: .sidebar, data: ["threads": [
             ["thread": ["id": "p", "title": "P", "state": "idle"], "activity": "idle", "last_activity_ms": 2],
             ["thread": ["id": "c", "title": "C", "state": "idle"], "activity": "idle", "last_activity_ms": 1],
@@ -461,10 +439,8 @@ func detail(_ id: String) throws -> ThreadDetail {
         #expect(!t.pressing)
         t.moved(to: CGPoint(x: 70, y: 20), in: size)
         #expect(t.pressing)
-        // A little past the edge is still holding it.
         t.moved(to: CGPoint(x: 148 + 20, y: -20), in: size)
         #expect(t.pressing)
-        // Slid off: up onto the messages.
         t.moved(to: CGPoint(x: 40, y: -300), in: size)
         #expect(!t.pressing)
         t.moved(to: CGPoint(x: 70, y: 20), in: size)
@@ -479,7 +455,6 @@ func detail(_ id: String) throws -> ThreadDetail {
         let retry = Retry(problem: "Couldn't read the review: the server didn't answer") { asked += 1 }
         retry.again(for: "Couldn't read the review: the server didn't answer")?()
         #expect(asked == 1)
-        // Another request failed meanwhile and its problem replaced the review's.
         #expect(retry.again(for: "Couldn't merge the pull request: the server didn't answer") == nil)
         #expect(retry.again(for: nil) == nil)
     }
@@ -488,14 +463,11 @@ func detail(_ id: String) throws -> ThreadDetail {
 @MainActor
 @Suite struct Words {
     @Test func `a closed card previews what its report says, not its labels, as the Mac's does`() {
-        // Labels over code: the code's first line.
         let labelled = "1. `uname -a`:\n```\nLinux box 6.8.0 x86_64\n```\n\n2. `df -h /`:\n```\n/dev/vda1 79G\n```"
         #expect(Format.reportPreview(labelled) == "Linux box 6.8.0 x86_64")
-        // Prose wins over code, past a heading and a label.
         let prose = "## Summary\nStep 1 (`ls ~`):\n```\nDesktop\n```\nStep 2 (`sleep 16`): completed with no output."
         #expect(Format.reportPreview(prose) == "Step 2 (sleep 16): completed with no output.")
         #expect(Format.reportPreview("Found 3 call sites.") == "Found 3 call sites.")
-        // Nothing but labels: the first, as before.
         #expect(Format.reportPreview("Done:") == "Done:")
         #expect(Format.reportPreview("  \n") == nil)
     }

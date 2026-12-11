@@ -53,7 +53,6 @@ pub fn preview_line(text: &str) -> Option<String> {
 /// line that ends a sentence needs none); a paragraph's lines join with a space.
 pub fn plain_text(md: &str) -> String {
     let mut out = String::new();
-    // The last line was a block of its own (a heading, item or row): what follows is apart.
     let mut apart = false;
     for line in md.lines() {
         let mut l = line.trim();
@@ -121,9 +120,6 @@ pub fn plain_text(md: &str) -> String {
 /// stay: in identifiers (`snake_case`, `__init__.py`) they're far likelier than emphasis.
 fn inline_plain(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
-    // Code spans stand in as a placeholder each (their own, so one a link drops doesn't
-    // shift the rest) while marks are paired across the whole line (`**Fixed `retry()`**`),
-    // then go back as written.
     let mut text: Vec<char> = Vec::with_capacity(chars.len());
     let mut codes: Vec<&[char]> = Vec::new();
     let mut i = 0;
@@ -131,7 +127,6 @@ fn inline_plain(line: &str) -> String {
         if chars[i] == '`' {
             let ticks = chars[i..].iter().take_while(|&&c| c == '`').count();
             let body = i + ticks;
-            // The next run of exactly as many backticks closes it; none, and they're literal.
             let mut j = body;
             let mut close = None;
             while j < chars.len() {
@@ -148,7 +143,6 @@ fn inline_plain(line: &str) -> String {
                     text.push(mark);
                     i = end + ticks;
                 }
-                // More spans than placeholders: as written, unprotected.
                 (Some(end), None) => {
                     text.extend(&chars[body..end]);
                     i = end + ticks;
@@ -160,7 +154,6 @@ fn inline_plain(line: &str) -> String {
             }
             continue;
         }
-        // A character from the placeholders' plane would pass for a span: it goes.
         if code_index(chars[i]).is_none() {
             text.push(chars[i]);
         }
@@ -237,7 +230,6 @@ fn drop_pairs(text: &[char], mark: &[char]) -> Vec<char> {
     let mut open: Option<usize> = None;
     let mut i = 0;
     while i + n <= text.len() {
-        // A run of the mark's character longer than the mark isn't this mark (`***`, `*` in `**`).
         let at = text[i..i + n] == *mark
             && text.get(i + n) != Some(&mark[0])
             && (i == 0 || text[i - 1] != mark[0]);
@@ -270,7 +262,6 @@ fn drop_pairs(text: &[char], mark: &[char]) -> Vec<char> {
 /// whatever follows `Bearer ` (an `Authorization` header), and preview tokens and tickets in
 /// URLs (`_token=…`, `ticket=…`).
 pub fn redact(s: &str) -> String {
-    // (marker, the secret's characters run to the first that isn't a key's, shortest to hide)
     const MARKERS: &[(&str, bool, usize)] = &[
         ("boat_", true, 8),
         (crate::clients::TOKEN_PREFIX, true, 8),
@@ -307,7 +298,6 @@ pub fn redact(s: &str) -> String {
                 .find(|c: char| c == '&' || c == '"' || c == '\'' || c == ',' || c.is_whitespace())
                 .unwrap_or(after.len())
         };
-        // `boat_` followed by nothing secret-looking (e.g. prose) is left alone.
         if len >= shortest {
             out.push('…');
         } else {
@@ -414,7 +404,6 @@ mod tests {
 
     #[test]
     fn a_time_says_its_day_unless_its_today() {
-        // Seven hours behind UTC, so late evening here is the next day in UTC.
         let tz = chrono::FixedOffset::west_opt(7 * 3600).unwrap();
         let at = |month: u32, day: u32, h: u32, m: u32| {
             tz.with_ymd_and_hms(2026, month, day, h, m, 0)
@@ -424,12 +413,10 @@ mod tests {
         let now = at(10, 31, 22, 0);
         assert_eq!(when_in(&tz, at(10, 31, 22, 5), now), "22:05");
         assert_eq!(when_in(&tz, at(10, 31, 0, 1), now), "00:01");
-        // A day's code made at 22:00 expires tomorrow at 22:00, not "22:00".
         assert_eq!(when_in(&tz, at(11, 1, 22, 0), now), "tomorrow 22:00");
         assert_eq!(when_in(&tz, at(10, 30, 21, 7), now), "yesterday 21:07");
         assert_eq!(when_in(&tz, at(11, 3, 9, 0), now), "2026-11-03 09:00");
         assert_eq!(when_in(&tz, at(10, 28, 9, 0), now), "2026-10-28 09:00");
-        // The day is the zone's, not UTC's: 23:30 here is already tomorrow in UTC.
         assert_eq!(when_in(&tz, at(10, 31, 23, 30), at(10, 31, 8, 0)), "23:30");
     }
 
@@ -447,7 +434,6 @@ mod tests {
 
     #[test]
     fn plain_text_drops_markdown_for_previews() {
-        // A hand-off's answer in a preview (round 3: "- **Correctness:** No bug…").
         assert_eq!(
             plain_text("- **Correctness:** No bug for the stated behaviour.\n- *Style:* fine"),
             "Correctness: No bug for the stated behaviour. Style: fine"
@@ -466,18 +452,15 @@ mod tests {
             plain_text("| City | Time |\n|---|:-:|\n| Tokyo | 05:33 |"),
             "City · Time · Tokyo · 05:33"
         );
-        // A paragraph's lines join as one; paragraphs apart.
         assert_eq!(
             plain_text("I added the test\nand it passes\n\nNext the docs"),
             "I added the test and it passes · Next the docs"
         );
-        // What isn't markdown stays.
         assert_eq!(
             plain_text("keep snake_case, 2 * 3 and #42 and a_b_c"),
             "keep snake_case, 2 * 3 and #42 and a_b_c"
         );
         assert_eq!(plain_text("- [x] done _now_"), "done _now_");
-        // Marks only in pairs; identifiers and lone stars stay, even a second time through.
         assert_eq!(
             plain_text("edit __init__.py, then *ptr = 2*3*4 and a ** b"),
             "edit __init__.py, then *ptr = 2*3*4 and a ** b"
@@ -494,12 +477,10 @@ mod tests {
             plain_text("**Fixed `retry()`** and *`a*b`*, [`docs`](u)"),
             "Fixed retry() and a*b, docs"
         );
-        // A span inside what a link drops (its title) doesn't shift the ones after it.
         assert_eq!(
             plain_text("[docs](url \"Use `v1`\") then `retry()` and `x`"),
             "docs then retry() and x"
         );
-        // The store's preview line is final: a client showing it as it comes shows code as written.
         assert_eq!(
             preview_line("Fixed `_token` in `__init__.py`\nmore").as_deref(),
             Some("Fixed _token in __init__.py")
@@ -510,7 +491,6 @@ mod tests {
         );
         assert_eq!(plain_text("**Größe:** naïve 🚀 *ok*"), "Größe: naïve 🚀 ok");
         assert_eq!(preview_line("```\n\nOK").as_deref(), Some("OK"));
-        // Code stays as written.
         assert_eq!(
             plain_text("Added `__init__.py` and ``a`b``"),
             "Added __init__.py and a`b"

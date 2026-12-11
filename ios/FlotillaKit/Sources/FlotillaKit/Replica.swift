@@ -87,7 +87,6 @@ public struct Replica: Sendable {
         views[view] = nil
         defer { views[view] = c }
         c.held = (rev, data)
-        // The whole view: if it doesn't read, asking again gets the same.
         switch Self.show(view, data, &c) {
         case .failure(let u): return .unreadable(u.why)
         case .success(let a): return a
@@ -96,15 +95,12 @@ public struct Replica: Sendable {
 
     public mutating func delta(_ view: ViewKey, base: UInt64, rev: UInt64, ops: [Op]) -> Applied {
         guard var c = views[view] else { return .same }
-        // Waiting for a snapshot: nothing to do.
         guard case (let held, var data)? = c.held else { return .same }
-        // This one is already applied.
         if rev <= held { return .same }
         if held != base {
             views[view]!.held = nil
             return .doubt("a delta from \(base) to \(rev), holding \(held)")
         }
-        // Take the copy out, so its data is changed in place.
         views[view] = nil
         c.held = nil
         defer { views[view] = c }
@@ -114,8 +110,6 @@ public struct Replica: Sendable {
             return .doubt(error.description)
         }
         c.held = (rev, data)
-        // On data that read, a delta that leaves it not reading may be a mistake: asked for
-        // whole. On data that didn't read already, it's the same as the snapshot.
         let was = c.unreadable
         switch Self.show(view, data, &c) {
         case .failure(let u) where was: return .unreadable(u.why)

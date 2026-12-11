@@ -264,7 +264,6 @@ impl Run {
                 is_default: true,
             }])
             .unwrap();
-        // A paired client: every TCP connection needs one's token.
         let now = flotilla_core::util::now_ms();
         let code = store
             .mint_code(flotilla_core::clients::CODE_TTL, "cli", now)
@@ -379,7 +378,6 @@ impl Run {
         let id = self.ask(Request::CachedRepos);
         self.seen
             .pump(|s| s.answers.contains_key(&id), "the barrier's answer");
-        // A subscribe's first view comes before any answer after it.
         let subs = self.subs.clone();
         self.seen.pump(
             |s| subs.iter().all(|k| s.views.contains_key(k)),
@@ -413,8 +411,6 @@ impl Run {
                     mentions: views::mentions(&self.store, t),
                 },
                 ViewKey::Schedules => View::Schedules(views::schedules(&self.store).unwrap()),
-                // Who's connected is the host's to know, not the database's; what agents spent is
-                // priced as it's sent.
                 ViewKey::Clients | ViewKey::AgentUsage => continue,
             };
             let got = self.seen.views.get(&key);
@@ -445,7 +441,6 @@ impl Run {
                 format!("new {id}")
             }
             (1..=3, Some(t)) => {
-                // The next events of a sample turn, or the turn's unsettled ones dropped.
                 let at = self.replay.entry(t.clone()).or_default();
                 let start = *at;
                 let take = 1 + (self.rng % 3) as usize;
@@ -522,7 +517,6 @@ impl Run {
                 format!("{parent} hands {child} work")
             }
             (10 | 11, Some(t)) => {
-                // Open or close a thread.
                 let key = ViewKey::Thread(t.clone());
                 if self.subs.contains(&key) {
                     self.unsub(key);
@@ -576,7 +570,6 @@ impl Run {
                 s("sync status")
             }
             (_, Some(t)) => {
-                // Streaming text: never stored, never compared, but it mustn't upset anything.
                 let partials = self.sample.iter().take(1).cloned().collect();
                 self.server.as_ref().unwrap().engine(Event::Live {
                     thread: t.clone(),
@@ -663,7 +656,6 @@ fn replay(transport: Transport) {
     };
     steps(&mut r, 120, true);
 
-    // A short drop: the client resumes from the deltas the server kept.
     let before = r.client.stats();
     r.proxy.down();
     steps(&mut r, 6, false);
@@ -677,7 +669,6 @@ fn replay(transport: Transport) {
     );
     steps(&mut r, 20, true);
 
-    // A long one, with more changes to an open thread than the server keeps: it comes whole.
     let open = r.threads[0].clone();
     r.sub(ViewKey::Thread(open.clone()));
     r.check("opening the first thread");
@@ -689,14 +680,11 @@ fn replay(transport: Transport) {
         r.changed(Changes::thread(&open).with_sidebar());
     }
     steps(&mut r, 10, false);
-    // Let the server take all that before the client is back.
     std::thread::sleep(Duration::from_millis(300));
     r.proxy.up();
     r.check("a long drop");
     steps(&mut r, 20, true);
 
-    // The server restarts (a new run): everything comes whole, and what happened meanwhile
-    // (written by the engine of the next run) is there.
     let rt = &r.rt;
     r.server.take().unwrap().stop(rt);
     r.proxy.down();
@@ -711,7 +699,6 @@ fn replay(transport: Transport) {
     r.proxy.up();
     r.check("a restart");
     steps(&mut r, 60, true);
-    // Every request was answered exactly once, through the drops and the restart.
     let wrong: Vec<(ReqId, usize)> = (1..r.next_req)
         .map(|id| (id, r.seen.answered.get(&id).copied().unwrap_or(0)))
         .filter(|(_, n)| *n != 1)
@@ -720,7 +707,6 @@ fn replay(transport: Transport) {
         wrong.is_empty(),
         "requests not answered exactly once (id, answers): {wrong:?}"
     );
-    // Every delta fitted: none was mended by asking for a view whole.
     let stats = r.client.stats();
     eprintln!("[replay {transport:?}] {stats:?}");
     assert_eq!(stats.resyncs, 0, "{stats:?}");

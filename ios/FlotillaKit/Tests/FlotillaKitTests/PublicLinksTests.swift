@@ -24,11 +24,9 @@ import Testing
             PublicLink(port: 3000, url: "https://bx1-3000.example.com", sinceMs: 1_800_000_000_000, untilMs: 1_800_003_600_000),
             PublicLink(port: 4100, url: "https://bx1-4100.example.com", sinceMs: 1_800_000_000_000, untilMs: nil),
         ])
-        // A server from before public links sends none; one without a port or URL is left out.
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t1"}"#)).publicLinks.isEmpty)
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t1", "public": [{"port": 1}, {"url": "x"}]}"#)).publicLinks.isEmpty)
         #expect(throws: ReadError.self) { try ThreadDetail(json: JSON(parsing: #"{"id": "t1", "public": [1]}"#)) }
-        // A view whose public links change isn't the same view.
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t1"}"#)) != d)
     }
 

@@ -23,7 +23,6 @@ mod tests {
             .validate("claude-code", "sonnet", Some("low"), false)
             .unwrap();
         assert_eq!(s.effort.as_deref(), Some("low"));
-        // Default effort is filled in so it's locked explicitly.
         assert!(
             c.validate("claude-code", "sonnet", None, false)
                 .unwrap()

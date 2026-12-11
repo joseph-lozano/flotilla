@@ -192,8 +192,6 @@ impl RateTable {
                 None => self::rates(e, "_priority", Some(&standard)),
             };
             let ultrafast = self::rates(e, "_ultrafast", Some(&standard));
-            // Each tier's speeds as the base's: a multiple of its standard rates, or their own
-            // (a kind not given there at the base's rate at that speed).
             let tiers = thresholds(fields)
                 .into_iter()
                 .filter_map(|(above, tier)| {
@@ -225,8 +223,6 @@ impl RateTable {
                 },
             );
         }
-        // `provider/model` also answers to `model`, unless two disagree on its price (a
-        // reseller that leaves out a speed doesn't disagree).
         let mut aliases: HashMap<String, Option<ModelRate>> = HashMap::new();
         for (key, rate) in &rates {
             let alias = bare(key);
@@ -325,7 +321,6 @@ pub fn price(
     reported: Option<f64>,
 ) -> Option<UsageCost> {
     let reported = reported.filter(|r| r.is_finite());
-    // A reported cost that can't be split: what Fast added to it isn't known.
     let unsplit = |r: f64| UsageCost {
         other: r,
         premium: (speed == Speed::Standard).then_some(0.),
@@ -511,8 +506,6 @@ mod tests {
     #[test]
     fn prices_each_kind_of_token_at_its_rate() {
         let t = table();
-        // Recorded from LiteLLM on 2026-11-01: $0.10 in, $0.50 out, $0.01 cache read, $0.125
-        // cache write per million.
         let tokens = TokenTotals {
             input: 2_000_000,
             cache_read: 10_000_000,
@@ -534,7 +527,6 @@ mod tests {
                 && close(c.saved, 10. * (0.1 - 0.01)),
             "{c:?}"
         );
-        // A bracketed variant at the base price; a provider's prefix by the bare name.
         assert_eq!(
             price(
                 &t,
@@ -547,7 +539,6 @@ mod tests {
             ),
             Some(c)
         );
-        // A reseller's entry is its own; one without rates (ChatGPT's) isn't a price.
         assert_eq!(
             t.lookup("azure/gpt-6-luna").map(|r| r.standard),
             t.lookup("gpt-6-luna").map(|r| r.standard)
@@ -563,13 +554,11 @@ mod tests {
             output: 1_000_000,
             ..TokenTotals::default()
         };
-        // Opus 5.5 is twice the price at Fast (LiteLLM's multiple).
         let c = price(&t, "claude-opus-5-5", Speed::Fast, 0, &tokens, 0, None).unwrap();
         assert!(
             close(c.total(), 48.) && close(c.premium.unwrap(), 24.),
             "{c:?}"
         );
-        // GPT-6.1 Sol's priority and ultrafast rates are its own.
         let c = price(&t, "gpt-6.1-sol", Speed::Fast, 0, &tokens, 0, None).unwrap();
         assert!(
             close(c.total(), 24.) && close(c.premium.unwrap(), 12.),
@@ -580,10 +569,8 @@ mod tests {
             close(c.total(), 72.) && close(c.premium.unwrap(), 60.),
             "{c:?}"
         );
-        // A speed with no rates of its own is priced at Standard: no premium is made up.
         let c = price(&t, "claude-haiku-5-5", Speed::Fast, 0, &tokens, 0, None).unwrap();
         assert!(close(c.premium.unwrap(), 0.), "{c:?}");
-        // No price: nothing, unless the harness gave one, which can't be split.
         assert_eq!(
             price(&t, "some-new-model", Speed::Standard, 0, &tokens, 0, None),
             None
@@ -612,13 +599,11 @@ mod tests {
                 ..Default::default()
             })
         );
-        // At Fast, what Fast added to a cost that can't be split isn't known.
         assert_eq!(
             price(&t, "some-new-model", Speed::Fast, 0, &tokens, 0, Some(1.5))
                 .map(|c| (c.total(), c.premium)),
             Some((1.5, None))
         );
-        // A reported cost is the total, split as the list prices split it.
         let c = price(
             &t,
             "claude-haiku-5-5",
@@ -640,7 +625,6 @@ mod tests {
     #[test]
     fn prices_long_prompts_at_their_tier_and_hour_long_writes_at_theirs() {
         let t = table();
-        // The tier is the highest threshold a prompt is longer than.
         assert_eq!(
             (
                 t.tier("claude-haiku-5-5", 100_000),
@@ -657,7 +641,6 @@ mod tests {
             (100_000, 0, 0)
         );
         assert_eq!(t.tier("gpt-6.1-sol", 300_000), 272_000);
-        // 200k uncached in and 1k out: $0.50 and $2.50 a million past 100k ($0.10 and $0.50 below).
         let long = TokenTotals {
             input: 200_000,
             output: 1_000,
@@ -683,7 +666,6 @@ mod tests {
                 .total(),
             0.0205
         ));
-        // Claude's 1M-context name is the model, at its tier too.
         assert_eq!(
             price(
                 &t,
@@ -696,7 +678,6 @@ mod tests {
             ),
             Some(c)
         );
-        // A tier the table no longer gives is at the highest it does below it.
         assert_eq!(
             price(
                 &t,
@@ -723,7 +704,6 @@ mod tests {
             .total(),
             0.0205
         ));
-        // Cache writes kept an hour: $0.20 a million ($0.125 for five minutes), and $1 past 100k.
         let writes = TokenTotals {
             cache_write: 10_000,
             ..TokenTotals::default()
@@ -756,7 +736,6 @@ mod tests {
             close(c.cache_write, 6_000. * 0.625e-6 + 4_000. * 1e-6),
             "{c:?}"
         );
-        // More hour-long writes than writes: no more than all of them.
         let c = price(
             &t,
             "claude-haiku-5-5",
@@ -768,14 +747,11 @@ mod tests {
         )
         .unwrap();
         assert!(close(c.cache_write, 10_000. * 0.2e-6), "{c:?}");
-        // Fast as a multiple: an hour's write too (Opus 5.5's $8 a million, twice at Fast).
         let c = price(&t, "claude-opus-5-5", Speed::Fast, 0, &writes, 10_000, None).unwrap();
         assert!(
             close(c.cache_write, 10_000. * 16e-6) && close(c.premium.unwrap(), 10_000. * 8e-6),
             "{c:?}"
         );
-        // GPT-6.1 Sol past 272k at its priority tier's rates ($8 and $30 a million), its premium
-        // over the tier's standard ($4 and $15).
         let long = TokenTotals {
             input: 300_000,
             output: 1_000,
@@ -802,16 +778,12 @@ mod tests {
             "sample_spec": "not a model"
         });
         let t = RateTable::parse(&doc);
-        // Resellers that agree make an alias (one leaving out a speed doesn't disagree);
-        // ones that disagree don't.
         assert_eq!(
             t.lookup("m1").and_then(|r| r.fast).map(|f| f.input),
             Some(2e-6)
         );
         assert!(t.lookup("m2").is_none());
         assert!(t.lookup("no-output").is_none());
-        // A missing cache rate is the input rate, or the standard one's ratio at a speed; an
-        // hour's write, the five minutes' rate.
         let r = t.lookup("CACHED").unwrap();
         assert!(
             close(r.standard.cache_write, 1e-6)
@@ -864,8 +836,6 @@ mod tests {
                 && close(high.standard.cache_write_1h, 2e-6),
             "{high:?}"
         );
-        // Priority in the first tier, its output the base priority's; none in the second, so
-        // Fast there is at the tier's standard rates (no premium made up).
         assert!(
             close(low.fast.unwrap().input, 9e-6) && close(low.fast.unwrap().output, 6e-6),
             "{low:?}"
@@ -900,12 +870,10 @@ mod tests {
         );
         assert!(p.ensure_with(true, 1_000_000 + FLOOR_MS, counting));
         assert_eq!(fetched.get(), 2);
-        // A failed fetch keeps the table and waits a minute.
         assert!(!p.ensure_with(true, 10_000_000, || None));
         assert!(!p.ensure_with(true, 10_000_000 + FLOOR_MS - 1, counting));
         assert_eq!(fetched.get(), 2);
         assert_eq!(p.table().0.len(), 1);
-        // Kept beside the database for the next start.
         let again = Prices {
             path: dir.join(FILE),
             state: Mutex::default(),

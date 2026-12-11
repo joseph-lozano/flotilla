@@ -18,7 +18,6 @@ pub fn default_title(prompt: &str) -> String {
     if cut.len() == line.len() {
         return cut;
     }
-    // At the last word that fits, unless that loses most of it.
     let at_word = cut
         .rfind(' ')
         .filter(|&i| i >= cut.len() / 2)

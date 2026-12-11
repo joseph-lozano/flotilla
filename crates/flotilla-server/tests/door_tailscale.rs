@@ -83,8 +83,6 @@ fn tailscale_forwards_only_to_a_door_that_is_open() {
     let _ = std::fs::remove_dir_all(&dir.0);
     std::fs::create_dir_all(&dir.0).unwrap();
     let fake = stand_in(&dir.0);
-    // SAFETY: the only test in this binary, and it sets this before anything that reads the
-    // environment runs; never the real `tailscale`.
     unsafe { std::env::set_var("FLOTILLA_TAILSCALE", &fake) };
     assert_eq!(
         std::env::var_os("FLOTILLA_TAILSCALE"),
@@ -106,12 +104,9 @@ fn tailscale_forwards_only_to_a_door_that_is_open() {
         ("https://box.t.ts.net", None)
     );
     assert!(forwarded(&dir.0).is_some());
-    // Again, on another port: the forward follows (it isn't someone else's to refuse).
     let two = free_port();
     assert_eq!(access.open(two, true).unwrap().tailscale, None);
     assert_eq!(forwarded(&dir.0), Some(two));
-    // The old forward can't be removed this time: it stays Flotilla's, why is said (not "someone
-    // else's"), and closing removes it.
     std::fs::write(dir.0.join("fail-off"), "").unwrap();
     let three = free_port();
     let opened = access.open(three, true).unwrap();
@@ -128,7 +123,6 @@ fn tailscale_forwards_only_to_a_door_that_is_open() {
     );
     access.close();
     assert_eq!((forwarded(&dir.0), url()), (None, None));
-    // Its port taken: nothing listens, so nothing forwards to it and no link leads there.
     access.open(0, true).unwrap();
     assert!(forwarded(&dir.0).is_some());
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -138,7 +132,6 @@ fn tailscale_forwards_only_to_a_door_that_is_open() {
             .is_err()
     );
     assert_eq!((forwarded(&dir.0), url()), (None, None));
-    // The next open forwards again; closing removes it.
     access.open(0, true).unwrap();
     assert!(forwarded(&dir.0).is_some());
     assert_eq!(url().as_deref(), Some("https://box.t.ts.net"));

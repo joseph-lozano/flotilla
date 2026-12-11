@@ -127,7 +127,6 @@ impl Fingerprint {
     }
 
     pub fn finish(&self) -> u64 {
-        // murmur3's finalizer, so every input bit reaches every output bit.
         let mut h = self.0;
         h ^= h >> 33;
         h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -168,11 +167,9 @@ pub fn message_mark(m: &Message) -> u64 {
     for a in &m.attachments {
         f.bytes(a.as_bytes());
     }
-    // Only where it's set: every other message keeps the mark it had.
     if let Some(ask) = &m.answer_to {
         f.int(2).bytes(ask.as_bytes());
     }
-    // A page kept from before Flotilla's own were marked is read again.
     if m.from_flotilla {
         f.int(3);
     }
@@ -258,8 +255,6 @@ pub fn cap_text(text: &str, cap: usize) -> Option<String> {
     lens.sort_unstable_by(|a, b| b.cmp(a));
     let whole = serde_json::to_string(&value).map_or(text.len(), |s| s.len());
     let mut excess = whole.saturating_sub(cap);
-    // Strings alone, in a few rounds: escapes (a newline is two bytes written) make a cut
-    // save less than its length, and each round asks for what the last one fell short by.
     for _ in 0..16 {
         let Some(limit) = water(&lens, excess).filter(|l| *l >= FLOOR) else {
             break;
@@ -272,7 +267,6 @@ pub fn cap_text(text: &str, cap: usize) -> Option<String> {
         }
         excess += out.len() - cap;
     }
-    // Then lists too: strings at the floor, and the most entries any list may keep that fits.
     let mut base = value;
     shorten(&mut base, FLOOR);
     let fits = |n: usize| -> Option<String> {
@@ -375,7 +369,6 @@ fn water(lens: &[usize], excess: usize) -> Option<usize> {
         return None;
     }
     let (mut lo, mut hi) = (0usize, lens.first().copied().unwrap_or(0));
-    // The largest limit that still saves enough.
     while lo < hi {
         let mid = lo + (hi - lo).div_ceil(2);
         if saved(mid) >= excess {
@@ -493,7 +486,6 @@ impl History {
             d.pages.iter().map(|p| (p.page, p.mark.clone())).collect();
         let first = page_of(d.older);
         if self.seen {
-            // Pages that left the view, kept from its copy when they didn't change meanwhile.
             for page in self.first()..first {
                 let (Some(was), Some(now)) = (self.marks.get(&page), marks.get(&page)) else {
                     continue;
@@ -510,7 +502,6 @@ impl History {
                 }
             }
         }
-        // Nothing held that's in the view now, or that's gone.
         self.held.retain(|p, _| *p < first && marks.contains_key(p));
         self.asked
             .retain(|p, _| *p < first && marks.contains_key(p));
@@ -750,7 +741,6 @@ mod tests {
 
     #[test]
     fn reaching_an_old_message_fetches_down_to_its_page_a_few_at_a_time() {
-        // 3,146 messages: the view holds 3000.., the hit is on page 3.
         let (all, d) = thread(3146, |s| format!("m{s}"));
         let mut h = History::new();
         assert!(!h.reach(170), "nothing to reach before the view");
@@ -761,7 +751,6 @@ mod tests {
         assert!(h.reach(170));
         assert!(!h.reach(170) && !h.reach(200), "wanted already");
         assert!(h.loading());
-        // Four at a time, nearest first; more as they come in.
         assert_eq!(h.wanted_up_to(4), [59, 58, 57, 56]);
         assert_eq!(h.wanted_up_to(0), Vec::<i64>::new());
         for p in [59, 58, 57, 56] {
@@ -776,7 +765,6 @@ mod tests {
                 break;
             }
             fetched += pages.len();
-            // One that answers out of order still shows only once the run is unbroken.
             for p in pages.iter().rev() {
                 h.page(fetch(&all, *p));
             }
@@ -784,10 +772,8 @@ mod tests {
         assert_eq!(fetched, 57, "pages 59 down to 3");
         assert!(h.shows(170) && !h.loading());
         assert_eq!(seqs(&h).first(), Some(&150));
-        // Further up is the usual one page at a time.
         assert!(h.more());
         assert_eq!(h.wanted(), [2]);
-        // Reaching one below what's wanted wants the rest down to it.
         assert!(h.reach(10));
         assert_eq!(h.wanted(), [1, 0]);
     }
@@ -798,13 +784,11 @@ mod tests {
         let mut h = History::new();
         h.view(&d);
         assert_eq!(d.older, 50);
-        // The view moves on a page: page 1 was in it, unchanged, so it's kept.
         let (all, d) = thread(200, |s| format!("m{s}"));
         h.view(&d);
         assert_eq!(d.older, 100);
         assert_eq!(seqs(&h), (50..200).collect::<Vec<_>>());
         assert!(h.wanted().is_empty(), "kept, not fetched");
-        // A message on that page changes (outside the view): shown as it was until fetched.
         let (all2, d2) = thread(200, |s| {
             if s == 60 {
                 "changed".into()
@@ -817,17 +801,13 @@ mod tests {
         assert_eq!(seqs(&h), (50..200).collect::<Vec<_>>());
         assert_eq!(h.messages()[10].text.as_deref(), Some("m60"));
         assert_eq!(h.wanted(), [1]);
-        // A fetch made before the change answers late: held, but it's still wanted again only
-        // once the view changes; the right one replaces it.
         h.page(fetch(&all, 1));
         assert!(h.wanted().is_empty());
         h.page(fetch(&all2, 1));
         assert_eq!(h.messages()[10].text.as_deref(), Some("changed"));
-        // The other way round: the current one first, then the late one, which doesn't replace it.
         h.page(fetch(&all, 1));
         assert_eq!(h.messages()[10].text.as_deref(), Some("changed"));
         assert!(h.wanted().is_empty());
-        // A page that changed while in the view and left it is fetched, not kept.
         let (_, d3) = thread(249, |s| {
             if s == 120 {
                 "x".into()
@@ -865,7 +845,6 @@ mod tests {
         let (_, d) = thread(199, |s| format!("m{s}"));
         let mut h = History::new();
         h.view(&d);
-        // Views missed: the thread grew, and seq 70 changed while it was still in the view.
         let (all2, d2) = thread(310, |s| {
             if s == 70 {
                 "changed".into()
@@ -875,8 +854,6 @@ mod tests {
         });
         h.view(&d2);
         assert_eq!(d2.older, 200);
-        // Page 2 was whole in it and is unchanged: kept. Page 3 has grown since (its mark
-        // moved) and page 1 changed: neither kept, and page 3, between, is fetched.
         assert_eq!(seqs(&h).first(), Some(&200), "shown only while unbroken");
         assert_eq!(h.wanted(), [3]);
         h.page(fetch(&all2, 3));
@@ -885,7 +862,6 @@ mod tests {
         assert_eq!(h.wanted(), [1]);
         h.page(fetch(&all2, 1));
         assert_eq!(h.messages()[20].text.as_deref(), Some("changed"));
-        // The thread shrinking past what's held drops it.
         let (_, d3) = thread(120, |s| format!("m{s}"));
         h.view(&d3);
         assert_eq!(seqs(&h), (0..120).collect::<Vec<_>>());
@@ -918,7 +894,6 @@ mod tests {
         let mut c = a.clone();
         c.status = Some(String::new());
         assert_ne!(message_mark(&a), message_mark(&c), "none isn't empty");
-        // Same on every run: fixed, not seeded.
         assert_eq!(string_mark("abc"), string_mark("abc"));
         assert_eq!(string_mark(""), hex(Fingerprint::new().bytes(b"").finish()));
         assert_ne!(string_mark("ab"), string_mark("ba"));
@@ -926,7 +901,6 @@ mod tests {
 
     #[test]
     fn a_long_string_is_cut_on_a_character_boundary() {
-        // Multibyte characters across the cut: never split, never over.
         for pad in 0..4 {
             let text = format!("{}{}", "a".repeat(pad), "é日✓🚢".repeat(5000));
             let cut = cap_text(&text, CAP).unwrap();
@@ -959,8 +933,6 @@ mod tests {
             "most of the room goes to the long one: {}",
             content.len()
         );
-        // Many short strings (a 2,000-line read): too many to fit even cut, so the list keeps
-        // its first lines, whole, and the rest of the object stays.
         let lines: Vec<Value> = (0..2000).map(|i| serde_json::json!({"number": i, "content": format!("    value_{i} = compute({i})  # 日本語のコメント {i}")})).collect();
         let text = serde_json::json!({"type": "file_content", "filePath": "/x/big.py", "totalLines": 2000, "lines": lines}).to_string();
         let cut = cap_text(&text, CAP).unwrap();
@@ -972,13 +944,10 @@ mod tests {
         assert_eq!(kept.last(), lines.get(kept.len() - 1));
         assert_eq!(v["filePath"], "/x/big.py");
         assert_eq!(v["totalLines"], 2000);
-        // A long list of numbers: its first entries.
         let numbers = serde_json::to_string(&(0..20_000).collect::<Vec<_>>()).unwrap();
         let cut = cap_text(&numbers, CAP).unwrap();
         let v: Vec<i64> = serde_json::from_str(&cut).unwrap();
         assert!(cut.len() <= CAP && v.len() > 1000 && v[..3] == [0, 1, 2]);
-        // An object too big in its keys alone (or many short fields): still JSON, a string of
-        // its text, cut.
         for text in [
             Value::Object(
                 (0..20_000)
@@ -1004,8 +973,6 @@ mod tests {
             let shown = v.as_str().unwrap();
             assert!(shown.ends_with('…') && text.starts_with(shown.trim_end_matches('…')));
         }
-        // A tool's plain-text output, kept as a JSON string: still one, cut, its escapes and
-        // characters whole.
         let output: String = (0..3000)
             .map(|i| format!("line {i}: \"é\"\t✓\\\n"))
             .collect();
@@ -1014,7 +981,6 @@ mod tests {
         assert!(cut.len() <= CAP && cut.len() > CAP - 16, "{}", cut.len());
         let shown: String = serde_json::from_str(&cut).unwrap();
         assert!(shown.ends_with('…') && output.starts_with(shown.trim_end_matches('…')));
-        // Not JSON at all.
         let plain = "plain ".repeat(10_000);
         assert!(cap_text(&plain, CAP).unwrap().len() <= CAP);
     }
@@ -1046,7 +1012,6 @@ mod tests {
         );
         assert_eq!(uncut(&m, "tool_result_json", "0000000000000000"), None);
         assert_eq!(uncut(&m, "text", &c.cut[0].mark), None);
-        // Capping again changes nothing.
         assert_eq!(cap(&cap(&m)).tool_result_json, c.tool_result_json);
     }
 }

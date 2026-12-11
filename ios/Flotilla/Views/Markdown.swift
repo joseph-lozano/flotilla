@@ -117,7 +117,6 @@ struct MarkdownText: View {
                 }
                 blocks.append(.table(rows))
             } else if case .item(let indent, let marker, let text)? = blocks.last, para.isEmpty, line.hasPrefix("  ") {
-                // A list item's continuation line.
                 blocks[blocks.count - 1] = .item(indent: indent, marker: marker, text: text + "\n" + trimmed)
             } else {
                 para.append(line.hasSuffix("  ") ? String(line.dropLast(2)) : line)

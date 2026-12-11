@@ -127,8 +127,6 @@ impl Worker {
                 continue;
             }
             match (s.waiting_ms, s.next_ms) {
-                // A run waiting on its thread goes once it's free, even while paused: only Run
-                // now makes one wait on a paused schedule (pausing drops a waiting run).
                 (Some(_), _) => self.fire(&store, &s, now, false),
                 (None, _) if s.paused => continue,
                 (None, Some(due)) if due <= now => {
@@ -244,21 +242,16 @@ impl Worker {
     /// Run `s` (due, or `now_asked` by Run now): claim it (its next time written), then send
     /// or start, or wait, or say why not.
     fn fire(&mut self, store: &Store, s: &Schedule, now: i64, now_asked: bool) {
-        // Run now, or a run of a paused schedule, leaves the next time alone; a due run moves it
-        // on first, so a restart in between never runs it twice (as T3, a run cut off isn't run
-        // again).
         let next = if now_asked || s.paused {
             s.next_ms
         } else {
             when::next_after(&s.when, &s.zone, now).ok().flatten()
         };
-        // Its plan as read with it (read before the claim: a change in between fails the claim).
         let plan = store
             .schedule_plan(&s.id)
             .ok()
             .flatten()
             .unwrap_or_default();
-        // When the run was due: what a run that finds its thread busy waits from.
         let due = s
             .waiting_ms
             .or(if now_asked { None } else { s.next_ms })
@@ -303,8 +296,6 @@ impl Worker {
                 let removed = s
                     .target_project()
                     .is_some_and(|p| store.project(p).ok().flatten().is_none());
-                // Nothing to check the model against yet (boat's catalog is read at the first
-                // sync): left due for the next look.
                 let Some(catalog) = crate::views::catalog(store) else {
                     return;
                 };
@@ -403,8 +394,6 @@ impl Worker {
                     c.add_project(p);
                 }
                 self.emit(Event::Changed(c));
-                // A start that fails is said here, once for failures alike (the host leaves out
-                // the start-failed alert a thread of yours would make).
                 let after = self.after(s, plan, &run, now, true);
                 self.actions.spawn_after(
                     Action::StartLater {
@@ -416,8 +405,6 @@ impl Worker {
                     None,
                 );
             }
-            // Refused before anything started (a model gone from the catalog, say): it can't
-            // run as it is.
             Err(e) => self.fail(
                 store,
                 s,
@@ -712,7 +699,6 @@ mod tests {
             })
             .collect();
         assert_eq!(started.len(), 1, "{acts:?}");
-        // Its start failing (boat can't be reached) is the schedule's to say, once.
         assert_eq!(said.len(), 1, "{said:?}");
         let t = started[0];
         let sent = f.store.sent_prompts(t).unwrap();
@@ -747,9 +733,7 @@ mod tests {
             (Some(now + DAY), false, Some(RunOutcome::Failed))
         );
         assert_eq!(s.last.unwrap().why.as_deref(), Some(NO_STARTS));
-        // Looked at again before its next time: nothing.
         f.worker.look(now + HOUR);
-        // Its next time, still no starts: noted again, said no more.
         f.worker.look(now + DAY);
         let (acts, said) = seen(&f.rx, Duration::from_millis(300));
         assert!(acts.is_empty(), "{acts:?}");
@@ -780,12 +764,10 @@ mod tests {
             (s.waiting_ms, s.next_ms, s.runs),
             (Some(now), Some(now + DAY), 0)
         );
-        // A day on, still running: one run waits, the next time moves on.
         f.worker.look(now + DAY + 1);
         let s = get(&f, "s1");
         assert_eq!((s.waiting_ms, s.next_ms), (Some(now), Some(now + 2 * DAY)));
         assert!(seen(&f.rx, Duration::from_millis(200)).0.is_empty());
-        // The turn ends: it goes.
         let mut turn = f.store.unsettled_turns("t1").unwrap().remove(0);
         turn.settled = true;
         turn.done = true;
@@ -833,7 +815,6 @@ mod tests {
         let s = get(&f, "s1");
         assert!(s.paused && s.next_ms.is_none());
         assert!(f.store.is_archived("t1").unwrap());
-        // Paused: never again on its own.
         f.worker.look(now + DAY);
         let (acts, said) = seen(&f.rx, Duration::from_millis(200));
         assert!(acts.is_empty() && said.is_empty(), "{acts:?} {said:?}");
@@ -867,7 +848,6 @@ mod tests {
                 .any(|a| matches!(a, Action::SendLater { thread, .. } if thread == "t1")),
             "{acts:?}"
         );
-        // The send failed (boat can't be reached): said, since nothing else would.
         assert_eq!(said.len(), 1, "{said:?}");
     }
 
@@ -1005,7 +985,6 @@ mod tests {
         );
         let d = get(&f, "daily");
         assert!(!d.paused && d.next_ms == Some(now + DAY) && d.last.is_none());
-        // Looked at again: nothing more, and no new thread started.
         f.worker.look(now + 4 * HOUR);
         let (acts, said) = seen(&f.rx, Duration::from_millis(300));
         assert!(acts.is_empty() && said.is_empty(), "{acts:?} {said:?}");
@@ -1042,7 +1021,6 @@ mod tests {
             )
             .unwrap();
         let read = get(&f, "s1");
-        // The host's edit, as `put_schedule` makes it: a new revision, retimed.
         f.store
             .put_schedule(
                 &Schedule {
@@ -1085,7 +1063,6 @@ mod tests {
             1,
             "{acts:?}"
         );
-        // The other: no starts to spare. (The one started fails on: boat can't be reached.)
         assert!(
             said.iter().filter(|w| *w == NO_STARTS).count() == 1 && said.len() == 2,
             "{said:?}"
@@ -1122,28 +1099,22 @@ mod tests {
         };
         f.store.record_run("s1", &sent, true, None).unwrap();
         let db = f.dir.join("flotilla.db");
-        // Busy after all: the run before it back, waiting from when it was due.
         (f.worker.after(&s1, 1, &sent, now, true))(&db, Err(SCHEDULED_BUSY));
         let s = get(&f, "s1");
         assert_eq!(
             (s.last, s.runs, s.waiting_ms, s.paused),
             (Some(earlier), 3, Some(now), false)
         );
-        // boat refusing twice: said once.
         for _ in 0..2 {
             f.store.record_run("s1", &sent, true, None).unwrap();
             (f.worker.after(&s1, 1, &sent, now, true))(&db, Err("boat said 500"));
         }
-        // Archived meanwhile: paused, said.
         (f.worker.after(&s1, 1, &sent, now, true))(&db, Err(SCHEDULED_ARCHIVED));
         let (_, said) = seen(&f.rx, Duration::from_millis(300));
         assert_eq!(said, ["boat said 500", SCHEDULED_ARCHIVED]);
         assert!(get(&f, "s1").paused);
-        // A send that works ends the run of failures.
         (f.worker.after(&s1, 1, &sent, now, true))(&db, Ok(()));
         assert_eq!(f.store.schedule_failing("s1").unwrap(), None);
-        // Paused while a send was under way that then found the thread busy: it stays paused,
-        // with nothing waiting (it would run on a paused schedule).
         f.store
             .set_schedule_paused("s1", false, Some(now + HOUR), 2)
             .unwrap();
@@ -1252,7 +1223,6 @@ mod tests {
             let lock = f.worker.actions.lock_for("t1");
             let held = lock.lock().unwrap();
             f.worker.actions.spawn(action);
-            // Anything it says (a start's progress too) means it ran.
             assert!(
                 f.rx.recv_timeout(Duration::from_millis(300)).is_err(),
                 "ran while the thread was held"
@@ -1417,7 +1387,6 @@ mod tests {
     /// reserve left it doesn't make a VM (a start of yours would).
     #[test]
     fn a_scheduled_start_keeps_the_reserve_as_it_starts() {
-        // A plan whose starts aren't counted: boat gives no `remaining`.
         let unlimited = serde_json::json!({"canStart": true, "starts": {"unlimited": true, "hour": {"used": 1, "limit": 60}}});
         for (left, refused) in [
             (Some(flotilla_core::boat::START_RESERVE - 1), true),

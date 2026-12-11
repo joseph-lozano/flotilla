@@ -1,8 +1,3 @@
-# Build the downloads and publish them as a GitHub Release, when a v* tag is pushed
-# (script/release makes one). Run it by hand (workflow_dispatch) for a dry run: everything is
-# built and kept as this run's artifact, and no release is made. RELEASING.md has the details.
-#
-# Nothing here names the repo: the same file works in any fork or copy.
 name: Release
 
 on:
@@ -88,8 +83,6 @@ jobs:
         run: cargo fetch --locked
       - name: Build Flotilla.app (Apple silicon and Intel)
         run: script/bundle-macos --universal
-      # Signing and notarizing need all five secrets (RELEASING.md); with none, the app ships
-      # signed ad hoc. Some but not all is a mistake, so it stops here.
       - name: Signing keychain
         id: keychain
         env:
@@ -120,7 +113,6 @@ jobs:
           printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/cert.p12"
-          # Apple's Developer ID intermediates, so codesign can build the chain whichever issued it.
           for ca in DeveloperIDG2CA DeveloperIDCA; do
             curl -fsSL -o "$RUNNER_TEMP/$ca.cer" "https://www.apple.com/certificateauthority/$ca.cer"
             security import "$RUNNER_TEMP/$ca.cer" -k "$keychain" || true
@@ -175,18 +167,15 @@ jobs:
           codesign --verify --strict --verbose=2 "$bin"
           codesign -dv "$bin"
           [[ $("$bin" --version) == "flotilla $VERSION" ]]
-          # The Intel half too, where Rosetta is installed.
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             [[ $(arch -x86_64 "$bin" --version) == "flotilla $VERSION" ]]
           fi
 
-          # Signed: Gatekeeper accepts the app as it would on a Mac that downloaded it.
           if [[ $SIGNED == true ]]; then
             spctl --assess --type execute --verbose=2 "$app"
             xcrun stapler validate "$dmg"
           fi
           ls -l dist
-      # Whatever happened above, so nothing of a half-finished setup stays on the machine.
       - name: Remove the signing keychain
         if: ${{ always() }}
         run: |
@@ -207,7 +196,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest Ubuntu runner, so the package installs on older systems too.
           - { runner: ubuntu-22.04, arch: x86_64, deb: amd64 }
           - { runner: ubuntu-22.04-arm, arch: aarch64, deb: arm64 }
     runs-on: ${{ matrix.runner }}
@@ -242,9 +230,7 @@ jobs:
           deb=dist/Flotilla-$DEB_ARCH.deb
           dpkg-deb --info "$deb"
           dpkg-deb --contents "$deb"
-          # The AppImage mounts (with FUSE) and starts.
           [[ $("dist/Flotilla-$ARCH.AppImage" --version) == "Flotilla $VERSION" ]]
-          # Its dependencies resolve, and it installs.
           sudo apt-get install -y "./$deb"
           [[ $(/usr/bin/flotilla-app --version) == "Flotilla $VERSION" ]]
           ls -l dist
@@ -273,8 +259,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # On Alpine, as the Dockerfile builds it: musl, linked statically, so it runs on any
-      # Linux.
       - name: Build (static, musl)
         run: |
           docker run --rm -v "$PWD:/src" -w /src rust:1-alpine sh -euc '
@@ -320,11 +304,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      # All the history and tags, for the commits since the last release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Checking out a tag can leave it lightweight here; the notes need its message.
       - name: The tag's message
         if: ${{ github.ref_type == 'tag' }}
         run: |
@@ -360,7 +342,6 @@ jobs:
           flags=()
           [[ $VERSION == *-* ]] && flags+=(--prerelease)
           if gh release view "$TAG" > /dev/null 2>&1; then
-            # A run again after a failure: bring the release's files and notes up to date.
             gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           else

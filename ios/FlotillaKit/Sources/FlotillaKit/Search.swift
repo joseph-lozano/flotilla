@@ -55,7 +55,6 @@ public struct SearchHit: Sendable, Hashable, Identifiable {
         guard let thread = json["thread"]?.string, let kind = json["kind"]?.string.flatMap(HitKind.init(rawValue:)) else { return nil }
         let snippet = json["snippet"]?.string ?? ""
         let utf8 = Array(snippet.utf8)
-        // A byte that starts a character: not a UTF-8 continuation byte (10xxxxxx).
         let boundary = { (i: Int) in i == utf8.count || (i >= 0 && i < utf8.count && utf8[i] & 0xC0 != 0x80) }
         let marks: [Range<Int>] = (json["marks"]?.array ?? []).compactMap { m in
             guard let pair = m.array, pair.count == 2, let a = pair[0].int, let b = pair[1].int, a < b, b <= utf8.count, boundary(Int(a)), boundary(Int(b)) else { return nil }
@@ -112,8 +111,6 @@ public enum Search {
     public static let messageRows = 10
     /// Words this long (in characters) are looked up in the index.
     public static let indexed = 3
-
-    // MARK: Characters
 
     typealias S = Unicode.Scalar
 
@@ -268,8 +265,6 @@ public enum Search {
         let folded = foldAll(Array(composed.unicodeScalars))
         return split(folded).map(string).joined(separator: " ")
     }
-
-    // MARK: Titles
 
     static let wholeWord = 1.0
     static let wholeName = 1.5
@@ -443,8 +438,6 @@ public enum Search {
         return FieldsMatch(quality: quality, strong: strong, ranges: merged(ranges))
     }
 
-    // MARK: Use and picks
-
     static let dayMs: Int64 = 24 * 60 * 60 * 1000
     static let halfLifeMs = 14 * dayMs
     static let pickLength = 32
@@ -485,8 +478,6 @@ public enum Search {
         let opened = opens.map { $0.score * decay(now - $0.at) } ?? 0
         return min(2.5, 1 + recency + 0.5 * log2(1 + opened))
     }
-
-    // MARK: Threads
 
     /// A thread as search sees it.
     public struct Subject {
@@ -625,7 +616,6 @@ public enum Search {
             h = Hint(label: "ID or link", text: query, ranges: [])
         } else {
             h = hint(fq, subject, typos: typos)
-            // Several words, none in a field that explains them: a coincidence.
             if h == nil && fq.contains(" ") { return nil }
         }
         let pick = picks ? activePick(subject.opens, query, now) : nil
@@ -666,8 +656,6 @@ public enum Search {
         return ranked.sorted { l, r in before(l.2, r.2) || (!before(r.2, l.2) && l.0 < r.0) }.map { (item: $0.1, match: $0.2) }
     }
 
-    // MARK: Messages
-
     /// A query's words for messages (`search::message_tokens`): `long` ones are looked up and
     /// must all match, `short` ones only narrow.
     public static func messageTokens(_ query: String) -> (long: [String], short: [String], words: [String]) {
@@ -683,8 +671,6 @@ public enum Search {
 
     /// Whether the server finds messages for this query, not titles only.
     public static func findsMessages(_ query: String) -> Bool { !messageTokens(query).long.isEmpty }
-
-    // MARK: Places
 
     /// Scalar ranges of `text` as UTF-8 byte ranges.
     public static func byteRanges(_ text: String, _ ranges: [Range<Int>]) -> [Range<Int>] {

@@ -27,6 +27,17 @@ Unless you name one, the other agent runs the same model as the first. The first
 
 An agent can also send a follow-up to an agent it started, or stop one. Ask for those in plain words too, such as *ask the reviewer to look at the tests as well*, or *stop the migration*.
 
+## A thread of its own
+
+An agent can also start a thread for you to follow yourself, as if you'd started it from **New thread**: its own row in the sidebar, its own VM and branch. It isn't a hand-off. It doesn't sit under the thread that started it, and it never reports back there; you read it, and write in it, as you would any thread. Ask for one in plain words:
+
+- *Start a new thread to update the README, on Haiku 5.5.*
+- *Start a separate thread in acme/api to bump its dependencies.*
+
+Unless you say otherwise, it starts in the same project, on the same agent and model, with the same effort. You can name another project (or none, for a blank VM), another model or effort, a machine size, and a title. The agent tells you the new thread's title, and can read it later if you ask. Agents use this only when you ask for a separate thread: for work whose result they need, they delegate.
+
+It's a VM like any thread you start. If boat won't start another VM, the thread shows why in its own row, with **Try again**, as one you started would.
+
 ## How it looks
 
 Each agent the thread starts gets a card in the thread: its task's title, its agent and model, how many calls it made and how long it took. While it works, the card shows its latest call; open the card for **Asked to**, the task it was given, and its answer.
@@ -55,3 +66,5 @@ Hand-offs have limits, so an agent can't start a runaway chain of VMs. When a ha
 | Since your last message | 20 hand-offs, across the thread you started and every thread handed work from it. |
 
 The last one stops agents from handing work back and forth all night. When it's reached, the thread says *Hand-off limit reached (20 since your last message). Send a message to continue.* Sending a message or a steer in the thread resets it.
+
+A [thread of its own](#a-thread-of-its-own) isn't under the thread that started it, so the limits on depth and on VMs up don't apply to it. It still counts toward the 6 in one turn and the 20 since your last message, and so does anything it starts, until you write in it: then it's yours, with 20 of its own. So agents can't start threads that start threads without end. When a thread can't start because of a limit, the agent is told at once, and tells you.

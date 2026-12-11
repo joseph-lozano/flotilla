@@ -127,7 +127,6 @@ pub fn tile(
     on_remove: Option<OnClick>,
     theme: &Theme,
 ) -> AnyElement {
-    // Files sent before kinds were kept go by their names.
     let kind = match file.map(|f| f.kind) {
         Some(k) if k != Kind::Other => k,
         _ => Kind::of_name(name),
@@ -172,8 +171,6 @@ pub fn tile(
             .into_any_element()
     };
     let body = match path.filter(|_| kind == Kind::Image) {
-        // Square, and clipped: left without an aspect ratio, `img` takes the picture's own, and
-        // a tall screenshot then runs out of the tile and over the composer's text.
         Some(p) => base.w(px(TILE)).overflow_hidden().child(
             img(p)
                 .size_full()
@@ -230,7 +227,6 @@ pub fn tile(
             .flex()
             .items_center()
             .justify_center()
-            // A dark badge with a light ring, to show on any thumbnail in either theme.
             .bg(hsla(0., 0., 0.15, 0.85))
             .border_1()
             .border_color(hsla(0., 0., 1., 0.85))

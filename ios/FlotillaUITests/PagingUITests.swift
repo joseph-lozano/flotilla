@@ -35,7 +35,6 @@ final class PagingUITests: FlotillaUITestCase {
     /// Scrolled up to the oldest message shown, the page above loads, and what's on screen
     /// stays where it is.
     func test31ScrollUpLoadsOlder() {
-        // Pages slowed to 6 s, so what's on screen can be seen before and after one goes in.
         app.launchArguments = ["-FlotillaSlowHistory", "6000"]
         launchToThreads()
         stressRow().tap()
@@ -45,7 +44,6 @@ final class PagingUITests: FlotillaUITestCase {
             app.swipeDown(velocity: .fast)
         }
         XCTAssertTrue(loader.exists, "scrolled up to the oldest message shown")
-        // A reply on screen now, to see it stay put; the turn two before it is on the page above.
         let screen = app.windows.firstMatch.frame
         let shown = (200...216).reversed().lazy.map { self.showing("Turn \($0) done.") }.first { $0.exists && $0.frame.minY > screen.minY + 120 && $0.frame.maxY < screen.maxY - 200 }
         let anchor = shown ?? showing("of 220.")
@@ -55,7 +53,6 @@ final class PagingUITests: FlotillaUITestCase {
         let turn = Int(label.dropFirst(5).prefix { $0.isNumber }) ?? 0
         let older = showing("Turn \(turn - 2) done.")
         XCTAssertFalse(older.exists, "turn \(turn - 2)'s reply isn't loaded yet")
-        // From a snapshot: the loader can go from the tree as a page pushes it up.
         note("anchor \(label.prefix(16)) at \(before.minY), loader at \((try? loader.snapshot())?.frame.minY ?? .nan)")
         shot("31-loading-earlier-messages")
         sleep(9)
@@ -83,13 +80,11 @@ final class PagingUITests: FlotillaUITestCase {
         sleep(1)
         let loader = app.descendants(matching: .any)["olderMessages"]
         let screen = app.windows.firstMatch.frame
-        // Read from one snapshot each: rows come and go as pages go in.
         func loaderTop() -> CGFloat? { (try? loader.snapshot())?.frame.minY }
         func inSight() -> Bool {
             guard let s = try? loader.snapshot() else { return false }
             return s.frame.maxY > screen.minY && s.frame.minY < screen.maxY && s.frame.height > 0
         }
-        // The oldest turn whose reply is drawn.
         func oldest() -> Int {
             guard let root = try? app.snapshot() else { return 220 }
             var turns: [Int] = []
@@ -100,7 +95,6 @@ final class PagingUITests: FlotillaUITestCase {
             walk(root)
             return turns.min() ?? 220
         }
-        // Ten pages and more above the view (its newest 100-149 messages are turns 210 on).
         let goal = 175
         var turn = 220
         var swipes = 0
@@ -110,9 +104,6 @@ final class PagingUITests: FlotillaUITestCase {
             swipes += 1
             turn = min(turn, oldest())
             guard inSight() else { continue }
-            // The loader on screen, the finger off: the page above has to come. Seen as older
-            // turns drawn, or the loader pushed well up by a page going in under it (the page
-            // stays where it is); losing sight of it otherwise doesn't count.
             let was = turn
             let top = loaderTop()
             let started = Date()

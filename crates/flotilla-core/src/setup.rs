@@ -117,7 +117,6 @@ fn sweep(boat: &BoatClient, store: &Store, project_id: &str, run_id: &str) {
     let Ok(Some(p)) = store.project(project_id) else {
         return;
     };
-    // Only this Flotilla's: a copy of this database elsewhere has the same project.
     let Ok(owner) = crate::owner::Owner::load(store) else {
         return;
     };
@@ -199,13 +198,10 @@ pub fn run(
             sweep(boat, store, &r.project.id, run_id);
         }
         Err(stop) => {
-            // Its VM deleted outside Flotilla (the dashboard, the CLI) while it ran: not
-            // setup's fault, so not a failure to fix, and the next check runs it again.
             let deleted = matches!(stop, Stop::Failed(_))
                 && sandbox
                     .as_deref()
                     .is_some_and(|sb| boat.get_sandbox(sb).is_err_and(|e| e.status() == Some(404)));
-            // The half-made VM is of no use: threads keep copying the last good one.
             if let Some(sb) = sandbox.as_deref().filter(|_| !deleted) {
                 let _ = boat.delete_sandbox(sb);
             }
@@ -277,7 +273,6 @@ impl Job<'_> {
                     &self.run.id,
                 ) {
                     Ok(sb) => sb,
-                    // The prepared VM's disk is gone (or the VM was deleted): start over.
                     Err(e) if e.is("snapshot_data_expired") || e.status() == Some(404) => {
                         self.log(&format!("The last prepared VM can't be copied ({e}); starting from a fresh clone.\n"))?;
                         self.fresh(&labels)?
@@ -340,7 +335,6 @@ impl Job<'_> {
         if agents_setup {
             self.log(&format!("{FOUND_SETUP}\n"))?;
         }
-        // The project's own scripts first (as Amp's pre-setup script), then the repo's.
         let fresh = self.run.kind == "fresh";
         for script in scripts.iter().filter(|s| fresh || !s.fresh_only) {
             self.step(&script.command)?;
@@ -359,9 +353,6 @@ impl Job<'_> {
         }
 
         self.step(STEP_FINISH)?;
-        // Write what setup made to disk before boat saves it: what's still in memory can be
-        // missing from the copy threads start from (a half-written build that every thread
-        // then finishes before its first prompt). Best effort: the stop goes ahead either way.
         match self.boat.exec(&sb.id, "sync", None, 300) {
             Ok(res) if res.ok() => {}
             Ok(res) => self.log(&format!(
@@ -542,12 +533,12 @@ mod tests {
     fn a_sweep_keeps_the_prepared_vms_and_runs_still_going() {
         let vm = |id: &str, run: Option<&str>| (id.to_string(), run.map(str::to_string));
         let vms = [
-            vm("bx_now", Some("r3")),    // the prepared VM
-            vm("bx_before", Some("r2")), // the one before it
-            vm("bx_old", Some("r1")),    // an old one a publish couldn't delete
-            vm("bx_going", Some("r4")),  // a run still going, its id not saved yet
-            vm("bx_cut", Some("r0")),    // a run cut short by a quit
-            vm("bx_unlabelled", None), // no run label: not one we can vouch for, but it's the project's
+            vm("bx_now", Some("r3")),
+            vm("bx_before", Some("r2")),
+            vm("bx_old", Some("r1")),
+            vm("bx_going", Some("r4")),
+            vm("bx_cut", Some("r0")),
+            vm("bx_unlabelled", None),
         ];
         assert_eq!(
             strays(&vms, &["bx_now", "bx_before"], &["r4"]),
@@ -575,7 +566,6 @@ mod tests {
             for mut conn in listener.incoming().flatten() {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
-                // Headers, then as much body as Content-Length says.
                 let (head, body_len) = loop {
                     let n = conn.read(&mut chunk).unwrap_or(0);
                     buf.extend_from_slice(&chunk[..n]);
@@ -652,7 +642,6 @@ mod tests {
             "{}",
             done.log
         );
-        // Nothing left to delete.
         assert!(
             !seen.lock().unwrap().iter().any(|l| l.starts_with("DELETE")),
             "{:?}",

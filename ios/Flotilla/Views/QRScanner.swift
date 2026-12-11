@@ -52,9 +52,7 @@ struct QRScanner: UIViewRepresentable {
         func start(in view: Preview) {
             view.preview.session = session
             view.preview.videoGravity = .resizeAspectFill
-            // No camera, no question about it.
             guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-                // Not while SwiftUI is making the view.
                 Task { self.state(.unavailable("No camera")) }
                 return
             }

@@ -86,8 +86,6 @@ impl<'a> Listing<'a> {
                 twin: titles.get(s.thread.title.as_str()).is_some_and(|n| *n > 1),
             });
         }
-        // Working ones by when they started, so they hold still while their events come in;
-        // the rest by activity (as they came).
         rows[2].sort_by_key(|l| {
             std::cmp::Reverse(
                 l.summary
@@ -316,13 +314,10 @@ mod tests {
 
     #[test]
     fn a_handed_thread_is_listed_inside_its_parent_only_while_its_parent_is_there() {
-        // The parent there: the child has no row, and stands in its parent's.
         let w = World::of(&[("p", Idle), ("c", Working)]).handed("c", "p");
         assert_eq!(w.shown(), vec![(Idle, ids(&["p"]))]);
         assert_eq!(w.listing().row_for("c"), "p");
-        // Its group is still known (for the rows that moved), though it has no row.
         assert_eq!(w.listing().shown_group("c"), Some(Working));
-        // The parent gone (deleted, forgotten): its own row, marked as handed, with no parent.
         let w = World::of(&[("c", Working)]).handed("c", "p");
         assert_eq!(w.shown(), vec![(Working, ids(&["c"]))]);
         let l = w.listing();
@@ -355,7 +350,6 @@ mod tests {
             .handed("leaf", "mid");
         assert_eq!(w.shown(), vec![(Idle, ids(&["top"]))]);
         assert_eq!(w.listing().row_for("leaf"), "top");
-        // A thread the sidebar doesn't have: itself.
         assert_eq!(w.listing().row_for("gone"), "gone");
     }
 
@@ -363,7 +357,6 @@ mod tests {
     fn waiting_on_a_hand_off_an_idle_thread_is_still_at_work() {
         let mut w = World::of(&[("p", Idle), ("q", Unread)]);
         w.waiting = ["p".to_string(), "q".to_string()].into();
-        // Unread stays unread: it has something to read.
         assert_eq!(
             w.shown(),
             vec![(Unread, ids(&["q"])), (Working, ids(&["p"]))]
@@ -379,8 +372,6 @@ mod tests {
             ("again", Working),
             ("gone", Archived),
         ]);
-        // Opened unread, now read: under Unread. Its turn just ended (read or not): under Working.
-        // At work again, or archived: a hold doesn't keep it.
         w.held = [
             ("read", Unread),
             ("done", Working),
@@ -414,7 +405,6 @@ mod tests {
             (s.turn_started_ms, s.last_activity_ms) = match s.thread.id.as_str() {
                 "w-old" => (Some(100), 900),
                 "w-new" => (Some(300), 300),
-                // No turn start (a held row): when it was last active.
                 "w-none" => (None, 200),
                 "i1" => (None, 10),
                 _ => (None, 20),
@@ -438,7 +428,6 @@ mod tests {
         assert_eq!(w.shown(), vec![(Idle, ids(&["b", "none"]))]);
         w.hidden = [crate::app::NO_PROJECT.to_string()].into();
         assert_eq!(w.shown(), vec![(Idle, ids(&["a", "b"]))]);
-        // Hidden, it still has a group.
         assert_eq!(w.listing().shown_group("none"), Some(Idle));
     }
 
@@ -490,12 +479,10 @@ mod tests {
                 .find(|r| r.summary.thread.id == id)
                 .map(|r| r.twin)
         };
-        // Under different groups, still twins.
         assert_eq!(
             (twin(Working, "claude"), twin(Idle, "codex")),
             (Some(true), Some(true))
         );
-        // A thread listed inside another doesn't make one: it has no row to tell apart.
         let mut w2 =
             World::of(&[("solo", Idle), ("child", Idle), ("p", Idle)]).handed("child", "p");
         w2.summaries[1].thread.title = w2.summaries[0].thread.title.clone();
@@ -507,7 +494,6 @@ mod tests {
                 .map(|r| r.twin),
             Some(false)
         );
-        // One the filter hides still counts (its row is there with the filter off).
         assert_eq!(twin(Idle, "other"), Some(true));
     }
 

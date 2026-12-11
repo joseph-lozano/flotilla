@@ -27,7 +27,6 @@ CORAL = (0xF3, 0x71, 0x73)
 AMBER = (0xF6, 0xBC, 0x63)
 GREEN = (0x7C, 0xD6, 0x8F)
 
-# The phone: the simulator's 1206×2622 screen, scaled to this height.
 SCREEN_H = 716
 SCREEN_W = round(SCREEN_H * 1206 / 2622 / 2) * 2
 BEZEL = 10
@@ -45,7 +44,6 @@ def mono(size):
 
 
 def backdrop(out):
-    # Lavender at the top to the site's surface colour at the bottom, with no edges to see.
     top, bottom = (0xEA, 0xE0, 0xF1), SURFACE
     img = Image.new("RGB", (W, H))
     d = ImageDraw.Draw(img)
@@ -64,7 +62,6 @@ def phone_parts(out):
     bw, bh = sw + 2 * BEZEL, sh + 2 * BEZEL
     pad = 60
     bezel = Image.new("RGBA", (bw + 2 * pad, bh + 2 * pad), (0, 0, 0, 0))
-    # A shadow under the phone.
     shadow = Image.new("L", bezel.size, 0)
     ImageDraw.Draw(shadow).rounded_rectangle((pad + 6, pad + 22, pad + bw - 6, pad + bh + 6), RADIUS + BEZEL, fill=95)
     shadow = shadow.filter(ImageFilter.GaussianBlur(22))
@@ -73,17 +70,13 @@ def phone_parts(out):
     d = ImageDraw.Draw(ring)
     d.rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), RADIUS + BEZEL, fill=(0x22, 0x1A, 0x26, 255))
     d.rounded_rectangle((pad + 1, pad + 1, pad + bw - 2, pad + bh - 2), RADIUS + BEZEL - 1, outline=(0x4A, 0x3D, 0x50, 255), width=2)
-    # The screen is a hole.
     hole = Image.new("L", bezel.size, 0)
     ImageDraw.Draw(hole).rounded_rectangle((pad + BEZEL, pad + BEZEL, pad + BEZEL + sw - 1, pad + BEZEL + sh - 1), RADIUS, fill=255)
     ring.putalpha(Image.composite(Image.new("L", bezel.size, 0), ring.getchannel("A"), hole))
     bezel.alpha_composite(ring)
-    # Cut the shadow out of the screen too: the recording goes there.
     alpha = bezel.getchannel("A")
     bezel.putalpha(Image.composite(Image.new("L", bezel.size, 0), alpha, hole))
     bezel.save(os.path.join(out, "phone-bezel.png"))
-    # The Mac's window beside the phone, rounded, with a shadow: the whole window for Add device
-    # (732×484), its thread pane for the side-by-side (730×632).
     for suffix, (mw, mh) in [("", (732, 484)), ("-sync", (730, 632))]:
         mmask = Image.new("L", (mw, mh), 0)
         ImageDraw.Draw(mmask).rounded_rectangle((0, 0, mw - 1, mh - 1), 10, fill=255)
@@ -112,8 +105,7 @@ def terminal(out, text_path):
     font, bold = mono(15), mono(15)
     title = sf(13, 600)
     prompt = "you@box:~$ "
-    # Each line is shown from a time: commands type at ~22 characters a second.
-    script = []  # (kind, text, start, end)
+    script = []
     t = 0.6
     for line in lines:
         if line.startswith("$ "):
@@ -128,7 +120,6 @@ def terminal(out, text_path):
     for n in range(int(total * 30)):
         now = n / 30
         img = ground.copy()
-        # Window shadow, body, title bar.
         sh = Image.new("L", (W, H), 0)
         ImageDraw.Draw(sh).rounded_rectangle((tx + 8, ty + 20, tx + tw - 8, ty + th + 8), 14, fill=90)
         sh = sh.filter(ImageFilter.GaussianBlur(20))
@@ -175,7 +166,6 @@ def terminal(out, text_path):
                 d.text((x, y), text, font=font, fill=colour)
             y += line_h
         if cursor_at is None and now > script[-1][2]:
-            # The prompt again, waiting.
             d.text((tx + 22, y), prompt, font=bold, fill=GREEN)
             cursor_at = (tx + 22 + d.textlength(prompt, font=bold), y)
         if cursor_at and int(now * 2) % 2 == 0:
@@ -187,12 +177,10 @@ def terminal(out, text_path):
 def card(out, icon):
     img = Image.new("RGB", (W, H), PLUM)
     mark = Image.open(icon).convert("RGB").resize((300, 300), Image.LANCZOS)
-    # Only the sails: the icon's own plum ground is slightly noisy and would show as a square.
     mask = Image.new("L", mark.size)
     mask.putdata([max(0, min(255, (max(px) - 70) * 255 // 110)) for px in mark.get_flattened_data()])
     img.paste(mark, ((W - 300) // 2, 110), mask)
     d = ImageDraw.Draw(img)
-    # The name, the one-liner, then where to get it.
     for text, f, y, colour in [
         ("Flotilla", sf(68, 700), 420, (255, 255, 255)),
         ("A fleet of coding agents, each in its own boat.", sf(28, 500), 512, LAVENDER),
@@ -216,8 +204,8 @@ def mcp_session(out, stream_path, t0_path, rec_path, secs=26.0):
 
     t0 = float(open(t0_path).read())
     rec = float(open(rec_path).read())
-    shift = t0 - rec  # stream time to Mac recording time
-    events = []  # (time, kind, text)
+    shift = t0 - rec
+    events = []
     ask = None
     for line in open(stream_path):
         d = json.loads(line)
@@ -231,7 +219,6 @@ def mcp_session(out, stream_path, t0_path, rec_path, secs=26.0):
                     args = ", ".join(f'{k}: {json.dumps(v)}' for k, v in c["input"].items() if k != "timeout_seconds")
                     events.append((t, "call", f"flotilla · {name} ({args})"))
                 elif c["type"] == "text":
-                    # The answer, without the sign-off Claude Code adds from its user's own settings.
                     text = c["text"].split("\n\n")[0]
                     events.append((t, "say", text))
         elif e.get("type") == "user":
@@ -277,7 +264,6 @@ def mcp_session(out, stream_path, t0_path, rec_path, secs=26.0):
         text = (0xF4, 0xEE, 0xF6)
         dim = (0xA8, 0x9C, 0xAE)
         cursor = None
-        # The two commands, typed at ~40 characters a second from the start.
         typed = int(now * 40)
         for cmd in (cmd1, cmd2):
             shown = cmd[: max(0, typed)]
