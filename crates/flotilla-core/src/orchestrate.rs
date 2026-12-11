@@ -462,6 +462,7 @@ pub fn may_wake(store: &Store, thread: &str) -> bool {
     t.state != ThreadState::Expired
         && !store.is_archived(thread).unwrap_or(true)
         && !crate::lifecycle::stopped_by_user(store, thread)
+        && !crate::lifecycle::deleting(store, thread)
 }
 
 /// The count every kept message's id comes from, so they keep their order (whatever the
@@ -1247,6 +1248,13 @@ mod tests {
         store.set_archived("t", true).unwrap();
         assert!(!may_wake(&store, "t"), "archived");
         store.set_archived("t", false).unwrap();
+        store
+            .kv_set(&crate::lifecycle::deleting_key("t"), "1")
+            .unwrap();
+        assert!(!may_wake(&store, "t"), "being deleted");
+        store
+            .kv_delete(&crate::lifecycle::deleting_key("t"))
+            .unwrap();
         store.set_thread_state("t", ThreadState::Expired).unwrap();
         assert!(!may_wake(&store, "t"));
         assert!(!may_wake(&store, "gone"));
@@ -1452,6 +1460,9 @@ mod tests {
             store
                 .kv_set(&crate::lifecycle::stopped_by_user_key(t), "1")
                 .unwrap();
+            store
+                .kv_set(&crate::lifecycle::deleting_key(t), "1")
+                .unwrap();
         }
         store
             .kv_set("orch:req:7c11d703-6d90-4aba-a93a-a86fd03a90f7", "old")
@@ -1476,6 +1487,7 @@ mod tests {
         assert_eq!(
             left,
             [
+                "deleting:t10",
                 "orch:held:t10:…",
                 "orch:req:t10:7c11d703-6d90-4aba-a93a-a86fd03a90f7",
                 "orch:started_by:t10",

@@ -120,6 +120,7 @@
       </tbody>
     </table></div>
     <p>An agent in the same VM costs no extra VM. A delegate is a VM like any thread: a start, and its time.</p>
+    <p>Both work in their VM as any agent does, so if it stops under them mid-turn they get it back the same way: woken once, with a note that what was running in it is gone. A VM you stopped yourself, or in an archived thread, stays stopped for them too. See <a href="threads.html#idle">Idle VMs</a>.</p>
 
     <h2 id="ask-for-it">Ask for it</h2>
     <p>Say what you want in your prompt; the agent does the rest. For example:</p>

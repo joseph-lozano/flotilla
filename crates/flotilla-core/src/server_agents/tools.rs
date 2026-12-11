@@ -3,6 +3,14 @@
 //! `read_thread` reads another thread from the server's database. The hand-off tools
 //! (`agent`, `delegate`, `message`, `cancel`), `new_thread` and `ask` only make a request, which
 //! the engine carries out ([`super::Requested`], `crate::orchestrate`); each answers at once.
+//!
+//! The `vm_*` tools wake a VM that isn't running, once for a call (`Tools::on_vm`), for the
+//! thread's agent, an agent another one started in its VM, and a delegate alike: they all call
+//! these tools. It runs on the tool's own thread, so it builds a `Core` as the engine's actions
+//! do, from the boat client and the database `Tools` already holds, and goes through
+//! `Core::wake_for_agent`. A request for the engine to carry out ([`super::Requests`]) would
+//! need the call to wait on the engine's poll for an answer, and a second wake path would drift
+//! from the app's.
 
 use super::mcp::Session;
 use super::{Requested, Requests, ThreadVm};
@@ -11,6 +19,7 @@ use crate::orchestrate::Request;
 use crate::setup::sh_quote;
 use base64::Engine as _;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// What a tool call gives back.
@@ -179,27 +188,69 @@ fn vm_tools() -> Value {
     ])
 }
 
+/// The most times one turn's tool calls wake its VM (each a start spent), so a VM that keeps
+/// stopping isn't started again and again.
+pub const MAX_WAKES_PER_TURN: u32 = 3;
+
+/// What one VM has been woken for in a turn: the calls that find it stopped take turns.
+#[derive(Default)]
+struct Spent {
+    turn: String,
+    wakes: u32,
+}
+
+/// One tool call: its session, and whether it has woken the VM already (it may once).
+struct Run<'a> {
+    session: &'a Session,
+    woke: std::cell::Cell<bool>,
+    /// The VM was started again for it: its result says so.
+    restarted: std::cell::Cell<bool>,
+}
+
+impl Run<'_> {
+    fn vm(&self) -> &ThreadVm {
+        &self.session.vm
+    }
+}
+
+/// What a result says when the VM was started again for the call: the files are on its disk, the
+/// processes are gone.
+pub const RESTARTED: &str = "[The VM had stopped and was started again for this call. Its files are as they were on disk, but everything that was running in it is gone: dev servers, builds, anything started with background: true. Start again what you still need.]";
+
 pub struct Tools {
     boat: BoatClient,
     db: PathBuf,
     requests: std::sync::Arc<Requests>,
+    /// The VMs a call is waking, or woke this turn, by VM: one wake at a time, so calls that
+    /// find it stopped together wake it once.
+    wakes: std::sync::Mutex<HashMap<String, std::sync::Arc<std::sync::Mutex<Spent>>>>,
 }
 
 impl Tools {
     pub fn new(boat: BoatClient, db: PathBuf, requests: std::sync::Arc<Requests>) -> Tools {
-        Tools { boat, db, requests }
+        Tools {
+            boat,
+            db,
+            requests,
+            wakes: Default::default(),
+        }
     }
 
     /// Run tool `name` for `session`; `call` is the agent's id for the call, if it gave one.
     pub fn call(&self, session: &Session, name: &str, args: &Value, call: Option<&str>) -> Output {
         let vm = &session.vm;
-        match name {
-            "vm_bash" => self.bash(vm, args),
-            "vm_read" => self.read(vm, args),
-            "vm_write" => self.write(vm, args),
-            "vm_edit" => self.edit(vm, args),
-            "vm_grep" => self.grep(vm, args),
-            "vm_glob" => self.glob(vm, args),
+        let run = Run {
+            session,
+            woke: Default::default(),
+            restarted: Default::default(),
+        };
+        let out = match name {
+            "vm_bash" => self.bash(&run, args),
+            "vm_read" => self.read(&run, args),
+            "vm_write" => self.write(&run, args),
+            "vm_edit" => self.edit(&run, args),
+            "vm_grep" => self.grep(&run, args),
+            "vm_glob" => self.glob(&run, args),
             "read_thread" => self.read_thread(args),
             "new_thread" if session.hand_offs => match self.new_thread(vm, &session.turn, args) {
                 Ok((request, said)) => {
@@ -230,26 +281,126 @@ impl Tools {
                 }
             }
             other => fail(format!("There's no tool called {other}")),
+        };
+        if run.restarted.get() {
+            return Output {
+                text: format!("{}\n\n{RESTARTED}", out.text.trim_end()),
+                ..out
+            };
         }
+        out
+    }
+
+    /// Run `op` against the VM. If boat says the VM isn't running (`machine_not_running`, or it's
+    /// stopping, stopped or archived), wake it once and run `op` again: the call goes on as if
+    /// it hadn't stopped, and its result says it restarted. Not woken for what the user meant
+    /// (their Stop VM, an archive or delete, an expired VM), nor more than once for a call or
+    /// [`MAX_WAKES_PER_TURN`] times in a turn: the call fails at once, with the reason.
+    /// `what`: what `op` does, for the words of a failure ("run it").
+    fn on_vm<T>(
+        &self,
+        run: &Run,
+        what: &str,
+        op: impl Fn() -> Result<T, crate::error::BoatError>,
+    ) -> Result<T, Output> {
+        let first = match op() {
+            Ok(v) => return Ok(v),
+            Err(e) if self.not_running(run.vm(), &e) => e,
+            Err(e) => return Err(fail(format!("Couldn't {what} in the VM: {e}"))),
+        };
+        if run.woke.get() {
+            return Err(fail(format!(
+                "The VM stopped again right after it was started again for this call, so it isn't started again for it ({first}). Try again, or tell the user."
+            )));
+        }
+        run.woke.set(true);
+        if let Err(why) = self.wake(run) {
+            return Err(fail(why));
+        }
+        run.restarted.set(true);
+        match op() {
+            Ok(v) => Ok(v),
+            Err(e) if self.not_running(run.vm(), &e) => Err(fail(format!(
+                "The VM stopped again right after it was started again for this call, so it isn't started again for it ({e}). Try again, or tell the user."
+            ))),
+            Err(e) => Err(fail(format!("Couldn't {what} in the VM: {e}"))),
+        }
+    }
+
+    /// Whether `e` says the VM isn't running: boat's `machine_not_running`, or any other refusal
+    /// while boat has the VM stopping, stopped, archived or on its way up (not up, and not gone
+    /// or failed, which a wake can't mend).
+    fn not_running(&self, vm: &ThreadVm, e: &crate::error::BoatError) -> bool {
+        if e.is("machine_not_running") {
+            return true;
+        }
+        e.api().is_some()
+            && e.status() != Some(404)
+            && self
+                .boat
+                .get_sandbox(&vm.sandbox_id)
+                .is_ok_and(|sb| !sb.is_up() && !matches!(sb.state.as_str(), "error" | "cancelled"))
+    }
+
+    /// Wake the call's VM through the app's own path (`Core::wake_for_agent`: `.agents/resume`,
+    /// the idle auto-stop, the thread's state). It runs here, on the tool's own thread, with a
+    /// `Core` of its own made as the engine makes one for each action: a boat client and the
+    /// database, which both are. One wake at a time for a VM, so a call that waited finds it up.
+    fn wake(&self, run: &Run) -> Result<(), String> {
+        let vm = run.vm();
+        let slot = self
+            .wakes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(vm.sandbox_id.clone())
+            .or_default()
+            .clone();
+        let mut spent = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if spent.turn != run.session.turn {
+            *spent = Spent {
+                turn: run.session.turn.clone(),
+                wakes: 0,
+            };
+        }
+        let store = crate::store::Store::open(&self.db).map_err(|e| {
+            format!("The thread's VM isn't running, and couldn't be started again: {e}")
+        })?;
+        let mut core = crate::lifecycle::Core::new(self.boat.clone(), store);
+        let (wakes, spent_now) = (
+            spent.wakes,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let started = spent_now.clone();
+        core.waking = Some(Box::new(move |_| {
+            if wakes >= MAX_WAKES_PER_TURN {
+                return Err(crate::error::Error::NotNow(format!(
+                    "The thread's VM has been started again {MAX_WAKES_PER_TURN} times this turn and stopped each time, so it isn't started again. Tell the user."
+                )));
+            }
+            started.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }));
+        let woke = core.wake_for_agent(&vm.thread_id, &vm.sandbox_id);
+        if spent_now.load(std::sync::atomic::Ordering::SeqCst) {
+            spent.wakes += 1;
+        }
+        woke.map(|_| ())
     }
 
     fn exec(
         &self,
-        vm: &ThreadVm,
+        run: &Run,
         script: &str,
         timeout: u32,
     ) -> Result<crate::boat::ExecResult, Output> {
-        self.boat
-            .exec(
-                &vm.sandbox_id,
-                &in_repo(vm.repo.as_deref(), script),
-                None,
-                timeout,
-            )
-            .map_err(|e| fail(format!("Couldn't run it in the VM: {e}")))
+        let vm = run.vm();
+        let script = in_repo(vm.repo.as_deref(), script);
+        self.on_vm(run, "run it", || {
+            self.boat.exec(&vm.sandbox_id, &script, None, timeout)
+        })
     }
 
-    fn bash(&self, vm: &ThreadVm, args: &Value) -> Output {
+    fn bash(&self, run: &Run, args: &Value) -> Output {
         let Some(command) = s(args, "command").filter(|c| !c.trim().is_empty()) else {
             return fail("command is required");
         };
@@ -263,20 +414,20 @@ impl Tools {
                 sh_quote(command),
                 sh_quote(&log)
             );
-            return match self.boat.exec_detached(
-                &vm.sandbox_id,
-                &in_repo(vm.repo.as_deref(), &script),
-                None,
-            ) {
+            let vm = run.vm();
+            let script = in_repo(vm.repo.as_deref(), &script);
+            return match self.on_vm(run, "start it", || {
+                self.boat.exec_detached(&vm.sandbox_id, &script, None)
+            }) {
                 Ok(pid) => ok(format!(
                     "Started in the background (process {pid}). Its output goes to {log}: read it with vm_bash, e.g. `tail -n 50 {log}`."
                 )),
-                Err(e) => fail(format!("Couldn't start it in the VM: {e}")),
+                Err(o) => o,
             };
         }
         let timeout = n(args, "timeout_seconds").unwrap_or(120).clamp(1, 600) as u32;
         let script = format!("exec bash -lc {} 2>&1", sh_quote(command));
-        match self.exec(vm, &script, timeout) {
+        match self.exec(run, &script, timeout) {
             Err(o) => o,
             Ok(r) => {
                 let mut text = clip(&format!("{}{}", r.stdout, r.stderr));
@@ -295,7 +446,7 @@ impl Tools {
         }
     }
 
-    fn read(&self, vm: &ThreadVm, args: &Value) -> Output {
+    fn read(&self, run: &Run, args: &Value) -> Output {
         let Some(path) = s(args, "path") else {
             return fail("path is required");
         };
@@ -307,7 +458,7 @@ impl Tools {
              t=$(wc -l < \"$f\"); [ $(({from}+{count}-1)) -lt \"$t\" ] && echo \"(… $t lines in all)\"; true",
             sh_quote(path)
         );
-        match self.exec(vm, &script, 30) {
+        match self.exec(run, &script, 30) {
             Err(o) => o,
             Ok(r) if r.exit_code == Some(0) => ok(clip(&r.stdout)),
             Ok(r) => fail(format!("{}{}", r.stdout, r.stderr).trim().to_string()),
@@ -315,7 +466,7 @@ impl Tools {
     }
 
     /// Write `bytes` to `path`, a piece at a time.
-    fn put(&self, vm: &ThreadVm, path: &str, bytes: &[u8]) -> Result<(), Output> {
+    fn put(&self, run: &Run, path: &str, bytes: &[u8]) -> Result<(), Output> {
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
         let pieces: Vec<&str> = if b64.is_empty() {
             vec![""]
@@ -339,7 +490,7 @@ impl Tools {
                     sh_quote(piece)
                 )
             };
-            let r = self.exec(vm, &script, 30)?;
+            let r = self.exec(run, &script, 30)?;
             if r.exit_code != Some(0) {
                 return Err(fail(format!(
                     "Couldn't write {path}: {}{}",
@@ -350,17 +501,17 @@ impl Tools {
         Ok(())
     }
 
-    fn write(&self, vm: &ThreadVm, args: &Value) -> Output {
+    fn write(&self, run: &Run, args: &Value) -> Output {
         let (Some(path), Some(content)) = (s(args, "path"), s(args, "content")) else {
             return fail("path and content are required");
         };
-        match self.put(vm, path, content.as_bytes()) {
+        match self.put(run, path, content.as_bytes()) {
             Ok(()) => ok(format!("Wrote {} bytes to {path}", content.len())),
             Err(o) => o,
         }
     }
 
-    fn edit(&self, vm: &ThreadVm, args: &Value) -> Output {
+    fn edit(&self, run: &Run, args: &Value) -> Output {
         let (Some(path), Some(old), Some(new)) = (
             s(args, "path"),
             s(args, "old_string"),
@@ -375,7 +526,7 @@ impl Tools {
             "f={}; [ -f \"$f\" ] || {{ echo \"No such file: $f\"; exit 2; }}; base64 -w0 -- \"$f\"",
             sh_quote(path)
         );
-        let r = match self.exec(vm, &script, 30) {
+        let r = match self.exec(run, &script, 30) {
             Err(o) => return o,
             Ok(r) if r.exit_code != Some(0) => {
                 return fail(format!("{}{}", r.stdout, r.stderr).trim().to_string());
@@ -408,7 +559,7 @@ impl Tools {
         } else {
             text.replacen(old, new, 1)
         };
-        match self.put(vm, path, edited.as_bytes()) {
+        match self.put(run, path, edited.as_bytes()) {
             Ok(()) => ok(format!(
                 "Edited {path} ({} replacement{})",
                 if all { count } else { 1 },
@@ -418,7 +569,7 @@ impl Tools {
         }
     }
 
-    fn grep(&self, vm: &ThreadVm, args: &Value) -> Output {
+    fn grep(&self, run: &Run, args: &Value) -> Output {
         let Some(pattern) = s(args, "pattern") else {
             return fail("pattern is required");
         };
@@ -437,14 +588,14 @@ impl Tools {
             glob.map(|g| format!("--include={} ", sh_quote(g)))
                 .unwrap_or_default(),
         );
-        match self.exec(vm, &script, 60) {
+        match self.exec(run, &script, 60) {
             Err(o) => o,
             Ok(r) if r.stdout.trim().is_empty() => ok("No matches"),
             Ok(r) => ok(clip(&r.stdout)),
         }
     }
 
-    fn glob(&self, vm: &ThreadVm, args: &Value) -> Output {
+    fn glob(&self, run: &Run, args: &Value) -> Output {
         let Some(pattern) = s(args, "pattern") else {
             return fail("pattern is required");
         };
@@ -460,7 +611,7 @@ impl Tools {
         let script = format!(
             "shopt -s globstar nullglob dotglob; n=0; for f in {pattern}; do printf '%s\\n' \"$f\"; n=$((n+1)); [ $n -ge 1000 ] && break; done"
         );
-        match self.exec(vm, &script, 60) {
+        match self.exec(run, &script, 60) {
             Err(o) => o,
             Ok(r) if r.stdout.trim().is_empty() => ok("No files match"),
             Ok(r) => ok(clip(&r.stdout)),

@@ -408,6 +408,44 @@ fn may_go(store: &Store, thread_id: &str) -> Result<()> {
     }
 }
 
+/// The thread is being deleted (`kv`): set as the delete starts, gone with the thread, put back
+/// as it was if the delete fails. Nothing starts its VM meanwhile.
+pub fn deleting_key(thread_id: &str) -> String {
+    format!("deleting:{thread_id}")
+}
+
+pub fn deleting(store: &Store, thread_id: &str) -> bool {
+    store
+        .kv_get(&deleting_key(thread_id))
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+/// Why a thread's VM must not be woken for its agent's tool call, in words for the agent: the
+/// user stopped it (Stop VM), the thread is archived or being archived or deleted, its VM is
+/// gone (expired), or it isn't the VM the agent works in. `None`: it may be. Read from the
+/// database each time (an archive marks the thread before its action runs), and again just
+/// before a wake.
+pub fn agent_wake_refused(store: &Store, thread_id: &str, sandbox_id: &str) -> Option<String> {
+    let Ok(Some(t)) = store.thread(thread_id) else {
+        return Some("The thread was deleted, so its VM can't run commands.".into());
+    };
+    if deleting(store, thread_id) {
+        Some("The thread is being deleted, so its VM can't run commands.".into())
+    } else if store.is_archived(thread_id).unwrap_or(true) {
+        Some("The thread is archived, so its VM isn't started again: it can't run commands until the user brings the thread back. Say what you couldn't do, and end your turn.".into())
+    } else if stopped_by_user(store, thread_id) {
+        Some("The thread's VM was stopped by the user; it can't run commands until they resume it. Say what you couldn't do, and end your turn.".into())
+    } else if t.state == ThreadState::Expired {
+        Some("The thread's VM is gone (it expired), so it can't run commands.".into())
+    } else if t.sandbox_id.as_deref() != Some(sandbox_id) {
+        Some("The thread has another VM now, so this one isn't started again.".into())
+    } else {
+        None
+    }
+}
+
 /// What `Core::reconcile_after_quit` settled.
 #[derive(Debug, Default)]
 pub struct Reconciled {
@@ -712,12 +750,38 @@ enum By {
     Start,
     /// Flotilla's own (`send_unasked`).
     Unasked,
+    /// The VM stopped under an agent's tool call (`Core::wake_for_agent`): it starts again
+    /// unless the user meant it stopped, within boat's limits, and nothing of theirs ends.
+    Agent,
 }
 
 impl By {
     fn of(unasked: bool) -> By {
         if unasked { By::Unasked } else { By::User }
     }
+}
+
+/// What a wake for an agent's tool call did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Woke {
+    /// The VM was stopped and has started again (a start spent, `.agents/resume` run).
+    Started,
+    /// It was up already (another call woke it, or boat brought it back).
+    WasUp,
+}
+
+/// Why boat's starts weren't enough to wake a VM, as `limits` read them (`None`: not read).
+fn no_starts_for_agent(limits: Option<&Limits>) -> String {
+    let why = limits.and_then(|l| {
+        l.start_blocked_reason
+            .clone()
+            .or_else(|| l.blocked_reason.clone())
+            .filter(|r| !r.is_empty())
+    });
+    format!(
+        "boat has no VM starts to spare, so the thread's VM wasn't started again{}. It can't run commands until the user starts it.",
+        why.map(|r| format!(" ({r})")).unwrap_or_default()
+    )
 }
 /// A turn started (or the thread is still starting) since the run was due: it waits again.
 pub const SCHEDULED_BUSY: &str = "A turn is running.";
@@ -939,6 +1003,18 @@ impl Core {
             if unasked && let Some(waking) = &self.waking {
                 waking(&self.store)?;
             }
+            if by == By::Agent {
+                if let Some(why) = agent_wake_refused(&self.store, thread_id, &sb.id) {
+                    return Err(Error::NotNow(why));
+                }
+                if let Some(waking) = &self.waking {
+                    waking(&self.store)?;
+                }
+                let limits = self.boat.limits().ok();
+                if !Waking::IfStarts.allows(|| limits.clone()) {
+                    return Err(Error::Invalid(no_starts_for_agent(limits.as_ref())));
+                }
+            }
             let ticket = may_start()?;
             let t = self.resume_with(thread_id, ticket)?;
             if by == By::User {
@@ -956,6 +1032,44 @@ impl Core {
             "error" | "cancelled" => Err(Error::Invalid(format!("The VM is {}", sb.state))),
             _ => self.wait_up(thread_id, READY_TIMEOUT),
         }
+    }
+
+    /// Wake the thread's VM (`sandbox_id`) for its agent on the server: a tool call found it
+    /// not running (stopped, stopping, or boat recovering it). It's the path a send to a
+    /// stopped thread takes (`ensure_up`: `.agents/resume`, the idle auto-stop, the thread's
+    /// state), except that it's never the user's own: their stop, an archive, a delete in
+    /// progress or an expired VM refuses it (`agent_wake_refused`, asked first and again just
+    /// before the start), it needs starts to spare (`Waking::IfStarts`), and nothing of theirs
+    /// ends. `waking` is asked before a start is spent, as for a message of Flotilla's own.
+    /// The error is in words for the agent.
+    pub fn wake_for_agent(
+        &self,
+        thread_id: &str,
+        sandbox_id: &str,
+    ) -> std::result::Result<Woke, String> {
+        if let Some(why) = agent_wake_refused(&self.store, thread_id, sandbox_id) {
+            return Err(why);
+        }
+        let say = |e: Error| match e {
+            Error::Expired(_) => {
+                "The thread's VM is gone (it expired), so it can't run commands.".to_string()
+            }
+            Error::NotNow(why) | Error::Invalid(why) => why,
+            Error::Boat(e) if e.status() == Some(404) => {
+                "The thread's VM is gone, so it can't run commands.".to_string()
+            }
+            Error::Boat(e) => format!(
+                "boat didn't start the thread's VM again: {}",
+                Error::Boat(e).plain()
+            ),
+            e => format!("The thread's VM couldn't be started again: {e}"),
+        };
+        let (_, sb) = self.refresh(thread_id).map_err(say)?;
+        if sb.is_up() {
+            return Ok(Woke::WasUp);
+        }
+        self.ensure_up(thread_id, By::Agent).map_err(say)?;
+        Ok(Woke::Started)
     }
 
     fn wait_state(&self, thread_id: &str, want: &str, timeout: Duration) -> Result<Thread> {
@@ -2256,6 +2370,24 @@ impl Core {
         thread_id: &str,
         github: Option<&crate::github::GitHub>,
     ) -> Result<()> {
+        let key = deleting_key(thread_id);
+        let earlier = self.store.kv_get(&key)?;
+        self.store.kv_set(&key, "1")?;
+        let deleted = self.delete_marked(thread_id, github);
+        if deleted.is_err() {
+            match earlier {
+                Some(mark) => self.store.kv_set(&key, &mark)?,
+                None => self.store.kv_delete(&key)?,
+            }
+        }
+        deleted
+    }
+
+    fn delete_marked(
+        &mut self,
+        thread_id: &str,
+        github: Option<&crate::github::GitHub>,
+    ) -> Result<()> {
         let t = self.thread(thread_id)?;
         let ours = match &t.sandbox_id {
             None => None,
@@ -2287,6 +2419,59 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+
+    /// An agent's tool call may wake its thread's VM unless the user meant it stopped, the
+    /// thread is archived or being deleted, or its VM is gone. A delete marks the thread
+    /// first, and puts it back as it was if the delete fails; a finished one leaves nothing.
+    #[test]
+    fn what_may_wake_a_vm_for_an_agent_and_a_delete_in_progress() {
+        use super::*;
+        let store = Store::open_in_memory().unwrap();
+        store
+            .insert_thread(&Thread {
+                id: "t".into(),
+                environment_id: None,
+                environment_name: None,
+                title: "t".into(),
+                sandbox_id: Some("bx_t".into()),
+                conversation_id: None,
+                provider: "claude-code".into(),
+                model: "sonnet".into(),
+                effort: None,
+                fast: false,
+                state: ThreadState::Idle,
+                keep_running: false,
+                archive_after: None,
+                last_stopped_at: None,
+                data_expired_at: None,
+                created_at: now_iso(),
+                updated_at: now_iso(),
+                repo_project_id: None,
+                branch: None,
+                base_sha: None,
+            })
+            .unwrap();
+        assert_eq!(agent_wake_refused(&store, "t", "bx_t"), None);
+        assert!(agent_wake_refused(&store, "t", "bx_other").is_some());
+        assert!(agent_wake_refused(&store, "gone", "bx_t").is_some());
+        store.kv_set(&deleting_key("t"), "1").unwrap();
+        assert!(
+            agent_wake_refused(&store, "t", "bx_t")
+                .unwrap()
+                .contains("deleted")
+        );
+        store.kv_delete(&deleting_key("t")).unwrap();
+
+        let down =
+            BoatClient::with_base("k".into(), "http://127.0.0.1:1", "http://127.0.0.1:1").unwrap();
+        let mut core = Core::new(down, store);
+        assert!(core.delete("t", None).is_err());
+        assert!(!deleting(&core.store, "t"));
+        assert_eq!(agent_wake_refused(&core.store, "t", "bx_t"), None);
+        core.store.kv_set(&deleting_key("t"), "1").unwrap();
+        core.store.delete_thread("t").unwrap();
+        assert!(!deleting(&core.store, "t"));
+    }
 
     /// A send of the user's that fails before their VM starts (a scheduled one the start gate
     /// or boat refuses, one now, a Resume), or a Stop that fails, leaves their stop as it was: a
