@@ -359,6 +359,18 @@ impl Job<'_> {
         }
 
         self.step(STEP_FINISH)?;
+        // Write what setup made to disk before boat saves it: what's still in memory can be
+        // missing from the copy threads start from (a half-written build that every thread
+        // then finishes before its first prompt). Best effort: the stop goes ahead either way.
+        match self.boat.exec(&sb.id, "sync", None, 300) {
+            Ok(res) if res.ok() => {}
+            Ok(res) => self.log(&format!(
+                "sync exited {}: {}\n",
+                res.exit_code.unwrap_or(-1),
+                res.stderr.trim()
+            ))?,
+            Err(e) => self.log(&format!("Couldn't run sync: {e}\n"))?,
+        }
         self.boat.stop_sandbox(&sb.id)?;
         self.wait(&sb.id, STOP_TIMEOUT, Sandbox::is_stopped, "stop")?;
         self.check_cancel()?;
