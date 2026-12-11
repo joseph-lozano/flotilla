@@ -61,7 +61,7 @@ fn has(cmd: &str) -> bool {
 /// The chain's tools as a VM has them: GNU `timeout`, and `tail` that follows a process.
 fn gnu_tools() -> bool {
     std::process::Command::new("bash")
-        .args(["-c", "timeout 5 tail -n 0 -f --pid=$$ /dev/null"])
+        .args(["-c", "true & p=$!; wait $p; timeout 5 tail -n 0 -f --pid=$p /dev/null"])
         .output()
         .is_ok_and(|o| o.status.success())
 }
