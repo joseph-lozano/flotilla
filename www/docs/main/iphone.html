@@ -151,7 +151,8 @@
     <h2 id="threads">Threads</h2>
     <p><strong>Threads</strong> groups threads under <strong>Unread</strong>, <strong>Working</strong> and <strong>Idle</strong>, in that order, with <strong>Archived</strong> folded at the bottom. Each row shows the title, a summary of the latest reply, the agent and model or the project, the pull request's number, and the VM's state, such as <em>stopped</em> or <em>2d left</em>.</p>
     <ul>
-      <li>Swipe left to <strong>Archive</strong> or <strong>Unarchive</strong>; swipe right to mark it read or unread. <strong>Undo</strong> shows for 5 seconds after an archive.</li>
+      <li>The threads a thread <a href="agents.html">handed work to</a> sit under its row, indented. The number at the right of the row says how many; tap it to fold them away.</li>
+      <li>Swipe left to <strong>Archive</strong> or <strong>Unarchive</strong>; swipe right to mark it read or unread. <strong>Undo</strong> shows for 5 seconds after an archive. Archiving a thread archives the threads it handed work to, and asks first if any is still working.</li>
       <li>Touch and hold a row for <strong>Rename…</strong>, <strong>Open the pull request</strong> and <strong>Delete…</strong>, as well as read and archive.</li>
       <li>Search finds threads by title, pull request, branch or project as you type, then <strong>In messages</strong>, what was said in them. Tap a message to open its thread at that message.</li>
       <li>The bar at the bottom shows boat.dev's VM count and the agents' weekly use; tap either for <strong>Usage</strong>. <strong>New thread</strong> is beside them.</li>
@@ -211,7 +212,7 @@
       <li>a scheduled prompt didn't run;</li>
       <li>a project's setup fails.</li>
     </ul>
-    <p>Tap one to open its thread. While the app is open, it doesn't notify you about the thread you're reading.</p>
+    <p>Tap one to open its thread. While the app is open, it doesn't notify you about the thread you're reading. The app's icon shows how many threads are unread, as of when the app was last open.</p>
 
     <h3 id="push-relay">How they reach your phone</h3>
     <p>Only Flotilla's makers can send notifications to the Flotilla app, so a server without their push key sends them through Flotilla's push relay, <code>push.useflotilla.com</code>, which runs on Cloudflare. There's nothing to sign up for: when your server says it uses the relay, your phone registers with it.</p>

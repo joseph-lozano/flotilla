@@ -65,4 +65,22 @@ struct NotificationsTests {
         await n.refresh()
         #expect(n.access == .allowed && p.registered == 1)
     }
+
+    @Test func `the badge is put on the icon when it changes, and again once iOS allows it`() async {
+        let p = StandInPermission(.notDetermined, answer: .authorized)
+        let n = Notifications(permission: p)
+        n.badge(2)
+        n.badge(2)
+        n.badge(0)
+        n.badge(3)
+        #expect(p.badges == [2, 0, 3])
+        await n.ask()
+        #expect(p.badges == [2, 0, 3, 3])
+    }
+
+    @Test func `allowed before any threads come, the icon is left as it was`() async {
+        let p = StandInPermission(.authorized)
+        await Notifications(permission: p).refresh()
+        #expect(p.badges.isEmpty)
+    }
 }

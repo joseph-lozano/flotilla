@@ -1,7 +1,8 @@
 import FlotillaKit
 import SwiftUI
 
-/// The threads, grouped as on the Mac: Unread, Working and Idle, with Archived folded.
+/// The threads, grouped as on the Mac: Unread, Working and Idle, with Archived folded. The
+/// threads a thread handed work to are nested under its row, and fold away with its chevron.
 struct ThreadsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,7 +54,7 @@ struct ThreadsScreen: View {
     }
 
     @ViewBuilder private var list: some View {
-        let groups = Groups(model.sidebar, hiding: model.deleting)
+        let groups = Listing(model.sidebar, hiding: model.deleting, folded: model.foldedHandOffs)
         let starting = startingRows
         List {
             if case .refused(let why) = model.connection {
@@ -81,9 +82,9 @@ struct ThreadsScreen: View {
             group("Unread", groups.unread)
             group("Working", groups.working, starting: starting)
             group("Idle", groups.idle)
-            if !groups.archived.isEmpty {
+            if !groups.archived.rows.isEmpty {
                 Section {
-                    if showArchived { rows(groups.archived) }
+                    if showArchived { rows(groups.archived.rows) }
                 } header: {
                     Button {
                         showArchived.toggle()
@@ -208,7 +209,7 @@ struct ThreadsScreen: View {
         let hits = Array(current.filter { $0.kind != .title && $0.seq != nil && !titled.contains($0.thread) }.prefix(Search.messageRows))
         if !titles.isEmpty {
             Section {
-                rows(titles, pickedFor: q, hints: hints)
+                rows(titles.map { Listed($0) }, pickedFor: q, hints: hints)
             } header: {
                 Text("Threads").modifier(SectionTitle()).pinnedHeader()
             }
@@ -263,8 +264,8 @@ struct ThreadsScreen: View {
         }
     }
 
-    @ViewBuilder private func group(_ title: String, _ rows: [ThreadSummary], starting: [(id: String, starting: Starting)] = []) -> some View {
-        let count = rows.count + starting.count
+    @ViewBuilder private func group(_ title: String, _ group: Listing.Group, starting: [(id: String, starting: Starting)] = []) -> some View {
+        let count = group.count + starting.count
         if count > 0 {
             Section {
                 ForEach(starting, id: \.id) { s in
@@ -276,7 +277,7 @@ struct ThreadsScreen: View {
                     .listRowSeparatorTint(Palette.border)
                     .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 10, trailing: 16))
                 }
-                self.rows(rows)
+                rows(group.rows)
             } header: {
                 HStack(spacing: 6) {
                     Text(title)
@@ -301,8 +302,10 @@ struct ThreadsScreen: View {
     /// Rows that open their threads; `pickedFor`: the search they were found by, which the
     /// server remembers when one is opened, and `hints` why each matched if its title doesn't
     /// show it (in place of its preview).
-    private func rows(_ rows: [ThreadSummary], pickedFor query: String? = nil, hints: [String: String] = [:]) -> some View {
-        ForEach(rows) { row in
+    private func rows(_ rows: [Listed], pickedFor query: String? = nil, hints: [String: String] = [:]) -> some View {
+        ForEach(rows) { listed in
+            let row = listed.summary
+            let nested = listed.depth > 0
             Group {
                 if let query {
                     Button { model.open(row.id, pickedFor: query) } label: {
@@ -312,20 +315,26 @@ struct ThreadsScreen: View {
                     .buttonStyle(.plain)
                 } else {
                     NavigationLink(value: row.id) {
-                        ThreadRow(row: shown(row), catalog: model.catalog, waiting: model.sidebar?.waiting.contains(row.id) == true, repo: repo(row))
+                        ThreadRow(row: shown(row), catalog: model.catalog, waiting: model.sidebar?.waiting.contains(row.id) == true, repo: repo(row), listed: listed, from: nested ? from(row) : nil)
                     }
                     .navigationLinkIndicatorVisibility(.hidden)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if listed.handOffs > 0 { FoldButton(listed: listed) { model.toggleHandOffs(row.id) } }
+            }
             .contextMenu { ThreadMenuItems(summary: row) { asking = $0 } }
-            .listRowBackground(Palette.background)
+            .listRowBackground(RowGround(listed: listed))
             .listRowSeparatorTint(Palette.border)
-            .listRowInsets(EdgeInsets(top: 9, leading: 20, bottom: 10, trailing: 16))
+            .listRowSeparator(nested ? .hidden : .automatic, edges: .top)
+            .listRowSeparator(listed.unfolds || listed.guides.contains(true) ? .hidden : .automatic, edges: .bottom)
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.listRowSeparatorLeading] - RowPlace.indent(listed.depth) }
+            .listRowInsets(RowPlace.insets(listed.depth))
             .swipeActions(edge: .trailing) {
                 if row.activity == .archived {
                     Button("Unarchive", systemImage: "tray.and.arrow.up") { model.archive(row.id, false) }.tint(Palette.link)
                 } else if row.activity != .expired {
-                    Button("Archive", systemImage: "archivebox") { model.archive(row.id, true) }.tint(Palette.dim)
+                    Button("Archive", systemImage: "archivebox") { model.archive(row) { asking = $0 } }.tint(Palette.dim)
                 }
             }
             .swipeActions(edge: .leading) {
@@ -344,6 +353,12 @@ struct ThreadsScreen: View {
         var row = row
         row.thread.title = title
         return row
+    }
+
+    /// The title of the thread that handed `row` its work.
+    private func from(_ row: ThreadSummary) -> String? {
+        guard let parent = model.sidebar?.parents[row.id] else { return nil }
+        return model.title(parent, model.summary(parent)?.thread.title)
     }
 
     private var refused: Bool {
@@ -526,7 +541,6 @@ extension View {
     }
 }
 
-/// The sidebar's groups, as the phone shows them.
 /// What the server found for a search, while it's what's typed.
 struct Found {
     var query = ""
@@ -587,30 +601,86 @@ struct HitRow: View {
     }
 }
 
-struct Groups {
-    var unread: [ThreadSummary] = []
-    var working: [ThreadSummary] = []
-    var idle: [ThreadSummary] = []
-    var archived: [ThreadSummary] = []
+/// How rows are placed: nested rows are indented under the thread that handed them work, and
+/// closer together.
+nonisolated enum RowPlace {
+    static let leading: CGFloat = 20
+    static let step: CGFloat = 22
+    /// The middle of a row's logo from its leading edge, which its guide line hangs from.
+    static let guide: CGFloat = 6.5
 
-    var isEmpty: Bool { unread.isEmpty && working.isEmpty && idle.isEmpty && archived.isEmpty }
+    static func indent(_ depth: Int) -> CGFloat { CGFloat(depth) * step }
 
-    /// `hiding`: threads being deleted.
-    init(_ s: Sidebar?, hiding: Set<String> = []) {
-        guard let s else { return }
-        let present = Set(s.threads.map(\.id)).subtracting(hiding)
-        let waiting = Set(s.waiting)
-        for row in s.threads where !hiding.contains(row.id) {
-            if let parent = s.parents[row.id], present.contains(parent) { continue }
-            switch row.activity {
-            case .unread: unread.append(row)
-            case .working: working.append(row)
-            case .idle where waiting.contains(row.id): working.append(row)
-            case .idle: idle.append(row)
-            case .archived, .expired: archived.append(row)
+    static func insets(_ depth: Int) -> EdgeInsets {
+        EdgeInsets(top: depth > 0 ? 6 : 9, leading: leading + indent(depth), bottom: depth > 0 ? 7 : 10, trailing: 16)
+    }
+}
+
+/// What's behind a row: the page's ground, with the guide lines that join a nested row to the
+/// thread that handed it work (one for each level above it that goes on past it, and the branch
+/// into it), and under a row whose hand-offs show, the line down to them.
+struct RowGround: View {
+    let listed: Listed
+    /// The title line's middle, from its top.
+    @ScaledMetric(relativeTo: .callout) private var titleMiddle: CGFloat = 10.5
+
+    var body: some View {
+        let branch = RowPlace.insets(listed.depth).top + titleMiddle
+        let foot = RowPlace.insets(listed.depth).bottom - 2
+        Canvas { ctx, size in
+            func x(_ level: Int) -> CGFloat { RowPlace.leading + RowPlace.indent(level) + RowPlace.guide - 0.5 }
+            func line(_ r: CGRect) { ctx.fill(Path(r), with: .color(Palette.dim.opacity(0.4))) }
+            for (level, goesOn) in listed.guides.enumerated() {
+                let last = level + 1 == listed.depth
+                if goesOn {
+                    line(CGRect(x: x(level), y: 0, width: 1, height: size.height))
+                } else if last {
+                    line(CGRect(x: x(level), y: 0, width: 1, height: branch + 0.5))
+                }
+                if last { line(CGRect(x: x(level) + 1, y: branch - 0.5, width: RowPlace.step - RowPlace.guide - 5, height: 1)) }
             }
+            if listed.unfolds { line(CGRect(x: x(listed.depth), y: size.height - foot, width: 1, height: foot)) }
         }
-        working.sort { ($0.turnStartedMs ?? $0.lastActivityMs) > ($1.turnStartedMs ?? $1.lastActivityMs) }
+        .background(Palette.background)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How many threads a row handed work to, and whether they're folded away (with the unread mark,
+/// when one of them is).
+struct FoldLabel: View {
+    let listed: Listed
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if listed.foldedUnread { Pip(color: Palette.ring, size: 6) }
+            Text("\(listed.handOffs)").monospacedDigit()
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .rotationEffect(.degrees(listed.folded ? 0 : 90))
+        }
+        .font(.caption)
+        .foregroundStyle(Palette.dim)
+        .fixedSize()
+    }
+}
+
+/// Folds a row's hand-offs away, or shows them.
+struct FoldButton: View {
+    let listed: Listed
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            FoldLabel(listed: listed)
+                .frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("\(listed.handOffs) hand-off\(listed.handOffs == 1 ? "" : "s")\(listed.foldedUnread ? ", unread" : "")")
+        .accessibilityValue(listed.folded ? "Folded" : "Shown")
+        .accessibilityHint(listed.folded ? "Shows them" : "Folds them")
+        .accessibilityIdentifier("fold-\(listed.id)")
     }
 }
 
@@ -623,6 +693,10 @@ struct ThreadRow: View {
     let repo: String?
     /// Why a search found it when its title doesn't show it ("PR: #42 …"), in place of its preview.
     var hint: String? = nil
+    /// Where the list has it: nested, it's shorter, without the preview.
+    var listed: Listed? = nil
+    /// Nested, the title of the thread that handed it its work.
+    var from: String? = nil
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -645,7 +719,7 @@ struct ThreadRow: View {
                     Text(Format.ago(row.lastActivityMs)).font(.footnote).foregroundStyle(Palette.dim)
                 }
             }
-            if let preview {
+            if listed.map({ $0.depth == 0 }) ?? true, let preview {
                 Text(preview)
                     .font(.subheadline)
                     .foregroundStyle(unread ? Palette.text : Palette.dim)
@@ -670,6 +744,10 @@ struct ThreadRow: View {
                 if let (words, color) = vm {
                     Text("·").opacity(0.5)
                     Text(words).foregroundStyle(color).lineLimit(1)
+                }
+                if let listed, listed.handOffs > 0 {
+                    Spacer(minLength: 6)
+                    FoldLabel(listed: listed).hidden()
                 }
             }
             .font(.caption)
@@ -724,6 +802,7 @@ struct ThreadRow: View {
         default: break
         }
         parts.append(row.thread.title)
+        if let from { parts.append("handed off by \(from)") }
         if row.activity == .working, let s = row.turnStartedMs { parts.append("for \(Format.elapsed(since: s))") } else { parts.append(Format.agoSpoken(row.lastActivityMs)) }
         if let preview { parts.append(preview) }
         if let repo { parts.append(repo) }
