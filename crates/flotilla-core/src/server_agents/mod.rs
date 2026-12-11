@@ -24,8 +24,12 @@
 //! carry out ([`ServerAgents::take_requests`], `crate::orchestrate`), and answer at once. An
 //! agent another one started in the thread's VM (`crate::side`, [`ServerAgents::prompt_side`])
 //! is a conversation here too, on the same VM, without them: it does its task itself.
+//!
+//! boat doesn't see these turns, so it doesn't keep the VM up for them: while one runs, the
+//! server renews its VM's auto-stop itself ([`auto_stop`]).
 
 mod api;
+pub mod auto_stop;
 pub use api::{
     Attachment, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun, SteerResponse,
 };
@@ -278,6 +282,8 @@ pub struct ServerAgents {
     /// don't both do it.
     skills: Mutex<()>,
     requests: Arc<Requests>,
+    /// How often a running turn renews its VM's auto-stop ([`auto_stop::RENEW_EVERY`]).
+    renew_every: Duration,
 }
 
 type BoatResult<T> = std::result::Result<T, BoatError>;
@@ -304,6 +310,7 @@ impl ServerAgents {
             mcp: OnceLock::new(),
             skills: Mutex::new(()),
             requests: Arc::default(),
+            renew_every: auto_stop::RENEW_EVERY,
         }
     }
 
@@ -711,14 +718,17 @@ impl ServerAgents {
             }
             let _ = std::fs::write(&to, bytes);
         }
-        let yours = match crate::store::Store::open(&self.db) {
+        let (yours, setup_running) = match crate::store::Store::open(&self.db) {
             Ok(store) => {
                 if let Err(e) = self.put_skills(&store) {
                     eprintln!("[server-agents] couldn't put your skills in place: {e}");
                 }
-                crate::skills::instructions(&store)
+                (
+                    crate::skills::instructions(&store),
+                    crate::thread_setup::running(&store, &vm.thread_id, &vm.sandbox_id),
+                )
             }
-            Err(_) => String::new(),
+            Err(_) => (String::new(), false),
         };
         let launch = claude::Launch {
             model: req.model,
@@ -726,7 +736,13 @@ impl ServerAgents {
             session: c.meta.session.as_deref(),
             mcp_url: endpoint.url(),
             mcp_token: &token,
-            system_prompt: claude::system_prompt(&vm, hand_offs, &yours, &instructions),
+            system_prompt: claude::system_prompt(
+                &vm,
+                hand_offs,
+                setup_running,
+                &yours,
+                &instructions,
+            ),
             work: &c.path("work"),
             config_dir: &self.claude_config_dir(),
             token: crate::secrets::claude_token().ok().flatten(),
@@ -768,6 +784,21 @@ impl ServerAgents {
             .unwrap_or_else(|e| e.into_inner())
             .get(&c.id)
             .cloned();
+        if let Some(watched) = watched.clone() {
+            let (boat, every) = (self.boat.clone(), self.renew_every);
+            let (sandbox_id, turn) = (vm.sandbox_id.clone(), prompt_id.to_string());
+            let renewing = std::thread::Builder::new()
+                .name("flotilla-agent-auto-stop".into())
+                .spawn(move || {
+                    auto_stop::keep_up(&boat, &sandbox_id, every, || {
+                        let c = watched.lock().unwrap_or_else(|e| e.into_inner());
+                        c.running.as_ref().is_some_and(|r| r.prompt_id == turn)
+                    })
+                });
+            if let Err(e) = renewing {
+                eprintln!("[server-agents] the VM's auto-stop won't be renewed this turn: {e}");
+            }
+        }
         if let Some(watched) = watched {
             let _ = std::thread::Builder::new()
                 .name("flotilla-agent-quiet".into())
@@ -809,15 +840,22 @@ impl ServerAgents {
         let this = self.clone();
         let conv_id = c.id.clone();
         let prompt_id = prompt_id.to_string();
-        std::thread::Builder::new()
+        let kept = token.clone();
+        let followed = std::thread::Builder::new()
             .name("flotilla-agent".into())
             .spawn(move || {
                 this.follow(&conv_id, &prompt_id, stdout, child, errors);
                 if let Ok(e) = this.endpoint() {
                     e.close(&token);
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            });
+        if let Err(e) = followed {
+            if let Some(r) = c.running.take() {
+                let _ = r.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+            }
+            endpoint.close(&kept);
+            return Err(e.to_string());
+        }
         Ok(())
     }
 

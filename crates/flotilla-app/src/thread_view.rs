@@ -463,6 +463,13 @@ pub struct ThreadView {
     resume_open: bool,
     archive: Option<HookRun>,
     archive_open: bool,
+    /// Its setup, once the first prompt went without waiting for it, and whether its output
+    /// is open.
+    setup_run: Option<HookRun>,
+    setup_run_open: bool,
+    /// When the last prompt or steer here was sent: a setup that finished before it says
+    /// nothing any more.
+    last_sent_at: Option<String>,
     /// The setup script that failed when the thread started, and whether its output is open.
     setup_failure: Option<flotilla_proto::ScriptFailure>,
     setup_open: bool,
@@ -697,6 +704,9 @@ impl ThreadView {
             resume_open: false,
             archive: None,
             archive_open: false,
+            setup_run: None,
+            setup_run_open: false,
+            last_sent_at: None,
             setup_failure: None,
             setup_open: false,
             checks_open: false,
@@ -1202,6 +1212,7 @@ impl ThreadView {
 
     /// The prompts this Mac sent (their files shown from the next `set_data`).
     pub fn set_sent(&mut self, sent: Vec<flotilla_proto::SentPrompt>) {
+        self.last_sent_at = sent.iter().map(|s| s.sent_at.clone()).max();
         self.sent_schedules = sent
             .iter()
             .filter_map(|s| Some((s.id.clone(), s.schedule.clone()?)))
@@ -1278,9 +1289,15 @@ impl ThreadView {
         }
     }
 
-    pub fn set_hooks(&mut self, resume: Option<HookRun>, archive: Option<HookRun>) {
+    pub fn set_hooks(
+        &mut self,
+        resume: Option<HookRun>,
+        archive: Option<HookRun>,
+        setup: Option<HookRun>,
+    ) {
         self.resume = resume;
         self.archive = archive;
+        self.setup_run = setup;
     }
 
     pub fn set_setup_failure(&mut self, failure: Option<flotilla_proto::ScriptFailure>) {
@@ -1411,6 +1428,33 @@ impl ThreadView {
         Some(self.render_hook(Hook::Resume, run, self.resume_open, cx))
     }
 
+    /// The thread's setup, once its first prompt went without it: while it runs, and once it
+    /// finished until the next message goes. One that failed or timed out is the setup failure
+    /// line's to show.
+    fn render_setup_run(&self, t: &Thread, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let run = self
+            .setup_run
+            .as_ref()
+            .filter(|r| Some(&r.sandbox) == t.sandbox_id.as_ref())?;
+        if self.start_stages.is_some()
+            || !matches!(
+                t.state,
+                ThreadState::Idle | ThreadState::Running | ThreadState::Starting
+            )
+        {
+            return None;
+        }
+        let show = match run.state.as_str() {
+            "running" => true,
+            "done" => match (&run.finished_at, &self.last_sent_at) {
+                (Some(done), Some(sent)) => done > sent,
+                _ => true,
+            },
+            _ => false,
+        };
+        show.then(|| self.render_hook(Hook::Setup, run, self.setup_run_open, cx))
+    }
+
     /// The repo's `.agents/archive`: while it runs, and on an archived thread if it failed or
     /// timed out. One that ran says nothing.
     fn render_archive(&self, t: &Thread, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1438,8 +1482,18 @@ impl ThreadView {
     ) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
+        let setup = hook == Hook::Setup;
         let (icon, color, what) = match run.state.as_str() {
+            "running" if setup => (
+                IconName::Loader,
+                muted,
+                match &run.step {
+                    Some(step) => format!("still running ({step})…"),
+                    None => "still running…".to_string(),
+                },
+            ),
             "running" => (IconName::Loader, muted, "running…".to_string()),
+            "done" if setup => (IconName::CircleCheck, muted, "finished".to_string()),
             "done" => (IconName::CircleCheck, muted, "ran".to_string()),
             "timed_out" => (
                 IconName::Clock,
@@ -1462,6 +1516,7 @@ impl ThreadView {
         let toggle = match hook {
             Hook::Resume => "resume-output",
             Hook::Archive => "archive-output",
+            Hook::Setup => "setup-run-output",
         };
         v_flex()
             .gap_1()
@@ -1471,11 +1526,13 @@ impl ThreadView {
                     .text_xs()
                     .text_color(muted)
                     .child(Icon::new(icon).xsmall().text_color(color))
-                    .child(
+                    .child(if setup {
+                        div().child("Setup")
+                    } else {
                         div()
                             .font_family(theme.mono_font_family.clone())
-                            .child(hook.path()),
-                    )
+                            .child(hook.path())
+                    })
                     .child(
                         div()
                             .text_color(if matches!(run.state.as_str(), "failed" | "timed_out") {
@@ -1495,6 +1552,7 @@ impl ThreadView {
                                     match hook {
                                         Hook::Resume => this.resume_open = !this.resume_open,
                                         Hook::Archive => this.archive_open = !this.archive_open,
+                                        Hook::Setup => this.setup_run_open = !this.setup_run_open,
                                     }
                                     cx.notify();
                                 })),
@@ -3465,6 +3523,7 @@ impl ThreadView {
                 ),
             )
             .children(self.render_setup_failure(t, cx))
+            .children(self.render_setup_run(t, cx))
             .children(self.render_resume(t, cx))
             .children(self.render_archive(t, cx))
             .children(self.render_service_problems(t, cx))

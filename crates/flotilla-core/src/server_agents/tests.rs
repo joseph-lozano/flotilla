@@ -682,3 +682,184 @@ fn quiet_tool_calls_have_time_to_finish() {
         serde_json::from_str(&claude::mcp_config("http://127.0.0.1:1/mcp", "t")).unwrap();
     assert_eq!(c["mcpServers"]["flotilla"]["timeout"], 900_000);
 }
+
+/// A stand-in for boat with one VM, `bx_1`, up with the auto-stop `ttl` (`null`: none): it
+/// runs every command, answers for the VM, and sets its auto-stop as asked. Any other VM is
+/// gone. Each request is
+/// logged: its method and path, and a PATCH's body.
+fn boat_with_a_vm(ttl: Value) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let ttl = Arc::new(Mutex::new(ttl));
+    let seen = log.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(std::result::Result::ok) {
+            let (seen, ttl) = (seen.clone(), ttl.clone());
+            std::thread::spawn(move || {
+                let mut w = stream.try_clone().unwrap();
+                let mut r = BufReader::new(stream);
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut len = 0;
+                    loop {
+                        let mut h = String::new();
+                        if r.read_line(&mut h).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let h = h.trim_end().to_ascii_lowercase();
+                        if h.is_empty() {
+                            break;
+                        }
+                        if let Some(v) = h.strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0; len];
+                    let _ = r.read_exact(&mut body);
+                    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let mut parts = line.split(' ');
+                    let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    let mut status = "200 OK";
+                    let out = if path == "/sandboxes/bx_1" {
+                        let mut t = ttl.lock().unwrap();
+                        if method == "PATCH" {
+                            seen.lock().unwrap().push(format!("PATCH {path} {body}"));
+                            *t = body["ttlSeconds"].clone();
+                        } else {
+                            seen.lock().unwrap().push(format!("{method} {path}"));
+                        }
+                        json!({"sandbox": {"id": "bx_1", "state": "idle", "ttlSeconds": *t}})
+                    } else if !path.contains("/commands") {
+                        seen.lock().unwrap().push(format!("{method} {path}"));
+                        status = "404 Not Found";
+                        json!({"ok": false, "status": 404, "code": "not_found", "message": "Sandbox not found"})
+                    } else {
+                        json!({"exitCode": 0, "stdout": "", "stderr": ""})
+                    }
+                    .to_string();
+                    let _ = write!(
+                        w,
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
+                        out.len()
+                    );
+                }
+            });
+        }
+    });
+    (url, log)
+}
+
+fn patches(log: &Mutex<Vec<String>>) -> Vec<String> {
+    let log = log.lock().unwrap();
+    log.iter()
+        .filter(|l| l.starts_with("PATCH"))
+        .cloned()
+        .collect()
+}
+
+/// boat doesn't see a turn on the server, so it wouldn't keep the VM up for it: the turn
+/// renews the VM's auto-stop as it starts and every so often until it ends, setting the one
+/// the VM has again (so the deadline is that far from now), and stops once it's over.
+#[test]
+fn a_turn_keeps_its_vm_up_until_it_ends() {
+    let dir = Tmp::new();
+    let (url, log) = boat_with_a_vm(json!(600));
+    let mut a = ServerAgents::new(
+        &dir.path().join("flotilla.db"),
+        BoatClient::with_base("test-key".into(), &url, &url).unwrap(),
+    );
+    a.renew_every = Duration::from_millis(100);
+    let a = Arc::new(a);
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: None,
+    };
+    let req = PromptRequest {
+        provider: "claude-code",
+        model: "haiku",
+        reasoning_effort: None,
+        fast: false,
+        conversation_id: None,
+        prompt: "Build it all [slow]",
+        attachments: &[],
+    };
+    let turn = a.prompt(vm, &req).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while patches(&log).len() < 3 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let renewed = patches(&log);
+    assert!(renewed.len() >= 3, "{:?}", log.lock().unwrap());
+    assert!(
+        renewed
+            .iter()
+            .all(|p| p == r#"PATCH /sandboxes/bx_1 {"ttlSeconds":600}"#),
+        "{renewed:?}"
+    );
+
+    a.interrupt(&turn.conversation_id).unwrap();
+    assert_eq!(wait_done(&a, &turn.prompt_id), "interrupted");
+    std::thread::sleep(Duration::from_millis(700));
+    let after = patches(&log).len();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        patches(&log).len(),
+        after,
+        "no renewals once the turn is over"
+    );
+}
+
+/// A renewal keeps the auto-stop the VM has: none (Keep running) is left as it is.
+#[test]
+fn a_renewal_keeps_the_vms_own_auto_stop() {
+    let (url, log) = boat_with_a_vm(Value::Null);
+    let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
+    assert!(auto_stop::renew(&boat, "bx_1", || true).unwrap().is_none());
+    assert_eq!(*log.lock().unwrap(), ["GET /sandboxes/bx_1"]);
+
+    let (url, log) = boat_with_a_vm(json!(7200));
+    let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
+    let sb = auto_stop::renew(&boat, "bx_1", || true).unwrap().unwrap();
+    assert_eq!(sb.ttl_seconds, Some(7200));
+    assert_eq!(
+        patches(&log),
+        [r#"PATCH /sandboxes/bx_1 {"ttlSeconds":7200}"#]
+    );
+}
+
+/// A turn that ended between reading the auto-stop and setting it leaves it alone (its end
+/// set it), and a VM that's gone has nothing to renew: neither is an error.
+#[test]
+fn nothing_to_renew_once_the_turn_is_over_or_the_vm_is_gone() {
+    let (url, log) = boat_with_a_vm(json!(7200));
+    let boat = BoatClient::with_base("test-key".into(), &url, &url).unwrap();
+    assert!(auto_stop::renew(&boat, "bx_1", || false).unwrap().is_none());
+    assert!(
+        auto_stop::renew(&boat, "bx_gone", || true)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["GET /sandboxes/bx_1", "GET /sandboxes/bx_gone"]
+    );
+}
+
+#[test]
+fn a_turn_that_starts_while_setup_runs_is_told_how_to_wait_for_it() {
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: Some("flotilla".into()),
+    };
+    let told = claude::system_prompt(&vm, true, true, "", "");
+    assert!(told.contains(crate::thread_setup::AGENT_NOTE));
+    let not = claude::system_prompt(&vm, true, false, "", "");
+    assert!(!not.contains("Setup is still running"));
+}

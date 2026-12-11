@@ -513,60 +513,6 @@ pub fn set_thread_setup_failure(
     )
 }
 
-/// Run one script in a VM in the background until it ends or `timeout` passes (a thread
-/// setting itself up). `label` names it in the failure.
-pub fn run_script(
-    boat: &BoatClient,
-    sb: &str,
-    dir: &str,
-    label: &str,
-    command: &str,
-    timeout: Duration,
-) -> Result<(), ScriptFailure> {
-    let failed = |exit_code, timed_out, output: &str| ScriptFailure {
-        label: label.to_string(),
-        exit_code,
-        timed_out,
-        output: output.to_string(),
-    };
-    let pid = boat
-        .exec_detached(sb, &format!("bash -lc {}", sh_quote(command)), Some(dir))
-        .map_err(|e| failed(None, false, &e.to_string()))?;
-    let started = Instant::now();
-    let (mut out_at, mut err_at) = (0u64, 0u64);
-    let mut last = String::new();
-    loop {
-        let st = boat
-            .command_status(sb, pid, out_at, err_at)
-            .map_err(|e| failed(None, false, &format!("{last}{e}")))?;
-        last.push_str(&st.stdout);
-        last.push_str(&st.stderr);
-        if last.len() > 4000 {
-            let cut = (last.len() - 2000..last.len())
-                .find(|i| last.is_char_boundary(*i))
-                .unwrap_or(0);
-            last = last[cut..].to_string();
-        }
-        out_at = st
-            .stdout_next_offset
-            .unwrap_or(out_at + st.stdout.len() as u64);
-        err_at = st
-            .stderr_next_offset
-            .unwrap_or(err_at + st.stderr.len() as u64);
-        if !st.running {
-            return match st.exit_code {
-                Some(0) => Ok(()),
-                code => Err(failed(code, false, &last)),
-            };
-        }
-        if started.elapsed() > timeout {
-            let _ = boat.stop_command(sb, pid);
-            return Err(failed(None, true, &last));
-        }
-        sleep(Duration::from_secs(1));
-    }
-}
-
 /// After a quit mid-run: mark cut-short runs failed and delete their VMs.
 pub fn clean_up_interrupted(boat: &BoatClient, store: &Store) -> Result<()> {
     let owner = crate::owner::Owner::load(store)?;

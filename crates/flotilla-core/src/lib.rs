@@ -37,6 +37,7 @@ pub mod store;
 pub mod summarize;
 pub mod sync;
 pub mod tailscale;
+pub mod thread_setup;
 pub mod tidy;
 pub mod tools;
 

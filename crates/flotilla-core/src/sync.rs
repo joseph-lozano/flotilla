@@ -442,6 +442,10 @@ pub fn full_sync(
     report.sandboxes = sandboxes.len();
     report.others = owner.others(&others);
     let mut listed = HashSet::new();
+    let at_work: HashSet<String> = crate::side::running(store)
+        .into_iter()
+        .map(|(thread, _)| thread)
+        .collect();
     for sb in &sandboxes {
         listed.insert(sb.id.clone());
         let Some(thread_id) = sb.label("flotilla.thread") else {
@@ -454,6 +458,8 @@ pub fn full_sync(
                 store.update_thread(&t)?;
                 crate::lifecycle::seen_vm(store, &t.id, sb, t.state);
                 if matches!(t.state, ThreadState::Idle | ThreadState::Running)
+                    && !active
+                    && !at_work.contains(&t.id)
                     && store.start_stages(&t.id)?.is_none()
                 {
                     let want = crate::lifecycle::idle_ttl(store, &t);
