@@ -3236,11 +3236,10 @@ impl ThreadView {
         let muted = theme.muted_foreground;
         let weak = cx.weak_entity();
         let id = t.id.clone();
-        // Handed its task by a thread that's there: it's listed inside that one's row.
         let commands = self
             .summary
             .as_ref()
-            .map(|s| thread_menu::commands(s, self.parent.is_none()))
+            .map(thread_menu::commands)
             .unwrap_or_default();
         let more = Button::new("more")
             .ghost()

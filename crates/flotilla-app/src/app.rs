@@ -301,6 +301,9 @@ pub struct FlotillaApp {
     pick_added: bool,
     /// Collapsed sidebar groups. Archived starts collapsed.
     pub collapsed: HashSet<Activity>,
+    /// Sidebar rows whose hand-offs are folded away: the threads they handed work to aren't
+    /// shown nested under them. Kept on this client, for each server.
+    pub collapsed_hand_offs: HashSet<String>,
     /// The sidebar's filter: projects (by id, and `NO_PROJECT`) whose threads are hidden.
     /// Empty shows everything, including projects added later. Kept on this client.
     pub hidden_projects: std::collections::BTreeSet<String>,
@@ -537,6 +540,11 @@ impl FlotillaApp {
             None => HashSet::from([Activity::Archived]),
         };
         let hidden_projects = client.for_server(&server_key).hidden_projects;
+        let collapsed_hand_offs = client
+            .for_server(&server_key)
+            .collapsed_hand_offs
+            .into_iter()
+            .collect();
         let mut app = FlotillaApp {
             backend,
             db,
@@ -570,6 +578,7 @@ impl FlotillaApp {
                 .clamp(SIDEBAR_MIN, SIDEBAR_MAX),
             sidebar_hidden: client.sidebar_hidden,
             hidden_projects,
+            collapsed_hand_offs,
             client,
             client_path,
             next_req: 1,
@@ -1113,6 +1122,9 @@ impl FlotillaApp {
     /// Write this client's file.
     fn save_client(&mut self) {
         self.client.for_server_mut(&self.server_key).hidden_projects = self.hidden_projects.clone();
+        self.client
+            .for_server_mut(&self.server_key)
+            .collapsed_hand_offs = self.collapsed_hand_offs.iter().cloned().collect();
         self.client.sidebar_hidden = self.sidebar_hidden;
         self.client.appearance = self.appearance.as_str().to_string();
         let mut groups: Vec<String> = self
@@ -1635,8 +1647,8 @@ impl FlotillaApp {
             ),
             "threads" => !self.summaries.is_empty(),
             // What the Dock's badge counts: some thread is unread, or none is.
-            "unread" => crate::notify::unread(&self.summaries, &self.parents) > 0,
-            "all-read" => crate::notify::unread(&self.summaries, &self.parents) == 0,
+            "unread" => crate::notify::unread(&self.summaries) > 0,
+            "all-read" => crate::notify::unread(&self.summaries) == 0,
             "clients" => self.clients.is_some(),
             "agent-usage" => self.agent_usage.is_some(),
             "clients-open" => matches!(self.clients_in, ClientsIn::Open(_)),
@@ -3022,7 +3034,11 @@ impl FlotillaApp {
         if self.projects_cache.is_empty() {
             self.hidden_projects.clear();
         }
-        if self.hidden_projects.len() != before {
+        // Rows folded for threads that are gone go with them.
+        let folded = self.collapsed_hand_offs.len();
+        self.collapsed_hand_offs
+            .retain(|id| self.rows.iter().any(|s| &s.thread.id == id));
+        if self.hidden_projects.len() != before || self.collapsed_hand_offs.len() != folded {
             self.save_client();
         }
         // Failed sends kept for threads that are gone go with them.
@@ -3095,7 +3111,7 @@ impl FlotillaApp {
     /// The unread count on the app's icon, when notifications are on.
     fn show_badge(&mut self, cx: &mut Context<Self>) {
         let count = if self.client.notifications_on() {
-            crate::notify::unread(&self.summaries, &self.parents)
+            crate::notify::unread(&self.summaries)
         } else {
             0
         };
@@ -3665,14 +3681,21 @@ impl FlotillaApp {
     }
 
     /// A thread being opened: its row in view, its group open if it was folded (an archived
-    /// thread opened from the palette, say), even if it's the one open already.
+    /// thread opened from the palette, say), and the rows it's nested under unfolded, even if
+    /// it's the one open already.
     fn reveal_row(&mut self, id: &str) {
         self.reveal = true;
         let listing = self.listing();
         let group = listing.shown_group(&listing.row_for(id));
-        if let Some(group) = group
-            && self.collapsed.remove(&group)
-        {
+        let under = listing.nested_under(id);
+        let mut changed = false;
+        for p in under {
+            changed |= self.collapsed_hand_offs.remove(&p);
+        }
+        if let Some(group) = group {
+            changed |= self.collapsed.remove(&group);
+        }
+        if changed {
             self.save_client();
         }
     }
@@ -4744,6 +4767,7 @@ impl FlotillaApp {
             waiting: &self.waiting,
             held: &self.held,
             hidden_projects: &self.hidden_projects,
+            collapsed_hand_offs: &self.collapsed_hand_offs,
         })
     }
 
@@ -4809,6 +4833,15 @@ impl FlotillaApp {
     pub fn toggle_group(&mut self, group: Activity, cx: &mut Context<Self>) {
         if !self.collapsed.remove(&group) {
             self.collapsed.insert(group);
+        }
+        self.save_client();
+        cx.notify();
+    }
+
+    /// Fold away the rows nested under thread `id` (the threads it handed work to), or show them.
+    pub fn toggle_hand_offs(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.collapsed_hand_offs.remove(id) {
+            self.collapsed_hand_offs.insert(id.to_string());
         }
         self.save_client();
         cx.notify();
@@ -5238,8 +5271,7 @@ impl FlotillaApp {
             .and_then(|id| self.summaries.iter().find(|s| s.thread.id == id))
             .cloned();
         let here = open.as_ref().map(|s| {
-            let own_row = self.listing().row_for(&s.thread.id) == s.thread.id;
-            let commands = crate::thread_menu::commands(s, own_row)
+            let commands = crate::thread_menu::commands(s)
                 .into_iter()
                 .flatten()
                 .map(|c| Entry {

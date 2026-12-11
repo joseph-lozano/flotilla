@@ -2,6 +2,10 @@
 //! an archive button on hover); up to two lines of what the agent said last (while it works,
 //! the latest prompt); then the agent's logo, model and VM state. Hovering a row shows a card
 //! with the rest. Right-click a row for the thread's commands.
+//!
+//! The threads a thread handed work to are nested under its row, indented, joined to it by a
+//! guide line with a short branch to each; the chevron at the foot of its row folds them away
+//! (see `crate::listing`).
 
 use crate::app::FlotillaApp;
 use crate::assets::provider_logo;
@@ -30,6 +34,18 @@ const TIME_COLUMN: f32 = 44.;
 const PREVIEW_LINE: f32 = 1.2;
 /// The sidebar hidden (⌃⌘S): a rail just wide enough for its buttons.
 const RAIL: f32 = 40.;
+/// How far each level of hand-offs is indented: a row's guide line hangs from its unread
+/// gutter, and the rows under it start this far in.
+const INDENT: f32 = 16.;
+/// A row's left edge (its margin), and its unread gutter's middle from there.
+const ROW_INSET: f32 = 6.;
+const GUTTER_MID: f32 = 8.;
+/// The title line's middle, from a row's top: where a nested row's branch meets it.
+const BRANCH_Y: f32 = 19.;
+/// The chevron that folds a row's hand-offs away: its square, and its offset from the row's
+/// foot (level with the model line).
+const CHEVRON: f32 = 16.;
+const CHEVRON_BOTTOM: f32 = 7.;
 
 pub fn render(
     app: &mut FlotillaApp,
@@ -70,6 +86,7 @@ pub fn render(
             group,
             label,
             rows,
+            listing.count(group),
             open_row.as_deref(),
             now,
             &theme,
@@ -1125,6 +1142,7 @@ fn section(
     group: Activity,
     label: &'static str,
     rows: &[Listed],
+    count: usize,
     open_row: Option<&str>,
     now: i64,
     theme: &gpui_kit::component::Theme,
@@ -1151,7 +1169,7 @@ fn section(
             .xsmall(),
         )
         .child(label.to_uppercase())
-        .child(div().font_normal().child(rows.len().to_string()));
+        .child(div().font_normal().child(count.to_string()));
     let mut out = vec![header.into_any_element()];
     if open {
         for r in rows {
@@ -1159,9 +1177,51 @@ fn section(
             out.push(arriving(
                 app,
                 &r.summary.thread.id,
-                row(app, r, selected, now, theme, cx).into_any_element(),
+                div()
+                    .relative()
+                    .child(row(app, r, selected, now, theme, cx))
+                    .children(guides(r, theme))
+                    .into_any_element(),
             ));
         }
+    }
+    out
+}
+
+/// The guide lines beside a row nested under the thread that handed it work (one for each
+/// level above it that goes on past it, and the branch into it), and under a row whose
+/// hand-offs are shown, the line down to them from its chevron.
+fn guides(r: &Listed, theme: &gpui_kit::component::Theme) -> Vec<Div> {
+    let color = theme.muted_foreground.opacity(0.4);
+    let x = |depth: usize| px(ROW_INSET + depth as f32 * INDENT + GUTTER_MID - 0.5);
+    let line = || div().absolute().bg(color);
+    let mut out = Vec::new();
+    for (level, goes_on) in r.guides.iter().enumerate() {
+        let from_parent = level + 1 == r.depth;
+        if *goes_on {
+            out.push(line().left(x(level)).top_0().bottom_0().w(px(1.)));
+        } else if from_parent {
+            // The last under its parent: the line ends at its branch.
+            out.push(line().left(x(level)).top_0().h(px(BRANCH_Y + 1.)).w(px(1.)));
+        }
+        if from_parent {
+            out.push(
+                line()
+                    .left(x(level))
+                    .top(px(BRANCH_Y))
+                    .w(px(INDENT - GUTTER_MID + 0.5))
+                    .h(px(1.)),
+            );
+        }
+    }
+    if r.hand_offs > 0 && !r.collapsed {
+        out.push(
+            line()
+                .left(x(r.depth))
+                .bottom_0()
+                .h(px(CHEVRON_BOTTOM))
+                .w(px(1.)),
+        );
     }
     out
 }
@@ -1180,7 +1240,7 @@ fn row(
     let t = &s.thread;
     let weak = cx.weak_entity();
     let menu_id = t.id.clone();
-    let commands = thread_menu::commands(s, true);
+    let commands = thread_menu::commands(s);
     let archived = matches!(s.activity, Activity::Archived | Activity::Expired);
     let can_toggle_archive = s.activity != Activity::Expired;
     let (archive_cmd, archive_icon, archive_tip) = if archived {
@@ -1299,14 +1359,17 @@ fn row(
     let (card_id, menu_row, left_row) = (t.id.clone(), t.id.clone(), t.id.clone());
     let clicked_row = t.id.clone();
     let app_handle = cx.weak_entity();
+    let fold_id = t.id.clone();
     h_flex()
         .id(ElementId::Name(SharedString::from(format!(
             "thread-{}",
             t.id
         ))))
         .group("thread-row")
+        .relative()
         .items_start()
-        .mx(px(6.))
+        .ml(px(ROW_INSET + r.depth as f32 * INDENT))
+        .mr(px(ROW_INSET))
         .pl(px(4.))
         .pr(px(8.))
         .py(px(7.))
@@ -1368,6 +1431,37 @@ fn row(
                 .justify_center()
                 .when(unread, |el| el.child(crate::pixel::pip(theme.ring, 8.))),
         )
+        // Handed work to other threads: a chevron at the foot of the gutter folds their rows
+        // away, or shows them.
+        .when(r.hand_offs > 0, |el| {
+            el.child(
+                div()
+                    .id(SharedString::from(format!("fold-{}", t.id)))
+                    .absolute()
+                    .left(px(GUTTER_MID - CHEVRON / 2.))
+                    .bottom(px(CHEVRON_BOTTOM))
+                    .size(px(CHEVRON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .text_color(theme.muted_foreground)
+                    .hover(|el| el.bg(theme.sidebar_accent).text_color(theme.foreground))
+                    .child(
+                        Icon::new(if r.collapsed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(px(12.)),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_hand_offs(&fold_id, cx);
+                    })),
+            )
+        })
         .child(
             v_flex()
                 .flex_1()
@@ -1376,8 +1470,9 @@ fn row(
                 .child(
                     h_flex()
                         .gap_2()
-                        // Handed its task by another thread.
-                        .when(r.handed, |el| {
+                        // Handed its task by another thread, and not nested under it (it's
+                        // archived, or that one's gone).
+                        .when(r.handed && r.depth == 0, |el| {
                             el.child(
                                 Icon::new(IconName::CornerDownRight)
                                     .size(px(13.))
@@ -1393,6 +1488,21 @@ fn row(
                                 .when(expired, |el| el.text_color(theme.muted_foreground))
                                 .child(t.title.clone()),
                         )
+                        // How many threads it handed work to; folded away with one unread,
+                        // the unread mark beside it.
+                        .when(r.hand_offs > 0, |el| {
+                            el.child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap(px(4.))
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .when(r.folded_unread, |el| {
+                                        el.child(crate::pixel::pip(theme.ring, 6.))
+                                    })
+                                    .child(r.hand_offs.to_string()),
+                            )
+                        })
                         .children(twin.map(|m| {
                             div()
                                 .flex_none()

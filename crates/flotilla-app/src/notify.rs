@@ -18,7 +18,7 @@
 
 use flotilla_proto::{Activity, Alert, AlertKind, ThreadSummary};
 use gpui_kit::{App, Global, SharedString, SystemNotification};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 /// Alert ids remembered, so none is shown twice.
 const REMEMBER: usize = 512;
@@ -86,19 +86,13 @@ pub fn target(tag: &str) -> Option<(String, Target)> {
     (!id.is_empty()).then(|| (server.to_string(), target))
 }
 
-/// The Dock's count: threads the sidebar lists under Unread, whatever its filter. A thread
-/// another handed work to is listed inside that one, not on its own.
-pub fn unread(summaries: &[ThreadSummary], parents: &HashMap<String, String>) -> usize {
-    let present: std::collections::HashSet<&str> =
-        summaries.iter().map(|s| s.thread.id.as_str()).collect();
+/// The Dock's count: threads the sidebar marks unread, whatever its filter. A thread another
+/// handed work to has a row of its own too, nested under that one (wherever that one is
+/// listed), so it counts as any other.
+pub fn unread(summaries: &[ThreadSummary]) -> usize {
     summaries
         .iter()
-        .filter(|s| {
-            s.activity == Activity::Unread
-                && !parents
-                    .get(&s.thread.id)
-                    .is_some_and(|p| present.contains(p.as_str()))
-        })
+        .filter(|s| s.activity == Activity::Unread)
         .count()
 }
 
@@ -567,17 +561,43 @@ mod tests {
             row("d", Activity::Unread),
             row("e", Activity::Archived),
         ];
-        let mut parents = HashMap::new();
-        assert_eq!(unread(&rows, &parents), 2);
-        // A delegate listed inside the thread that handed it work isn't counted on its own...
-        parents.insert("d".to_string(), "b".to_string());
-        assert_eq!(unread(&rows, &parents), 1);
-        // ...unless that thread is gone.
-        rows.retain(|r| r.thread.id != "b");
-        assert_eq!(unread(&rows, &parents), 2);
+        assert_eq!(unread(&rows), 2);
+        // A delegate nested under the thread that handed it work (b, under Idle) has its own
+        // row with its own mark, and counts as it does: one sidebar row each, unread or not.
+        let parents: std::collections::HashMap<String, String> =
+            [("d".to_string(), "b".to_string())].into();
+        let none = Default::default();
+        let (held, hidden) = (Default::default(), Default::default());
+        let listing = crate::listing::Listing::build(crate::listing::Inputs {
+            summaries: &rows,
+            parents: &parents,
+            waiting: &none,
+            held: &held,
+            hidden_projects: &hidden,
+            collapsed_hand_offs: &none,
+        });
+        let marked = crate::listing::GROUPS
+            .into_iter()
+            .flat_map(|g| listing.group(g))
+            .filter(|r| r.summary.activity == Activity::Unread)
+            .count();
+        assert_eq!((marked, unread(&rows)), (2, 2));
+        // Folded away under b, it still counts: b's row says one under it is unread.
+        let folded: std::collections::HashSet<String> = ["b".to_string()].into();
+        let listing = crate::listing::Listing::build(crate::listing::Inputs {
+            summaries: &rows,
+            parents: &parents,
+            waiting: &none,
+            held: &held,
+            hidden_projects: &hidden,
+            collapsed_hand_offs: &folded,
+        });
+        let b = &listing.group(Activity::Idle)[0];
+        assert!(b.collapsed && b.folded_unread);
+        assert_eq!(unread(&rows), 2);
         // Read: it clears.
         rows.iter_mut().for_each(|r| r.activity = Activity::Idle);
-        assert_eq!(unread(&rows, &parents), 0);
+        assert_eq!(unread(&rows), 0);
     }
 
     fn banner(tag: &str) -> SystemNotification {
