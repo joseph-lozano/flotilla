@@ -2488,6 +2488,7 @@ impl Store {
             format!("fresh_vm:{id}"),
             format!("resume:{id}"),
             format!("archive:{id}"),
+            format!("setup:{id}"),
             format!("thread_setup:{id}"),
             format!("on_branch:{id}"),
             format!("machine_type:{id}"),

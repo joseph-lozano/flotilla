@@ -219,9 +219,16 @@ answer comes as your next message. When another agent asked you for this, ask in
 message instead.
 ";
 
-/// What the agent is told about where it works (and, if it may, about handing work on), then
-/// your instructions from Settings, then the repo's own.
-pub fn system_prompt(vm: &ThreadVm, hand_offs: bool, yours: &str, instructions: &str) -> String {
+/// What the agent is told about where it works (and, if it may, about handing work on; and,
+/// while the thread's setup is still running in the VM, how to wait for it), then your
+/// instructions from Settings, then the repo's own.
+pub fn system_prompt(
+    vm: &ThreadVm,
+    hand_offs: bool,
+    setup_running: bool,
+    yours: &str,
+    instructions: &str,
+) -> String {
     let repo = vm
         .repo
         .as_deref()
@@ -244,6 +251,10 @@ pub fn system_prompt(vm: &ThreadVm, hand_offs: bool, yours: &str, instructions: 
             " Another agent asked you for this task: do it yourself, with these tools, and \
              don't hand it on.",
         );
+    }
+    if setup_running {
+        s.push_str("\n\n");
+        s.push_str(crate::thread_setup::AGENT_NOTE);
     }
     if !yours.trim().is_empty() {
         s.push_str("\n\n# Your user's instructions (from Flotilla's Settings)\n\n");

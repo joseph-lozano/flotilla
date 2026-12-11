@@ -2473,7 +2473,7 @@ impl Actions {
                     &run,
                     starts,
                     turns,
-                    Box::new(move || {
+                    Arc::new(move || {
                         let _ = progress.send_blocking(Event::Changed(so_far.clone()));
                     }),
                 );
@@ -2741,7 +2741,7 @@ fn run_action(
     action: &Action,
     starts: Arc<flotilla_core::lifecycle::StartGate>,
     turns: Option<Arc<Mutex<()>>>,
-    progress: Box<dyn Fn() + Send>,
+    progress: flotilla_core::lifecycle::Progress,
 ) -> Result<Outcome, String> {
     let store = Store::open(&db).map_err(|e| e.to_string())?;
     let mut core = Core::new(boat, store);
@@ -5221,7 +5221,7 @@ mod archiving {
                 &action,
                 Arc::default(),
                 None,
-                Box::new(|| {}),
+                Arc::new(|| {}),
             )
         };
         assert!(archive(Action::Archive("t1".into())).is_ok());

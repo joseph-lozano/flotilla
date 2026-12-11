@@ -688,3 +688,16 @@ fn quiet_tool_calls_have_time_to_finish() {
         serde_json::from_str(&claude::mcp_config("http://127.0.0.1:1/mcp", "t")).unwrap();
     assert_eq!(c["mcpServers"]["flotilla"]["timeout"], 900_000);
 }
+
+#[test]
+fn a_turn_that_starts_while_setup_runs_is_told_how_to_wait_for_it() {
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: Some("flotilla".into()),
+    };
+    let told = claude::system_prompt(&vm, true, true, "", "");
+    assert!(told.contains(crate::thread_setup::AGENT_NOTE));
+    let not = claude::system_prompt(&vm, true, false, "", "");
+    assert!(!not.contains("Setup is still running"));
+}

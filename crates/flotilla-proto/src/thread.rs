@@ -607,16 +607,23 @@ pub struct ThreadServices {
     pub services: Vec<ServiceRun>,
 }
 
-/// The last run of a hook (`.agents/resume`, `.agents/archive`) in a thread's VM.
+/// The last run of a hook (`.agents/resume`, `.agents/archive`) in a thread's VM, or of a
+/// thread's setup that went on after its first prompt.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "schema"), derive(schemars::JsonSchema))]
 pub struct HookRun {
     pub sandbox: String,
     pub pid: i64,
     pub started_at: String,
-    /// `running` (while Flotilla waits for it), `done` (exited 0), `failed` (`exit_code`
-    /// says how) or `timed_out` (stopped when its time was up).
+    /// `running` (while Flotilla waits for it, or follows it), `done` (exited 0), `failed`
+    /// (`exit_code` says how) or `timed_out` (stopped when its time was up).
     pub state: String,
+    /// A thread's setup: the script it's at (`npm ci`, `.agents/setup`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// When it ended, once it has (a thread's setup).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
     pub exit_code: Option<i64>,
     /// The end of what it printed.
     pub output: String,

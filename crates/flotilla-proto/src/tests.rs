@@ -802,8 +802,18 @@ fn detail() -> ThreadDetail {
             output: s("ok"),
             out_at: 2,
             err_at: 0,
+            ..Default::default()
         }),
         archive: None,
+        setup: Some(HookRun {
+            sandbox: s("bx_1"),
+            pid: 4,
+            started_at: s("now"),
+            state: s("running"),
+            step: Some(s(".agents/setup")),
+            output: s("Compiling flotilla"),
+            ..Default::default()
+        }),
         setup_failure: Some(ScriptFailure {
             label: s("npm ci"),
             exit_code: Some(1),
