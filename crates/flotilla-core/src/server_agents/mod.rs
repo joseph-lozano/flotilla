@@ -24,8 +24,12 @@
 //! carry out ([`ServerAgents::take_requests`], `crate::orchestrate`), and answer at once. An
 //! agent another one started in the thread's VM (`crate::side`, [`ServerAgents::prompt_side`])
 //! is a conversation here too, on the same VM, without them: it does its task itself.
+//!
+//! boat doesn't see these turns, so it doesn't keep the VM up for them: while one runs, the
+//! server renews its VM's auto-stop itself ([`auto_stop`]).
 
 mod api;
+pub mod auto_stop;
 pub use api::{
     Attachment, Conversation, EventsPage, PromptRequest, PromptResponse, PromptRun, SteerResponse,
 };
@@ -278,6 +282,8 @@ pub struct ServerAgents {
     /// don't both do it.
     skills: Mutex<()>,
     requests: Arc<Requests>,
+    /// How often a running turn renews its VM's auto-stop ([`auto_stop::RENEW_EVERY`]).
+    renew_every: Duration,
 }
 
 type BoatResult<T> = std::result::Result<T, BoatError>;
@@ -304,6 +310,7 @@ impl ServerAgents {
             mcp: OnceLock::new(),
             skills: Mutex::new(()),
             requests: Arc::default(),
+            renew_every: auto_stop::RENEW_EVERY,
         }
     }
 
@@ -778,6 +785,20 @@ impl ServerAgents {
             .unwrap_or_else(|e| e.into_inner())
             .get(&c.id)
             .cloned();
+        // boat doesn't see this turn, so it wouldn't keep the VM up for it: until it ends, the
+        // server renews the VM's auto-stop itself.
+        if let Some(watched) = watched.clone() {
+            let (boat, every) = (self.boat.clone(), self.renew_every);
+            let (sandbox_id, turn) = (vm.sandbox_id.clone(), prompt_id.to_string());
+            let _ = std::thread::Builder::new()
+                .name("flotilla-agent-auto-stop".into())
+                .spawn(move || {
+                    auto_stop::keep_up(&boat, &sandbox_id, every, || {
+                        let c = watched.lock().unwrap_or_else(|e| e.into_inner());
+                        c.running.as_ref().is_some_and(|r| r.prompt_id == turn)
+                    })
+                });
+        }
         if let Some(watched) = watched {
             let _ = std::thread::Builder::new()
                 .name("flotilla-agent-quiet".into())
