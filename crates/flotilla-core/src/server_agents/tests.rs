@@ -857,3 +857,16 @@ fn nothing_to_renew_once_the_turn_is_over_or_the_vm_is_gone() {
         ["GET /sandboxes/bx_1", "GET /sandboxes/bx_gone"]
     );
 }
+
+#[test]
+fn a_turn_that_starts_while_setup_runs_is_told_how_to_wait_for_it() {
+    let vm = ThreadVm {
+        thread_id: "t1".into(),
+        sandbox_id: "bx_1".into(),
+        repo: Some("flotilla".into()),
+    };
+    let told = claude::system_prompt(&vm, true, true, "", "");
+    assert!(told.contains(crate::thread_setup::AGENT_NOTE));
+    let not = claude::system_prompt(&vm, true, false, "", "");
+    assert!(!not.contains("Setup is still running"));
+}
