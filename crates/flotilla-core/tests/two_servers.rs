@@ -607,13 +607,17 @@ fn the_sync_leaves_the_auto_stop_alone_while_a_turn_runs() {
             })
             .unwrap();
     }
-    store.insert_turn("t-turn", "server-c1.p1", "running").unwrap();
+    store
+        .insert_turn("t-turn", "server-c1.p1", "running")
+        .unwrap();
     flotilla_core::side::save(
         store,
         "t-side",
-        &serde_json::from_value(json!({"id": "r1", "title": "Look", "provider": "claude-code",
+        &serde_json::from_value(
+            json!({"id": "r1", "title": "Look", "provider": "claude-code",
             "model": "haiku", "task": "look", "batch": "server-c2.p1", "status": "running",
-            "started_ms": 1}))
+            "started_ms": 1}),
+        )
         .unwrap(),
     )
     .unwrap();
