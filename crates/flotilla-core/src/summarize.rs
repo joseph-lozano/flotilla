@@ -165,7 +165,6 @@ impl Summarizer {
         if let Some(short) = short_reply(reply) {
             return Ok(short);
         }
-        // Plain text, as the store's own preview line is: clients show it as it comes.
         let line = flotilla_model::util::plain_text(&self.run(
             REPLY_PROMPT,
             "reply",
@@ -200,7 +199,6 @@ impl Summarizer {
     ) -> Result<String> {
         let workdir = Workdir::new()?;
         let mut command = Command::new(&self.claude);
-        // Kept until it's done: removed when dropped.
         let mut _config = None;
         if self.as_agent {
             let config = Workdir::new()?;
@@ -224,7 +222,6 @@ impl Summarizer {
                 "--output-format",
                 "text",
             ])
-            // No tools, MCP servers, skills or settings files: just the model and this prompt.
             .args([
                 "--tools",
                 "",
@@ -234,9 +231,7 @@ impl Summarizer {
                 "",
             ])
             .args(["--system-prompt", system])
-            // An empty directory, so no project CLAUDE.md is picked up.
             .current_dir(&workdir.0)
-            // Started from inside a Claude Code session, the CLI would refuse to nest.
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .envs(
@@ -281,7 +276,6 @@ impl Summarizer {
             let why = first_line(&out)
                 .or_else(|| first_line(&err))
                 .unwrap_or_else(|| format!("exited with {status}"));
-            // Shown in every client's Settings.
             return Err(Error::Summary(format!(
                 "`claude --model {}` failed: {}",
                 self.model,
@@ -377,7 +371,6 @@ impl Workdir {
             "flotilla-summary-{}",
             uuid::Uuid::new_v4().simple()
         ));
-        // Not `create_dir_all`: one already there (someone else's) is refused.
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         Ok(Workdir(dir))
     }
@@ -531,7 +524,6 @@ mod tests {
             answer("Branch name: add-retry-jitter").as_deref(),
             Some("add-retry-jitter")
         );
-        // A colon in a real title or preview stays.
         assert_eq!(
             answer("Fix login: session timeout").as_deref(),
             Some("Fix login: session timeout")
@@ -540,14 +532,12 @@ mod tests {
             answer("Asks: keep the old API endpoint?").as_deref(),
             Some("Asks: keep the old API endpoint?")
         );
-        // Repeating the instructions isn't an answer.
         assert_eq!(answer("Title for the task in <prompt> tags"), None);
         assert_eq!(answer("Title:"), None);
     }
 
     #[test]
     fn takes_the_first_short_line() {
-        // Talked first, then gave the title (as the default model did on 2026-10-30).
         let out = "Build speed and the task at hand: What the title should cover is a question about checking a slow build, so it works.\n\nCheck first on slow build\n";
         let short = |out: &str| {
             out.lines()
@@ -655,8 +645,6 @@ mod tests {
             std::env::temp_dir().join(format!("flotilla-fake-claude-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let claude = dir.join("claude");
-        // Its answer: where it ran, that directory's mode, and how many files were there. GNU
-        // stat first: its `-f` is a different option, which prints more than the mode.
         std::fs::write(&claude, "#!/bin/sh\ncat >/dev/null\necho \"$(pwd) $(stat -c %a . 2>/dev/null || stat -f %Lp .) $(/bin/ls -A | wc -l | tr -d ' ')\"\n").unwrap();
         Command::new("chmod")
             .arg("+x")
@@ -669,7 +657,6 @@ mod tests {
             token: None,
             as_agent: false,
         };
-        // `branch`: the answer as it is, not shortened to fit a title.
         let first = s.branch("x").unwrap();
         let second = s.branch("x").unwrap();
         let [ran, mode, files] = first.split(' ').collect::<Vec<_>>()[..] else {
@@ -691,7 +678,6 @@ mod tests {
             std::env::temp_dir().join(format!("flotilla-fake-claude-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let claude = dir.join("claude");
-        // Cargo sets CARGO_MANIFEST_DIR for the tests: the agent mustn't see it.
         std::fs::write(&claude, "#!/bin/sh\ncat >/dev/null\necho \"$CLAUDE_CONFIG_DIR $(/bin/ls -A \"$CLAUDE_CONFIG_DIR\" | wc -l | tr -d ' ') $CLAUDE_CODE_OAUTH_TOKEN [$CARGO_MANIFEST_DIR]\"\n").unwrap();
         Command::new("chmod")
             .arg("+x")

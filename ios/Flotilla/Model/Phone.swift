@@ -35,18 +35,13 @@ final class Phone {
         switch server.map({ Keychain.lookup(server: $0.id) }) {
         case .found(let t)?: token = t
         case .missing?:
-            // Its token is gone (a restore onto another phone): pair again.
             server = nil
             PairedServer.save(nil)
         case .failed?:
-            // The Keychain didn't answer: the pairing stays, for the next launch to try again,
-            // and this one says why (`AppModel`).
             break
         case nil: break
         }
         model = AppModel(server: server, token: token)
-        // A registration with the push relay for a server this phone isn't paired with goes, and
-        // handles left before are asked to go again.
         RelayLink.reconcile(paired: server?.id)
         RelayLink.sweep()
     }
@@ -59,19 +54,15 @@ final class Phone {
         let paired = try await Pairing.pair(server: address, code: code, clientName: name)
         let url = try Pairing.serverURL(address)
         let old = model.server
-        // The one the model connected with, else the Keychain's (the model may have none, if
-        // the Keychain didn't answer at launch).
         let oldToken = model.token ?? old.flatMap { Keychain.token(server: $0.id) }
         guard Keychain.set(paired.token, server: paired.server.id) else { throw Pairing.Problem("The phone's Keychain wouldn't keep the token") }
         let server = PairedServer(url: url, id: paired.server.id, client: paired.client)
         PairedServer.save(server)
         if let old, old.id != server.id { Keychain.delete(server: old.id) }
         UserDefaults.standard.set(name, forKey: AppModel.clientNameKey)
-        // The push relay's handle for the last pairing goes with it.
         if let old { RelayLink.leave(server: old.id) }
         replace(with: AppModel(server: server, token: paired.token))
         pairings += 1
-        // The same server: the new token can revoke the old client (any paired client may).
         if let old { Self.leave(old, token: old.id == server.id ? paired.token : oldToken) }
     }
 

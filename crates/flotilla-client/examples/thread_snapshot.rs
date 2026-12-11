@@ -51,7 +51,6 @@ async fn main() {
             scope: None,
         };
         ws.send(send(&Up::Hello(hello))).await.unwrap();
-        // Caught up first, so only the thread's own view is timed.
         while let Some(Ok(frame)) = ws.next().await {
             if let Message::Text(text) = frame
                 && matches!(serde_json::from_str::<Down>(&text), Ok(Down::Synced))

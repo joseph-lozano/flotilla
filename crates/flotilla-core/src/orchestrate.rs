@@ -44,8 +44,6 @@ pub fn forget_unowned_requests(store: &Store) -> Result<usize> {
     Ok(old.len())
 }
 
-// ---- How much one thread may start ----
-
 /// A thread this many hand-offs from one the user started may hand off no further.
 pub const MAX_DEPTH: usize = 3;
 /// What one turn may start or wake: delegates, agents, messages.
@@ -59,7 +57,6 @@ pub const MAX_TREE: usize = 12;
 pub fn depth(store: &Store, thread: &str) -> usize {
     let mut at = thread.to_string();
     let mut n = 0;
-    // A loop of parents (never made, but kv is only text) stops somewhere.
     while let Some(p) = parent(store, &at) {
         n += 1;
         if n > 32 {
@@ -290,7 +287,6 @@ pub fn spend(store: &Store, thread: &str) -> std::result::Result<(), Refused> {
         tx.commit()?;
         Ok(out)
     })();
-    // Not counted (the database is busy): it goes, as it would have before there was a limit.
     spent.unwrap_or(Ok(()))
 }
 
@@ -338,8 +334,6 @@ pub fn room(store: &Store, thread: &str, start: Start) -> std::result::Result<()
     }
     Ok(())
 }
-
-// ---- Messages Flotilla sends a thread of its own accord ----
 
 fn held_key(thread: &str) -> String {
     format!("orch:held:{thread}:")
@@ -578,7 +572,6 @@ fn waits_of(raw: Option<String>) -> Vec<Wait> {
     if raw.is_empty() {
         return Vec::new();
     }
-    // One wait, as they were kept before.
     if let Ok(known) = serde_json::from_str::<Vec<String>>(&raw) {
         return vec![Wait { n: 0, known }];
     }
@@ -797,8 +790,6 @@ mod tests {
         assert!(!this_turn(&store, "p", "turn-1").unwrap_err().tell);
         assert_eq!(this_turn(&store, "p", "turn-2"), Ok(()));
         assert!(this_turn(&store, "p", "turn-2").is_err());
-        // However many turns come between, a turn's count stays while it's recent; one a day
-        // old is let go.
         for n in 0..40 {
             let _ = this_turn(&store, "p", &format!("later-{n}"));
         }
@@ -820,7 +811,6 @@ mod tests {
         let mut batches: Vec<&str> = kept.iter().map(|(b, _, _)| b.as_str()).collect();
         batches.sort();
         assert_eq!(batches, ["turn-1", "turn-2", "turn-3"]);
-        // Deep: p ← c1 ← c2 ← c3.
         for (child, parent) in [("c1", "p"), ("c2", "c1"), ("c3", "c2")] {
             store
                 .insert_thread(&thread(child, ThreadState::Stopped))
@@ -841,11 +831,9 @@ mod tests {
             "an agent in its own VM starts no VM"
         );
         assert_eq!(room(&store, "c2", Start::Delegate), Ok(()));
-        // A loop of parents still ends.
         set_parent(&store, "p", "c3").unwrap();
         assert!(depth(&store, "p") > MAX_DEPTH);
         store.kv_delete("parent:p").unwrap();
-        // Its own VMs up: p has MAX_LIVE children up; a stopped one doesn't count.
         for i in 0..MAX_LIVE {
             let id = format!("live{i}");
             store
@@ -868,7 +856,6 @@ mod tests {
             .set_thread_state("live0", ThreadState::Stopped)
             .unwrap();
         assert_eq!(room(&store, "p", Start::Delegate), Ok(()));
-        // A message waking a stopped one holds its place until it's up, or given up on.
         reserve_wake(&store, "live0").unwrap();
         assert!(room(&store, "p", Start::Message { wakes: true }).is_err());
         release_wake(&store, "live0").unwrap();
@@ -884,7 +871,6 @@ mod tests {
             Ok(()),
             "a wake long lost"
         );
-        // The tree: c1 (no children of its own up) is in p's tree, which has MAX_TREE up.
         for i in 0..(MAX_TREE - MAX_LIVE + 1) {
             let id = format!("deep{i}");
             store
@@ -894,7 +880,6 @@ mod tests {
         }
         let tree = room(&store, "c1", Start::Delegate).unwrap_err();
         assert!(tree.why.contains("from the user's thread"), "{tree:?}");
-        // Agents in a thread's own VM.
         for i in 0..MAX_LIVE {
             let side = crate::side::Side {
                 id: format!("s{i}"),
@@ -964,18 +949,15 @@ mod tests {
                 vec!["one".to_string(), "two".to_string()]
             )
         );
-        // In the order they were kept, by a count that only grows (not the clock).
         let ids: Vec<String> = held(&store, "t").into_iter().map(|k| k.id).collect();
         assert!(
             ids.len() == 2 && ids[0] < ids[1] && ids.iter().all(|i| i.len() == 20),
             "{ids:?}"
         );
-        // Kept until each reaches it; one kept while another goes is never lost.
         let one = held(&store, "t").remove(0).id;
         hold(&store, "t", "three").unwrap();
         delivered(&store, "t", &one).unwrap();
         assert_eq!(texts(&store), ["two", "three"]);
-        // With what it reports, in one write.
         hold_with(&store, "t", "four", vec![("side:t:s1".into(), "{}".into())]).unwrap();
         assert_eq!(texts(&store).last().map(String::as_str), Some("four"));
         assert!(store.kv_get("side:t:s1").unwrap().is_some());
@@ -999,12 +981,10 @@ mod tests {
             (turn.status, turn.done, turn.settled) = ("finished".into(), true, true);
             store.update_turn(&turn).unwrap();
         };
-        // Waits as they were kept before still read.
         store.kv_set(&awaiting_key("c"), "[]").unwrap();
         assert_eq!(awaiting(&store, "c"), Some(vec![]));
         set_awaiting(&store, "c", false).unwrap();
         assert_eq!(awaiting(&store, "c"), None);
-        // The first message, answered; the second's wait begun before that answer is read.
         begin_wait(&store, "c").unwrap();
         store
             .insert_sent_prompt("c", "p1", "prompt", "first")
@@ -1022,13 +1002,11 @@ mod tests {
             !answer_waits(&store, "c").unwrap(),
             "nothing new for the second yet"
         );
-        // Its message didn't go: only its wait goes.
         let third = begin_wait(&store, "c").unwrap();
         end_wait(&store, "c", second).unwrap();
         assert!(awaiting(&store, "c").is_some());
         end_wait(&store, "c", third).unwrap();
         assert_eq!(awaiting(&store, "c"), None);
-        // Two follow-ups, the second a steer into the first's turn: one answer for both.
         begin_wait(&store, "c").unwrap();
         store
             .insert_sent_prompt("c", "p2", "prompt", "again")
@@ -1102,9 +1080,6 @@ mod tests {
             ThreadState::Running,
         );
         assert!(!marked(&store), "started again elsewhere");
-        // Stopped and started again while Flotilla wasn't looking (`flotilla stop --no-wait`
-        // with the engine closed, then boat's CLI): the first reading it has shows a later
-        // stop, and the VM up.
         store
             .kv_set(
                 &crate::lifecycle::stopped_by_user_key("t"),
@@ -1132,7 +1107,6 @@ mod tests {
             ThreadState::Running,
         );
         assert!(!marked(&store));
-        // boat might not keep when it last stopped: a later reading still ends it.
         store
             .kv_set(&crate::lifecycle::stopped_by_user_key("t"), "stopping -")
             .unwrap();
@@ -1233,7 +1207,6 @@ mod tests {
             (turn.status, turn.done, turn.settled) = ("finished".into(), true, true);
             store.update_turn(&turn).unwrap();
         };
-        // A delegate: waiting from before its first prompt, which shows as sending meanwhile.
         set_awaiting(&store, "c1", true).unwrap();
         let known = awaiting(&store, "c1").unwrap();
         store
@@ -1255,7 +1228,6 @@ mod tests {
         settle("p1");
         assert!(answered(&store, "c1", &known).unwrap());
         assert!(answer_waits(&store, "c1").unwrap());
-        // A follow-up: what was there before it doesn't count, however recent.
         set_awaiting(&store, "c1", true).unwrap();
         let known = awaiting(&store, "c1").unwrap();
         assert!(!answered(&store, "c1", &known).unwrap());

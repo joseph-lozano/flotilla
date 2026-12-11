@@ -86,7 +86,6 @@ fn serve(dir: &Path) -> (Serving, String) {
         child,
         dir: dir.to_path_buf(),
     };
-    // Listening, and its address kept for `flotilla pair` (written just after it binds).
     let db = dir.join("server").join("flotilla.db");
     let saved = || {
         Store::open(&db)
@@ -117,7 +116,6 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
         .unwrap();
     let (_serving, url) = serve(&dir);
     let server_dir = dir.join("server").display().to_string();
-    // The server's side: a code that pairs only an assistant.
     let (out, err, ok) = run(&["pair", "--assistant", "--data-dir", &server_dir]);
     assert!(ok, "{out}{err}");
     let code = out
@@ -129,7 +127,6 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
         out.contains(&format!("flotilla connect {url} {code}")),
         "{out}"
     );
-    // The assistant's side.
     let secrets = dir.join("assistant-secrets").display().to_string();
     let client = dir.join("assistant").display().to_string();
     let mine = |rest: &[&str]| -> Vec<String> {
@@ -157,7 +154,6 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
     assert!(
         token.starts_with("fct_") && !out.contains(token.trim()) && !err.contains(token.trim())
     );
-    // Thread commands through --server: reading works, deleting is refused by the server.
     let args = mine(&["--server", &url, "threads"]);
     let (out, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(ok && out.contains("Tidy the README"), "{out}{err}");
@@ -174,7 +170,6 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
             .unwrap()
             .is_some()
     );
-    // MCP over stdio.
     let args = mine(&["mcp", "--server", &url]);
     let mut mcp = flotilla()
         .args(&args)
@@ -232,7 +227,6 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Requests piped in, then stdin closed at once: each is still answered before it ends.
     let mut mcp = flotilla()
         .args(&args)
         .stdin(Stdio::piped())
@@ -263,17 +257,14 @@ fn an_assistant_connects_and_is_held_to_its_scope() {
             .any(|r| r["id"] == 2 && r["error"]["code"] == -32602),
         "{replies:?}"
     );
-    // The server's list says which client is the assistant (its name says so too).
     let (out, _, _) = run(&["clients", "--data-dir", &server_dir]);
     assert!(
         out.lines()
             .any(|l| l.contains("Test assistant") && l.matches("assistant").count() == 2),
         "{out}"
     );
-    // One name for each: `--assistant`, not the `--agent` it was called before.
     let (_, err, ok) = run(&["pair", "--agent", "--data-dir", &server_dir]);
     assert!(!ok && err.contains("--agent"), "{err}");
-    // Signed out: the token's gone here, and the client there.
     let args = mine(&["disconnect", &url]);
     let (out, err, ok) = run(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(ok && out.contains("Signed out"), "{out}{err}");

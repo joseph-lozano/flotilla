@@ -68,7 +68,6 @@ extension ViewKey {
                 #expect(welcomed?.again == want.again && welcomed?.lost == want.lost, "step \(i): Swift \(String(describing: welcomed)), Rust \(w.text)")
                 welcomed = nil
             } else if let up = step["up"] {
-                // What the core said to write (sent again after a welcome, a resync): next.
                 if let next = expectUp.first, next.json == up {
                     expectUp.removeFirst()
                     continue
@@ -76,7 +75,6 @@ extension ViewKey {
                 switch up["t"]?.string {
                 case "hello":
                     let mine = core.hello(app: "flotilla-ios", version: "0", platform: "ios").json
-                    // The recorder said one less than it got on the resumed hello, on purpose.
                     var theirs = up
                     if case .object(var f) = theirs {
                         f["got"] = mine["got"]
@@ -105,7 +103,6 @@ extension ViewKey {
                 switch got {
                 case .welcomed(_, let ups, let lost):
                     #expect(taken == "welcome", "step \(i)")
-                    // What it sends again comes next; what's lost is checked at `welcomed`.
                     expectUp.append(contentsOf: ups)
                     welcomed = (ups.compactMap { if case .req(let id, _) = $0 { Int64(id) } else { nil } }, lost.map(Int64.init))
                 case .fail(let why):
@@ -114,7 +111,6 @@ extension ViewKey {
                 case .unreadable(let key, _):
                     let want = try #require(taken["unreadable"], "step \(i): Rust took \(taken.text), Swift couldn't read \(key)")
                     #expect(key == (try ViewKey(recorded: want)), "step \(i)")
-                    // Kept, with its revision, and not asked for again.
                     #expect(core.replica.rev(key) != nil, "step \(i): \(key) dropped")
                     unreadable += 1
                 case .nothing: #expect(taken == "nothing", "step \(i)")
@@ -149,7 +145,6 @@ extension ViewKey {
             let key = try ViewKey(recorded: v)
             #expect(core.replica.rev(key).map(Int64.init) == v["rev"]?.int, "\(key)'s revision")
             #expect(core.replica.data(key) == v["data"], "\(key)'s data")
-            // And it reads as the view.
             _ = try ServerView(key: key, data: try #require(core.replica.data(key)))
         }
     }
@@ -223,7 +218,6 @@ extension RustConformance {
                 #expect(history.reach(seq) == reach["wanted"]?.bool, "step \(i): reach")
                 reached = seq
             } else if let hits = step["hits"] {
-                // The answer as this phone reads it: the same hits, marks on its characters.
                 let res = try #require(steps[..<i].last { $0["down"]?["t"] == "res" }?["down"]?["result"])
                 guard case .success(.hits(let got))? = Reply.result(res) else { Issue.record("step \(i): not hits"); continue }
                 #expect(got.map(\.seq) == (hits["seqs"]?.array ?? []).map(\.int), "step \(i): hits")
@@ -257,7 +251,6 @@ extension RustConformance {
                     }
                 }
             } else if let f = step["full"] {
-                // The whole string is as long as the cut said, and starts as the cut one does.
                 let body = try #require(f["body"]?.string)
                 #expect(Int64(body.utf8.count) == f["bytes"]?.int)
                 let seq = try #require(f["seq"]?.int)
@@ -273,10 +266,8 @@ extension RustConformance {
             }
         }
         #expect(checks >= 8 && pages >= 5 && wholes >= 4 && cut > 0, "\(checks) checks, \(pages) pages, \(wholes) wholes, \(cut) cut")
-        // Opened at a search hit on the first page, and it showed.
         let hit = try #require(reached)
         #expect(history.shows(hit))
-        // All of it, in seq order, at the end.
         #expect(history.messages.map(\.seq) == Array(0..<Int64(history.messages.count)))
         #expect(!history.moreAbove)
         let views = try #require(rec["views"]?.array)
@@ -292,7 +283,6 @@ extension RustConformance {
         func detail(_ n: Int64, _ text: (Int64) -> String) -> (ThreadDetail, [Message]) {
             let all = (0..<n).map { Message(seq: $0, kind: "text", text: text($0)) }
             let older = max(0, (n - Paging.window)) / Paging.page * Paging.page
-            // Stand-in marks: the page's texts, as a mark is a fingerprint of them.
             let pages = Dictionary(grouping: all, by: { Paging.pageOf($0.seq) }).map { PageMark(page: $0.key, mark: $0.value.compactMap(\.text).joined(separator: "|")) }.sorted { $0.page < $1.page }
             var j: [String: JSON] = ["id": .string("t"), "older": .int(older), "messages": .array([]), "pages": .array([])]
             j["pages"] = .array(pages.map { .object(["page": .int($0.page), "mark": .string($0.mark)]) })
@@ -323,13 +313,11 @@ extension RustConformance {
         #expect(w.isEmpty)
         h.page(page(all, 2))
         #expect(h.messages.first?.seq == 100)
-        // The view moves on: page 3 left it unchanged and is kept.
         let (d2, _) = detail(300) { "m\($0)" }
         h.view(d2)
         #expect(h.messages.first?.seq == 100)
         w = h.wanted()
         #expect(w.isEmpty)
-        // One changes outside the view: shown as it was, fetched again.
         let (d3, all3) = detail(300) { $0 == 120 ? "changed" : "m\($0)" }
         h.view(d3)
         #expect(h.messages.first { $0.seq == 120 }?.text == "m120")
@@ -337,7 +325,6 @@ extension RustConformance {
         #expect(w == [2])
         h.page(page(all3, 2))
         #expect(h.messages.first { $0.seq == 120 }?.text == "changed")
-        // The fetch from before the change answers late: it doesn't replace the current page.
         h.page(page(all, 2))
         #expect(h.messages.first { $0.seq == 120 }?.text == "changed")
         w = h.wanted()
@@ -366,7 +353,6 @@ extension RustConformance {
         #expect(t.children.count == 2)
         #expect(t.children.allSatisfy { $0.state == .done && $0.answer != nil })
         #expect(t.thread?.state == .idle)
-        // Under another thread's key it's a doubt.
         #expect(throws: ReadError.self) { try ServerView(key: .thread("other"), data: try fixture("side-live4/thread-\(id).json")) }
     }
 

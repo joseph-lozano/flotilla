@@ -119,7 +119,6 @@ impl Replica {
             return Applied::Same;
         };
         c.held = Some((rev, data.clone()));
-        // The whole view: if it doesn't read, asking again gets the same.
         match Self::show(view, data, c) {
             Err(why) => Applied::Unreadable(why),
             Ok(a) => a,
@@ -130,11 +129,9 @@ impl Replica {
         let Some(c) = self.views.get_mut(view) else {
             return Applied::Same;
         };
-        // Waiting for a snapshot: nothing to do.
         let Some((held, data)) = c.held.as_mut() else {
             return Applied::Same;
         };
-        // This one is already applied.
         if rev <= *held {
             return Applied::Same;
         }
@@ -149,8 +146,6 @@ impl Replica {
         }
         *held = rev;
         let data = data.clone();
-        // On data that read, a delta that leaves it not reading may be a mistake: asked for
-        // whole. On data that didn't read already, it's the same as the snapshot.
         let was = c.unreadable;
         match Self::show(view, data, c) {
             Err(why) if was => Applied::Unreadable(why),
@@ -237,30 +232,24 @@ mod tests {
         let cat = ViewKey::Catalog;
         r.subscribe(cat.clone());
         assert!(r.held()[0].rev.is_none());
-        // The first snapshot is handed on even if it's empty.
         assert_eq!(
             r.snap(&cat, 3, json!(null)),
             Applied::Changed(Box::new(View::Catalog(None)))
         );
-        // The same again isn't.
         assert_eq!(r.snap(&cat, 4, json!(null)), Applied::Same);
         assert_eq!(r.rev(&cat), Some(4));
-        // A stale or repeated delta is skipped; one from a revision not held is a doubt.
         assert_eq!(r.delta(&cat, 2, 4, &[]), Applied::Same);
         assert!(matches!(r.delta(&cat, 5, 6, &[]), Applied::Doubt(_)));
         assert_eq!(r.rev(&cat), None);
-        // While a snapshot is awaited, deltas wait too.
         assert_eq!(r.delta(&cat, 4, 7, &[]), Applied::Same);
         let catalog = Catalog { providers: vec![] };
         assert_eq!(
             r.snap(&cat, 8, serde_json::to_value(&catalog).unwrap()),
             Applied::Changed(Box::new(View::Catalog(Some(catalog))))
         );
-        // Another server run: nothing held counts.
         r.welcome("e2");
         assert_eq!(r.held()[0].rev, None);
         assert_eq!(r.data(&cat), None);
-        // Not subscribed: ignored.
         assert_eq!(r.snap(&ViewKey::Settings, 1, json!({})), Applied::Same);
     }
 
@@ -273,7 +262,6 @@ mod tests {
             r.snap(&t, 1, json!({"thread": "t1", "mentions": null})),
             Applied::Changed(_)
         ));
-        // A field that doesn't read as the view.
         assert!(matches!(
             r.delta(
                 &t,
@@ -307,7 +295,6 @@ mod tests {
             Taken::Unreadable(..)
         ));
         assert_eq!(r.rev(&t), Some(1));
-        // A delta on it that still doesn't read: the same.
         assert!(matches!(
             r.delta(
                 &t,
@@ -321,7 +308,6 @@ mod tests {
             Applied::Unreadable(_)
         ));
         assert_eq!(r.rev(&t), Some(2));
-        // One that makes it read: shown.
         assert!(matches!(
             r.delta(
                 &t,
@@ -371,7 +357,6 @@ mod tests {
         assert!(matches!(r.snap(&t, 1, first.clone()), Applied::Changed(_)));
         let shown = r.view(&t).cloned();
         assert!(shown.is_some());
-        // A delta that changes a field and then fails: none of it is held.
         let ops = [
             Op::Set {
                 field: "mentions".into(),
@@ -385,14 +370,10 @@ mod tests {
         assert!(matches!(r.delta(&t, 1, 2, &ops), Applied::Doubt(_)));
         assert_eq!((r.rev(&t), r.data(&t)), (None, None));
         assert_eq!(r.view(&t), shown.as_ref());
-        // Its snapshot, the same as was shown, isn't handed on again.
         assert_eq!(r.snap(&t, 3, first.clone()), Applied::Same);
         assert_eq!((r.rev(&t), r.data(&t)), (Some(3), Some(&first)));
-        // A gap, and data that doesn't read as the view: the same.
         assert!(matches!(r.delta(&t, 4, 5, &[]), Applied::Doubt(_)));
         assert_eq!((r.rev(&t), r.data(&t)), (None, None));
-        // A snapshot that doesn't read as the view: kept with its revision, and not asked for
-        // again (asking gets the same); what was shown stays.
         let odd = json!({"thread": "t2", "mentions": null});
         assert!(matches!(r.snap(&t, 6, odd.clone()), Applied::Unreadable(_)));
         assert_eq!((r.rev(&t), r.data(&t)), (Some(6), Some(&odd)));

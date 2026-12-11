@@ -278,14 +278,12 @@ mod tests {
             ..Default::default()
         };
         let s = summarize(&u, today, |ms| ms.div_euclid(DAY), None);
-        // The 31st day back is out.
         assert_eq!(
             (s.tokens.total(), s.requests, s.unpriced, s.days.len()),
             (5_600, 4, 5_000, 30)
         );
         let c = s.cost.unwrap();
         assert_eq!((c.total(), c.premium, s.fast), (7., Some(2.), 4.));
-        // A premium that isn't known anywhere isn't known in the whole.
         let mut unknown = u.clone();
         unknown.hours[2].cost.as_mut().unwrap().premium = None;
         assert_eq!(
@@ -324,7 +322,6 @@ mod tests {
             ),
             (today - 29, 1., 6., 500)
         );
-        // One model: its own days and totals.
         let one = summarize(
             &u,
             today,

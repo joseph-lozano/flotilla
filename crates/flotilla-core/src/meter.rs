@@ -203,7 +203,6 @@ fn newest_lines(path: &std::path::Path) -> Vec<String> {
         return Vec::new();
     };
     let mut lines: Vec<&str> = text[..end].split('\n').collect();
-    // Begun before what was read: not whole.
     if from > 0 && !lines.is_empty() {
         lines.remove(0);
     }
@@ -395,7 +394,6 @@ pub fn claude_limits(u: &Value, now_ms: i64) -> AccountLimits {
             Some("session" | "five_hour") => ("five_hour", "5-hour", 300),
             _ => continue,
         };
-        // The model it's for: its name, or as Anthropic gives it, `{model: {display_name}}`.
         let scope = l
             .get("scope")
             .and_then(|s| {
@@ -609,7 +607,6 @@ mod tests {
 
     #[test]
     fn reads_what_was_gathered() {
-        // Recorded on 2026-11-01 after a thread's second turn, asked for the window and limits.
         let ask = Ask {
             probe: true,
             limits: true,
@@ -617,7 +614,6 @@ mod tests {
         };
         let r = reading(&printed("claude"), &ask, NOW);
         let c = r.context.unwrap();
-        // The latest reply's input (2 + 1,252 written to the cache + 22,218 read from it) and output.
         assert_eq!(
             (c.used, c.window, c.account.as_deref(), c.model.as_deref()),
             (
@@ -658,7 +654,6 @@ mod tests {
                 )
             ]
         );
-        // A window already known isn't kept again.
         assert_eq!(
             reading(
                 &printed("claude"),
@@ -676,7 +671,6 @@ mod tests {
 
     #[test]
     fn reads_each_services_limits() {
-        // Claude's 5-hour and per-model weekly windows, and none twice.
         let u = serde_json::json!({
             "five_hour": {"utilization": 12.5, "resets_at": "2026-11-01T17:00:00.5+00:00"},
             "seven_day": {"utilization": 40.0, "resets_at": "2026-11-05T15:00:00+00:00"},
@@ -688,7 +682,6 @@ mod tests {
             ]
         });
         let l = claude_limits(&u, 1);
-        // (id, label, used, resets, scope)
         type Row<'a> = (&'a str, &'a str, u8, Option<&'a str>, Option<&'a str>);
         let ids: Vec<Row> = l
             .windows
@@ -793,10 +786,8 @@ mod tests {
             plan: None,
         };
         let next = t0 + 100 * hour;
-        // The window before: never this one's earlier reading.
         store_limits(&store, &l(90, t0, t0 + hour)).unwrap();
         store_limits(&store, &l(10, t0 + 2 * hour, next)).unwrap();
-        // Ten minutes on: not logged.
         store_limits(&store, &l(12, t0 + 2 * hour + 10 * min, next)).unwrap();
         store_limits(&store, &l(20, t0 + 3 * hour, next)).unwrap();
         assert_eq!(limits_log(&store, "claude").len(), 3);
@@ -820,7 +811,6 @@ mod tests {
             }),
             "the latest a day back"
         );
-        // A week on, what's past 8 days is let go.
         store_limits(&store, &l(60, t0 + 9 * 24 * hour, next)).unwrap();
         assert!(
             limits_log(&store, "claude")
@@ -898,9 +888,6 @@ mod tests {
         let server = Server::new("context");
         let asked = std::rc::Rc::default();
         let asking = recorded(std::rc::Rc::clone(&asked));
-        // Between turns, with the limits due: the session's last reply of its own (not its
-        // subagent's), the window from /context and the account's limits as Anthropic gives
-        // them.
         let ask = Ask {
             probe: true,
             limits: true,
@@ -908,7 +895,6 @@ mod tests {
         };
         let r = read(&server.session, &ask, &asking, NOW).unwrap();
         let c = r.context.unwrap();
-        // 2 in, 3,883 written to the cache, 6,329 read from it, 3 out.
         assert_eq!(
             (c.used, c.window, c.model.as_deref(), c.account.as_deref()),
             (
@@ -932,8 +918,6 @@ mod tests {
             *asked.borrow(),
             ["context claude-haiku-5-5".to_string(), "usage".into()]
         );
-        // During a turn: the window as known, nothing asked. A reply half written, and one
-        // Claude Code wrote itself, are passed over.
         server.append(r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-04T20:07:00.000Z","message":{"model":"<synthetic>","usage":{"input_tokens":1}}}"#);
         server.append("\n{\"type\":\"assistant\",\"message\":{\"usa");
         asked.borrow_mut().clear();
@@ -952,7 +936,6 @@ mod tests {
             (10_217, None, None)
         );
         assert!(asked.borrow().is_empty());
-        // Records of the thread's subagents come with it; what was spent when asked.
         let records = read_records(
             Some(&server.session),
             &Ask::default(),
@@ -982,7 +965,6 @@ mod tests {
 
     #[test]
     fn claude_code_is_never_run_by_tests() {
-        // Tests run the stand-in (`server_agents::claude::stand_in`), never Claude Code.
         let said = ask_context("claude-haiku-5-5", None).unwrap_or_default();
         assert!(said.contains("stand-in-session"), "{said}");
     }

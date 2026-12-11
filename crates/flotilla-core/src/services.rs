@@ -48,8 +48,6 @@ const RESERVED: &[&str] = &[
 const LOG_DIR: &str = "~/.cache/flotilla/logs";
 const STATE_FILE: &str = "~/.cache/flotilla/services.json";
 
-// ---- the file ----
-
 #[derive(Deserialize)]
 struct RawFile {
     services: Option<BTreeMap<String, RawService>>,
@@ -237,7 +235,6 @@ pub fn parse(file: &str, text: &str) -> std::result::Result<Spec, String> {
             {
                 return Err(at(&format!("unknown platform {p:?} (linux or darwin)")));
             }
-            // boat's VMs are Linux.
             if !platforms.iter().any(|p| p == "linux") {
                 continue;
             }
@@ -332,8 +329,6 @@ pub fn parse(file: &str, text: &str) -> std::result::Result<Spec, String> {
             needs,
         });
     }
-    // Every service may exclude Linux: then there's nothing to run here (Amp allows it).
-    // References: to a service there, with a preview; then a start order without cycles.
     for s in &checked {
         for n in &s.needs {
             match checked.iter().find(|o| &o.name == n) {
@@ -522,8 +517,6 @@ pub fn probe_command(checks: &[(String, u16, Option<String>)]) -> String {
     format!("bash -c {}", sh_quote(&script))
 }
 
-// ---- what's running ----
-
 fn key(thread_id: &str) -> String {
     format!("services:{thread_id}")
 }
@@ -594,7 +587,6 @@ fn kept_ports(store: &Store, thread_id: &str) -> BTreeMap<String, u16> {
 
 /// Fold one look at a service's command into `run`. True when it changed what's shown.
 fn absorb(run: &mut ServiceRun, st: &CommandStatus) -> bool {
-    // New output counts even once the kept tail is full (its length no longer changes).
     let got = !st.stdout.is_empty() || !st.stderr.is_empty();
     let before = run.state.clone();
     run.output.push_str(&st.stdout);
@@ -740,7 +732,6 @@ pub fn ensure(
         &serde_json::to_string(&ports).unwrap_or_default(),
     )?;
 
-    // Services the file no longer has: stop them.
     for old in prev
         .services
         .iter()
@@ -764,7 +755,6 @@ pub fn ensure(
                 port,
                 ..Default::default()
             });
-        // A port it moved off: whatever ran there is stopped below with the rest.
         if let Some(old) = prev
             .services
             .iter()
@@ -774,7 +764,6 @@ pub fn ensure(
             let _ = boat.stop_command(&sandbox, pid);
         }
         if s.has_preview() && run.preview.is_none() {
-            // Not fatal: the service runs without a preview. Public, if you made it so.
             run.preview = crate::public::host(boat, store, thread_id, &sandbox, port).ok();
         }
         if let Some(preview) = &run.preview {
@@ -961,7 +950,6 @@ pub fn check(boat: &BoatClient, store: &Store, thread_id: &str) -> Result<bool> 
     if changed {
         save(store, thread_id, Some(&s))?;
     }
-    // The agent reads services.json: tell it when one stopped (log lines alone don't need it).
     if states(&s) != before {
         write_state_file(boat, &sandbox, &s);
     }
@@ -1011,7 +999,6 @@ services:
     fn amp_files_parse_in_start_order() {
         let spec = parse(".amp/services.yaml", AMP).unwrap();
         let names: Vec<&str> = spec.services.iter().map(|s| s.name.as_str()).collect();
-        // worker is macOS-only; web needs api's URL, so api starts first.
         assert_eq!(names, ["api", "web"]);
         let web = &spec.services[1];
         assert_eq!(web.cwd.as_deref(), Some("apps/web"));
@@ -1125,7 +1112,6 @@ services:
                 ("worker".into(), 4102)
             ])
         );
-        // web keeps its port even when worker is gone and a new one arrives.
         let again = assign_ports(
             &[svc("api", Some(4100)), svc("new", None), svc("web", None)],
             &first,
@@ -1236,7 +1222,6 @@ services:
                 "https://example.com/?_token=theirs"
             ]
         );
-        // Public: no token at all.
         retoken(&mut run, "https://sub-4100.on.boat.dev");
         let urls: Vec<&str> = run.links.iter().map(|l| l.url.as_str()).collect();
         assert_eq!(
@@ -1247,7 +1232,6 @@ services:
                 "https://example.com/?_token=theirs"
             ]
         );
-        // Read back, the kept services take the newest private URL boat gave.
         let store = Store::open_in_memory().unwrap();
         let s = ThreadServices {
             sandbox: "bx_1".into(),
@@ -1272,7 +1256,6 @@ services:
                 .as_deref(),
             Some("https://sub-4100.on.boat.dev?_token=new")
         );
-        // Another VM's URL isn't this one's.
         store
             .kv_set(
                 "preview_url:t1:4100",

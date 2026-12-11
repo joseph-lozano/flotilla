@@ -81,7 +81,6 @@ public struct UsageCost: Sendable, Hashable {
         cacheWrite += o.cacheWrite
         output += o.output
         other += o.other
-        // Unknown in a part is unknown in the whole.
         premium = premium.flatMap { a in o.premium.map { a + $0 } }
         saved += o.saved
     }

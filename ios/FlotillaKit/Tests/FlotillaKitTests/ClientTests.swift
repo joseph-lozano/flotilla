@@ -174,16 +174,13 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         await s1.drop()
         let offline = await heard.first { if case .connection(.offline) = $0 { true } else { false } }
         #expect(offline != nil)
-        // It comes back by itself, after its backoff.
         let s2 = try #require(await server.next())
         let hello = try #require(await s2.next())
         #expect(hello["epoch"] == "e1")
         #expect(hello["got"] == 4)
         #expect(hello["subs"] == [["view": "sidebar", "rev": 5]])
-        // The server saw the first request, not the second.
         await s2.say(welcome(resumed: true, seen: 1))
         #expect(await s2.next() == ["t": "req", "id": 2, "m": "thread.unarchive", "p": "t1"])
-        // The note sent again is skipped; the next one isn't.
         await s2.say(["t": "note", "note": ["kind": "turn_finished", "data": "t1"], "n": 4])
         await s2.say(["t": "note", "note": ["kind": "turn_finished", "data": "t2"], "n": 5])
         let note = await heard.first { if case .note = $0 { true } else { false } }
@@ -202,7 +199,6 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         let e = await heard.first { if case .connection(.refused) = $0 { true } else { false } }
         guard case .connection(.refused(let why))? = e else { Issue.record("not refused"); return }
         #expect(why.contains("isn't paired"))
-        // No more tries, and a request fails at once rather than waiting for ever.
         server.refuse.withLock { $0 = nil }
         #expect(await server.next(within: .milliseconds(300)) == nil)
         guard case .failure(let e) = await c.request(.markViewed("t1")) else { Issue.record("answered"); return }
@@ -241,7 +237,6 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         _ = await s1.next()
         await s1.say(welcome(resumed: false))
         s1.failPing.withLock { $0 = true }
-        // It reconnects: the failed ping didn't count as hearing from the server.
         #expect(await server.next(within: .seconds(2)) != nil)
         await c.stop()
     }
@@ -273,19 +268,16 @@ func welcome(resumed: Bool, seen: Int64? = nil, epoch: String = "e1") -> JSON {
         await s1.say(welcome(resumed: false))
         await s1.say(["t": "synced"])
         #expect(await heard.first(isOnline) != nil)
-        // The server revokes the client on a connection it welcomed.
         await s1.say(["t": "error", "msg": "This client was removed"])
         let refused = await heard.first { if case .connection = $0 { true } else { false } }
         guard case .connection(.refused(let why))? = refused else { Issue.record("not refused: \(String(describing: refused))"); return }
         #expect(why == "This client was removed")
-        // It tries again; nothing about the connection is said until it's back (not offline).
         let s2 = try #require(await server.next())
         _ = await s2.next()
         await s2.say(welcome(resumed: true))
         await s2.say(["t": "synced"])
         let next = await heard.first { if case .connection = $0 { true } else { false } }
         guard case .connection(.online)? = next else { Issue.record("not online: \(String(describing: next))"); return }
-        // Welcomed again, the same error is said again.
         await s2.say(["t": "error", "msg": "This client was removed"])
         let again = await heard.first { if case .connection = $0 { true } else { false } }
         guard case .connection(.refused("This client was removed"))? = again else { Issue.record("not said again: \(String(describing: again))"); return }

@@ -236,7 +236,6 @@ impl Store {
     ) -> Result<Code> {
         let ttl = ttl.min(CODE_TTL_MAX).max(Duration::from_secs(1));
         let tx = self.write()?;
-        // Spent and lapsed codes are kept a day, for `--list`'s sake; then they go.
         let day = 24 * 60 * 60 * 1000;
         tx.execute(
             "DELETE FROM pairing_codes WHERE expires_ms < ?1",
@@ -255,7 +254,6 @@ impl Store {
         let expires_ms = now_ms + ttl.as_millis() as i64;
         for _ in 0..4 {
             let bytes = random::<CODE_LEN>()?;
-            // 256 is a multiple of 32, so each character is uniform.
             let code: String = bytes
                 .iter()
                 .map(|b| CODE_ALPHABET[(*b % 32) as usize] as char)
@@ -369,7 +367,6 @@ impl Store {
             .map_err(db)
             .map_err(PairError::Db)?;
         let Some((code_id, allowed)) = spent else {
-            // Say why, for whoever has the code (a guess gets "isn't right").
             let row: Option<(Option<i64>, Option<i64>, i64)> = tx
                 .query_row("SELECT consumed_ms, revoked_ms, expires_ms FROM pairing_codes WHERE code_hash=?1", [&hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()
@@ -600,13 +597,11 @@ mod tests {
             .client
         };
         let noted = |s: &Store, d: &str| s.kv_get(&format!("note:{d}")).unwrap();
-        // Settled first: a revoke after leaves it.
         let first = pair(&s);
         assert_eq!(noted(&s, &first).as_deref(), Some(NOW.to_string().as_str()));
         assert!(s.settle_noted("note:", &first).unwrap());
         assert!(!s.revoke_noted("note:", &first, None).unwrap());
         assert!(s.client_paired(&first).unwrap() && noted(&s, &first).is_none());
-        // Revoked first (not before its time): settling after gives no token.
         let second = pair(&s);
         assert!(
             !s.revoke_noted("note:", &second, Some(NOW - 1)).unwrap(),
@@ -615,7 +610,6 @@ mod tests {
         assert!(s.revoke_noted("note:", &second, Some(NOW)).unwrap());
         assert!(!s.settle_noted("note:", &second).unwrap());
         assert!(!s.client_paired(&second).unwrap() && noted(&s, &second).is_none());
-        // A pairing that fails notes nothing; one made without a note isn't revoked as noted.
         assert!(
             s.pair_client_noting(
                 "ABCD-EFGH-JKMN",
@@ -668,14 +662,12 @@ mod tests {
         ] {
             assert_eq!(normalize_code(bad), None, "{bad}");
         }
-        // Only the hash is kept.
         let stored: String = s
             .conn()
             .query_row("SELECT code_hash FROM pairing_codes", [], |r| r.get(0))
             .unwrap();
         assert_ne!(stored, c.code);
         assert_eq!(stored, sha256_hex(&c.code));
-        // Its Debug never shows it.
         assert!(!format!("{c:?}").contains(&c.code));
     }
 
@@ -708,7 +700,6 @@ mod tests {
             ),
             ("My MacBook", "macos", Some("100.64.0.2"))
         );
-        // The token's hash, never the token.
         let stored: String = s
             .conn()
             .query_row("SELECT token_hash FROM clients", [], |r| r.get(0))
@@ -726,7 +717,6 @@ mod tests {
             Err(PairError::Expired)
         );
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
-        // Both are unused: the first expired (`pair --list` says so), the second hasn't.
         let unused = s.unused_codes().unwrap();
         assert_eq!(
             unused
@@ -741,7 +731,6 @@ mod tests {
             s.pair_client(&c.code, "x", "macos", None, NOW + 1),
             Err(PairError::Revoked)
         );
-        // Revoked by the code itself.
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         assert!(s.revoke_code(&display_code(&c.code), NOW).unwrap());
         assert_eq!(
@@ -757,7 +746,6 @@ mod tests {
             Err(PairError::Wrong)
         );
         assert!(PairError::Wrong.guessing() && !PairError::Used.guessing());
-        // A bad name fails before the code is looked at, and doesn't spend it.
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         assert!(matches!(
             s.pair_client(&c.code, " \n ", "macos", None, NOW),
@@ -778,7 +766,6 @@ mod tests {
             s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         }
         assert!(s.mint_code(CODE_TTL, "cli", NOW).is_err());
-        // Spent ones don't count, and a day after expiring they're gone.
         let later = NOW + CODE_TTL_MAX.as_millis() as i64 + 1;
         assert!(s.mint_code(CODE_TTL, "cli", later).is_ok());
         let n: i64 = s
@@ -800,7 +787,6 @@ mod tests {
             (d.id.as_str(), d.last_seen_ms, d.last_ip.as_deref()),
             (p.client.as_str(), NOW + 5, Some("127.0.0.1"))
         );
-        // One character off, the right id with another secret, nonsense: all unknown.
         let mut wrong = p.token.clone();
         let last = wrong.pop().unwrap();
         wrong.push(if last == 'A' { 'B' } else { 'A' });
@@ -850,13 +836,11 @@ mod tests {
         assert_eq!(name(&s).as_deref(), Some("Workphone"));
         assert!(s.rename_client(&p.client, &"x".repeat(100)).unwrap());
         assert_eq!(name(&s).map(|n| n.chars().count()), Some(NAME_MAX));
-        // Nothing but spaces: refused, and the name stays.
         assert!(
             matches!(s.rename_client(&p.client, " \t "), Err(Error::Invalid(e)) if e.contains("name"))
         );
         assert_eq!(name(&s).map(|n| n.chars().count()), Some(NAME_MAX));
         assert!(!s.rename_client("0123456789abcdef", "Other").unwrap());
-        // The token still works.
         assert!(s.authenticate(&p.token, None, NOW).is_ok());
     }
 
@@ -866,7 +850,6 @@ mod tests {
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         let p = s.pair_client(&c.code, "Phone", "ios", None, NOW).unwrap();
         let day = 24 * 3600 * 1000;
-        // Seen at day 80: good until day 170.
         assert!(s.authenticate(&p.token, None, NOW + 80 * day).is_ok());
         assert!(s.authenticate(&p.token, None, NOW + 169 * day).is_ok());
         s.touch_client(&p.client, NOW + 200 * day).unwrap();
@@ -875,7 +858,6 @@ mod tests {
             Err(AuthError::Lapsed)
         );
         assert!(!s.client_paired(&p.client).unwrap());
-        // `clients` forgets lapsed ones too.
         let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
         s.pair_client(&c.code, "Old", "linux", None, NOW).unwrap();
         assert!(s.clients(NOW + 91 * day).unwrap().is_empty());
@@ -895,10 +877,8 @@ mod tests {
         };
         assert_eq!(pair(Scope::Full, Scope::Full), Scope::Full);
         assert_eq!(pair(Scope::Full, Scope::Assistant), Scope::Assistant);
-        // An assistant's code pairs an assistant, whatever the client asks for.
         assert_eq!(pair(Scope::Assistant, Scope::Full), Scope::Assistant);
         assert_eq!(pair(Scope::Assistant, Scope::Assistant), Scope::Assistant);
-        // `pair --list` says which codes are an assistant's.
         let c = s
             .mint_code_as(CODE_TTL, "cli", Scope::Assistant, NOW)
             .unwrap();
@@ -954,8 +934,6 @@ mod tests {
                     .token,
             )
         };
-        // A revoke from outside the server, under way as the rebuild starts: the rebuild
-        // waits for it, so it carries the clients as they are after it.
         let (a, _) = {
             let s = Store::open(&db).unwrap();
             let c = s.mint_code(CODE_TTL, "cli", NOW).unwrap();
@@ -984,7 +962,6 @@ mod tests {
             s.authenticate(&token, None, NOW + 1).unwrap().scope,
             Scope::Full
         );
-        // An agent stays one: a rebuild can't widen what it may do.
         assert_eq!(
             s.authenticate(&agent, None, NOW + 1).unwrap().scope,
             Scope::Assistant

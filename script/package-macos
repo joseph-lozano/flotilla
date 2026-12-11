@@ -1,22 +1,4 @@
 #!/bin/zsh
-# The Mac downloads.
-#
-#   script/package-macos dmg [image.dmg]
-#     target/release/Flotilla.app (script/bundle-macos) in a disk image, beside a link to
-#     /Applications. The image is target/release/Flotilla.dmg, or the path given.
-#   script/package-macos cli [archive.tar.gz]
-#     Builds the flotilla command for Apple silicon and Intel as one binary, and packs it with
-#     the licence in target/release/flotilla-cli-macos-universal.tar.gz, or the path given.
-#     It isn't in the app.
-#
-# Both are signed with a Developer ID (with the hardened runtime and a timestamp) and notarized
-# only when these are set; otherwise they're signed ad hoc.
-#   MACOS_SIGN_IDENTITY    a "Developer ID Application" identity codesign can find (its name
-#                          or SHA-1)
-#   MACOS_SIGN_KEYCHAIN    optional: the keychain that holds it
-#   ASC_KEY_PATH           an App Store Connect API key (.p8), its id and its issuer id, for
-#   ASC_KEY_ID             notarytool; needs MACOS_SIGN_IDENTITY too
-#   ASC_ISSUER_ID
 set -euo pipefail
 root=${0:A:h:h}
 what=${1:-}
@@ -36,7 +18,6 @@ sign=(codesign --force --timestamp --sign $identity)
 tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 
-# Send a .dmg or .zip to Apple's notary service, and wait for its verdict.
 notarize() {
   local file=$1 id notary_status
   xcrun notarytool submit $file --key $ASC_KEY_PATH --key-id $ASC_KEY_ID --issuer $ASC_ISSUER_ID \
@@ -68,14 +49,12 @@ if [[ $what == dmg ]]; then
   ditto $app $stage/Flotilla.app
   ln -s /Applications $stage/Applications
   if [[ -n $identity ]]; then
-    # The hardened runtime, which notarizing requires. The app needs no exceptions to it.
     $sign --options runtime $stage/Flotilla.app
     codesign --verify --strict --verbose=2 $stage/Flotilla.app
   fi
 
   mkdir -p ${out:h}
   rm -f $out
-  # hdiutil now and then fails with "Resource busy" on a busy machine (CI's often): try again.
   for attempt in 1 2 3 4 5; do
     hdiutil create -quiet -volname Flotilla -srcfolder $stage -fs HFS+ -format UDZO -ov $out && break
     (( attempt < 5 )) || exit 1
@@ -106,14 +85,12 @@ else
     codesign --force --sign - --identifier com.useflotilla.flotilla.cli $bin
   fi
   codesign --verify --strict --verbose=2 $bin
-  # A bare binary can't carry a stapled ticket: Gatekeeper looks it up online.
   if (( notarize )); then
     ditto -c -k --keepParent $bin $tmp/flotilla.zip
     notarize $tmp/flotilla.zip
   fi
   cp $root/LICENSE $tmp/$name/
   mkdir -p ${out:h}
-  # No AppleDouble files or extended attributes, and root as the owner.
   COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -C $tmp -czf $out $name
 fi
 

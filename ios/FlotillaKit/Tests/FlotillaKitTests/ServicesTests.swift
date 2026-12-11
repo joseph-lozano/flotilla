@@ -20,7 +20,6 @@ import Testing
         #expect(Up.req(id: 8, .restartService("t1", name: "web")).json.text == #"{"id":8,"m":"services","p":{"restart":{"name":"web","thread":"t1"}},"t":"req"}"#)
         #expect(Up.req(id: 9, .stopService("t1", name: "web")).json.text == #"{"id":9,"m":"services","p":{"stop":{"name":"web","thread":"t1"}},"t":"req"}"#)
         #expect(Up.req(id: 10, .ensureServices("t1")).json.text == #"{"id":10,"m":"services","p":{"ensure":"t1"},"t":"req"}"#)
-        // Preview's answer.
         #expect(Reply(json: ["url": "https://3000-bx1.example.com/?_token=t"]) == .url("https://3000-bx1.example.com/?_token=t"))
     }
 
@@ -33,10 +32,8 @@ import Testing
         #expect(web.port == 4100 && web.state == "ready" && web.preview == "https://4100-bx1.example.com/?_token=t")
         #expect(web.links == [ServiceLink(title: "web", url: "https://4100-bx1.example.com/?_token=t"), ServiceLink(title: "Admin", url: "https://4100-bx1.example.com/admin?_token=t")])
         #expect(s.services[2].exitCode == 1)
-        // None, null, or a server from before services.
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t1", "services": null}"#)).services == nil)
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t1"}"#)).services == nil)
-        // A view whose services change isn't the same view.
         #expect(try ThreadDetail(json: JSON(parsing: #"{"id": "t1"}"#)) != d)
     }
 
@@ -44,7 +41,6 @@ import Testing
         let s = try ThreadServices(json: JSON(parsing: #"{"services": [{"name": "web", "links": [{"url": "https://a.example.com/"}, {"title": "no url"}], "newer": 1}]}"#))
         #expect(s.sandbox == "" && s.services[0].port == 0 && s.services[0].state == "" && s.services[0].output == "")
         #expect(s.services[0].links == [ServiceLink(title: "", url: "https://a.example.com/")], "a link without a URL is left out")
-        // A service without a name has nothing to act on: left out.
         #expect(try ThreadServices(json: JSON(parsing: #"{"services": [{"port": 1}, {"name": "web"}]}"#)).services.map(\.name) == ["web"])
         #expect(throws: ReadError.self) { try ThreadServices(json: JSON(parsing: #"{"services": {}}"#)) }
         #expect(throws: ReadError.self) { try ThreadServices(json: JSON(parsing: #"{"services": ["web"]}"#)) }
@@ -62,7 +58,6 @@ import Testing
         #expect(ThreadServices.current(s, thread: try thread(state: "idle", sandbox: "bx_2")) == nil, "a fork's or a rebuild's new VM runs none of them")
         #expect(ThreadServices.current(nil, thread: try thread(state: "idle")) == nil)
         #expect(ThreadServices.current(s, thread: nil) == nil)
-        // Nothing to show, unless the file has a problem.
         let none = ThreadServices(sandbox: "bx_1", services: [])
         #expect(ThreadServices.current(none, thread: try thread(state: "idle")) == nil)
         let broken = ThreadServices(sandbox: "bx_1", error: ".agents/services.yml: service web: no command", services: [])

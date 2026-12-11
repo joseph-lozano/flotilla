@@ -91,8 +91,6 @@ pub fn plan(
     working: bool,
 ) -> Plan {
     let children: &[Child] = lineage.map(|l| l.subagents.as_slice()).unwrap_or(&[]);
-    // A Claude Code or OpenCode subagent hangs off the call that started it; one whose call
-    // isn't here yet is skipped.
     let card_of: HashMap<&str, usize> = messages
         .iter()
         .enumerate()
@@ -113,9 +111,6 @@ pub fn plan(
         .filter(|(c, _)| shown[*c])
         .flat_map(|(c, child)| child.calls.iter().map(move |id| (id.as_str(), c)))
         .collect();
-    // Turns: each message's (counting prompts), and each subagent's: that of the call it hangs
-    // off, or of its first call, or the last prompt sent before it started. Its words are only
-    // looked for there, so a line it shares with an earlier reply stays with that reply.
     let turn_of: Vec<usize> = messages
         .iter()
         .scan(0, |n, m| {
@@ -155,7 +150,6 @@ pub fn plan(
         })
         .collect();
 
-    // Each message's subagent, exactly; and replies with a subagent's words taken out.
     let mut child_of: Vec<Option<usize>> = vec![None; messages.len()];
     let mut texts: HashMap<usize, String> = HashMap::new();
     for (i, m) in messages.iter().enumerate() {
@@ -224,11 +218,8 @@ pub fn plan(
             .and_then(|p| card_of.get(p))
             .copied();
         match host.and_then(|card| subagent::from_message(&messages[card]).map(|s| (card, s))) {
-            // Claude Code: the Agent call says most of it.
             Some((card, s)) => {
                 exact_cards.insert(card);
-                // In the background its call returns at once ("launched"): the records say
-                // when it's done, and its own last words are its report.
                 let background = s.background || child.background;
                 let running = if background {
                     child.running && working
@@ -260,7 +251,6 @@ pub fn plan(
                     recorded: false,
                 });
             }
-            // Codex (no call to hang off) and OpenCode (a task call that says little): the records.
             None => {
                 let running = child.running && working;
                 let sub = SubCard {
@@ -298,14 +288,12 @@ pub fn plan(
             }
         }
     }
-    // The rest inferred, from what the records don't claim.
     for (card, s, span, shared, group) in inferred(messages) {
         if exact_cards.contains(&card) {
             continue;
         }
         let own: Vec<usize> = span.filter(|&i| child_of[i].is_none()).collect();
         let running = messages[card].pending;
-        // Done, it says how many calls it made; running alone, they're the ones under it.
         let calls = match s.tool_uses {
             Some(n) if !running => Some(n),
             _ if shared => None,
@@ -326,16 +314,12 @@ pub fn plan(
         });
     }
 
-    // Lay out: each card, then its own messages; a Codex card goes where its first message was
-    // (or where it started, with none yet).
     let mut owner_card: HashMap<usize, usize> = HashMap::new();
     for (k, card) in cards.iter().enumerate() {
         for &i in &card.own {
             owner_card.entry(i).or_insert(k);
         }
     }
-    // When a subagent started: its card goes before what came after that in its turn (or at
-    // the turn's end).
     let from_start = |started: Option<i64>, turn: usize| {
         let start = started.unwrap_or(i64::MAX);
         let end = turn_of
@@ -355,9 +339,6 @@ pub fn plan(
     let mut moved: HashSet<usize> = HashSet::new();
     for (k, card) in cards.iter().enumerate() {
         match card.source {
-            // OpenCode's events are stamped by when their message began, so the agent's reply
-            // can come before the task call it waited for: the card goes before the texts the
-            // records say came after it (or, failing that, by when the subagent started).
             Source::Message(i) if card.moved => {
                 let c = children.iter().position(|ch| {
                     ch.parent_call.is_some() && ch.parent_call == messages[i].tool_id
@@ -424,7 +405,6 @@ pub fn plan(
         for &k in before.get(&i).into_iter().flatten() {
             let c = match cards[k].source {
                 Source::Child(c) => c,
-                // A moved call: itself, with its state from the records.
                 Source::Message(host) => {
                     let mut msg = messages[host].clone();
                     msg.pending = cards[k].running;
@@ -490,7 +470,6 @@ pub fn plan(
         }
     }
 
-    // The running subagents' calls, each group once (inferred groups share theirs).
     let running_groups: HashSet<usize> = cards
         .iter()
         .filter(|c| c.running)
@@ -500,7 +479,6 @@ pub fn plan(
     let mut newest: Option<(usize, String, String)> = None;
     let mut recorded_latest = None;
     for card in cards.iter().filter(|c| running_groups.contains(&c.group)) {
-        // The records count calls boat doesn't show (OpenCode's); inferred groups share theirs.
         total += if card.recorded {
             card.sub.calls.unwrap_or(0)
         } else {
@@ -717,7 +695,6 @@ mod tests {
     #[test]
     fn a_subagents_calls_are_the_ones_it_made() {
         let tool = |e: &str| msg("tool", e);
-        // Done after 2 calls: those two (and the text between), not the agent's own call after.
         let done = [
             msg("prompt", "p"),
             agent("e1", Some(2), false),
@@ -728,7 +705,6 @@ mod tests {
             msg("text", "e6"),
         ];
         assert_eq!(spans(&done), [(1, 2..5)]);
-        // Running: everything after it in the turn (the agent waits), not the next turn.
         let running = [
             msg("prompt", "p"),
             agent("e1", None, false),
@@ -738,7 +714,6 @@ mod tests {
             tool("e4"),
         ];
         assert_eq!(spans(&running), [(1, 2..4)]);
-        // In the background: none (the agent carried on).
         let background = [
             msg("prompt", "p"),
             agent("e1", Some(2), true),
@@ -746,7 +721,6 @@ mod tests {
             tool("e3"),
         ];
         assert_eq!(spans(&background), [(1, 2..2)]);
-        // Two at once: their calls together, under the last.
         let pair = [
             msg("prompt", "p"),
             agent("e1", Some(1), false),
@@ -757,7 +731,6 @@ mod tests {
             tool("e5"),
         ];
         assert_eq!(spans(&pair), [(1, 3..3), (2, 3..6)]);
-        // The agent's own call beside it stays its own; the subagent's start after that event.
         let beside = [
             msg("prompt", "p"),
             agent("e1", Some(1), false),
@@ -766,7 +739,6 @@ mod tests {
             tool("e3"),
         ];
         assert_eq!(spans(&beside), [(1, 3..4)]);
-        // Running, with a call between two started together: both are cards, the call isn't theirs.
         let between = [
             msg("prompt", "p"),
             agent("e1", None, false),
@@ -775,7 +747,6 @@ mod tests {
             tool("e2"),
         ];
         assert_eq!(spans(&between), [(1, 4..4), (3, 4..5)]);
-        // One waited for and one in the background: the calls go under the one waited for.
         let mixed = [
             msg("prompt", "p"),
             agent("e1", Some(1), false),
@@ -784,8 +755,6 @@ mod tests {
             tool("e3"),
         ];
         assert_eq!(spans(&mixed), [(1, 3..4), (2, 3..3)]);
-        // Three started together, the one keeping their calls done first: the group's calls
-        // still count while the others run.
         let mut trio = vec![
             msg("prompt", "p"),
             agent("e1", None, false),
@@ -801,7 +770,6 @@ mod tests {
             .collect();
         assert_eq!(groups, [3, 3, 3]);
         assert_eq!(spans(&trio), [(1, 4..4), (2, 4..4), (3, 4..6)]);
-        // Cut short (the turn was stopped): the rest of the turn.
         let mut stopped = agent("e1", None, false);
         stopped.pending = false;
         stopped.status = Some("interrupted".into());
@@ -813,7 +781,6 @@ mod tests {
 
     #[test]
     fn claude_code_subagents_get_their_own_calls_exactly() {
-        // Two started together; their calls interleave, and the agent made one of its own.
         let mut a = agent("e1", Some(1), false);
         a.tool_id = Some("toolu_a".into());
         let mut b = agent("e1", Some(1), false);
@@ -860,8 +827,6 @@ mod tests {
 
     #[test]
     fn codex_subagents_get_a_card_and_their_words_back() {
-        // boat shows the child's call and answer as the thread's, then merges the answer into
-        // the reply.
         let messages = [
             msg("prompt", "p"),
             text("e1", "uname: Linux"),
@@ -907,14 +872,12 @@ mod tests {
             p.items[4].msg.text.as_deref(),
             Some("The machine runs Linux.")
         );
-        // Only whole lines: the agent's own sentence that happens to contain the words stays.
         assert_eq!(
             whole_lines("uname: Linux\nThe end.", "uname: Linux"),
             Some(0)
         );
         assert_eq!(whole_lines("I ran it. Done.\nDone.", "Done."), Some(16));
         assert_eq!(whole_lines("I ran it. Done.", "Done."), None);
-        // A record read while the turn ran says it's running; once the turn's over, it isn't.
         let mut running = lineage.clone();
         running.subagents[0].running = true;
         assert!(
@@ -931,12 +894,10 @@ mod tests {
 
     #[test]
     fn opencode_subagents_take_the_place_of_their_task_call() {
-        // boat shows a task call with a placeholder input that never ends, and none of its calls.
         let mut task = tool("e1", "call_task");
         task.tool_name = Some("task".into());
         task.status = Some("unfinished".into());
         task.timestamp = Some(30);
-        // boat stamps the reply by when its message began, before the subagent even started.
         let mut reply = text("e2", "Linux, 29% used.");
         reply.timestamp = Some(5);
         let messages = [msg("prompt", "p"), reply, task];
@@ -980,7 +941,6 @@ mod tests {
 
     #[test]
     fn a_subagents_words_are_only_looked_for_in_its_turn() {
-        // The agent said "Done." in the first turn; a Codex subagent says it in the second.
         let mut p1 = msg("prompt", "p1");
         p1.timestamp = Some(1);
         let mut p2 = msg("prompt", "p2");
@@ -1024,7 +984,6 @@ mod tests {
 
     #[test]
     fn a_subagent_without_calls_yet_is_placed_by_its_start_time() {
-        // The second prompt went at 2.1 s; a Codex subagent started at 2.5 s, before any call.
         let mut p1 = msg("prompt", "p1");
         p1.timestamp = Some(1000);
         let mut p2 = msg("prompt", "p2");
@@ -1064,7 +1023,6 @@ mod tests {
 
     #[test]
     fn a_background_subagent_runs_until_the_records_say_its_done() {
-        // Its call returned at once with "launched"; the subagent is still going.
         let mut launch = agent("e1", Some(0), true);
         launch.tool_id = Some("toolu_bg".into());
         launch.tool_result_json = Some(serde_json::json!({"type": "generic_tool", "output": "Async agent launched successfully."}).to_string());
@@ -1110,7 +1068,6 @@ mod tests {
 
     #[test]
     fn the_folded_line_counts_calls_boat_doesnt_show() {
-        // Two OpenCode subagents running: their calls are only in the records.
         let task = |e: &str, id: &str| Message {
             tool_name: Some("task".into()),
             ..tool(e, id)

@@ -1,5 +1,3 @@
-# A stand-in for boat's API that waits, then refuses every request with a 401, so a recording
-# can show what Flotilla does while boat is thinking and after it says no.
 import json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

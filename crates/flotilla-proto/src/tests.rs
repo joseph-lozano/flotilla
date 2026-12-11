@@ -399,7 +399,6 @@ fn an_assistant_may_send_only_its_few_requests() {
             | Request::Preview { .. }
             | Request::Search { .. } => true,
             Request::RevokeClient(d) => d == me,
-            // The samples carry files.
             _ => false,
         };
         let why = r.assistant_refusal(Some(me));
@@ -445,7 +444,6 @@ fn an_assistant_may_send_only_its_few_requests() {
         .assistant_refusal(Some(me)),
         None
     );
-    // Signing out another client, or this machine (no client) signing out anyone.
     assert!(
         Request::RevokeClient(s("fedcba9876543210"))
             .assistant_refusal(Some(me))
@@ -524,7 +522,6 @@ fn schedules() -> Vec<crate::Schedule> {
         When::Once {
             at_ms: 1_800_000_000_000,
         },
-        // As made before runs had to be a day apart: still read.
         When::Hours {
             every: 3,
             from_ms: 1_800_000_000_000,
@@ -1420,7 +1417,6 @@ fn every_wire_message_round_trips() {
         token: crate::Secret(s("fct_0123456789abcdef_x")),
         server: server.clone(),
     });
-    // The shapes the plan sketches.
     let hello = serde_json::to_value(Up::Hello(Hello {
         proto: 1,
         app: s("a"),
@@ -1466,7 +1462,6 @@ fn every_view_survives_snapshots_and_deltas() {
     use crate::delta::{apply, diff};
     use crate::wire::{Down, Op};
     let mut all = sample_views();
-    // A thread a turn later: a message changed, one more, a field set, its children gone.
     let mut later = detail();
     later.messages[0].text = Some(s("Changed"));
     later.messages.push(Message {
@@ -1478,7 +1473,6 @@ fn every_view_survives_snapshots_and_deltas() {
     later.start_error = Some(s("boom"));
     later.children.clear();
     all.push(View::Thread(Box::new(later)));
-    // A sidebar with its rows moved and one gone.
     if let View::Sidebar(mut sb) = sample_views().remove(0) {
         let mut other = summary();
         other.thread.id = s("t9");
@@ -1538,7 +1532,6 @@ fn the_envelope_reads_as_the_plan_sketches_it() {
         .unwrap(),
         json!({"t": "req", "id": 1, "m": "sync.now"})
     );
-    // As the phone writes it (FlotillaKit's `Request.renameClient`).
     let rename = ClientMsg::Req {
         id: 2,
         req: Request::RenameClient {
@@ -1569,7 +1562,6 @@ fn the_envelope_reads_as_the_plan_sketches_it() {
     })
     .unwrap();
     assert_eq!(snap, json!({"t": "snap", "view": "catalog", "data": null}));
-    // Unknown fields from a newer peer are ignored.
     let newer = json!({"t": "req", "id": 2, "m": "thread.stop", "p": "t1", "trace": "x"});
     assert_eq!(
         serde_json::from_value::<ClientMsg>(newer).unwrap(),
@@ -1585,7 +1577,6 @@ fn a_secret_never_shows_in_debug_output() {
     let req = Request::SetBoatKey(Secret(s("boat_very_secret")));
     assert!(!format!("{req:?}").contains("very_secret"));
     assert!(!format!("{:?}", ClientMsg::Req { id: 1, req }).contains("very_secret"));
-    // A pairing code, and a client's token on its way out of pairing.
     let code = Reply::Code(crate::PairingCode {
         code: s("ABCDEFGHJKMN"),
         expires_ms: 1,
@@ -1627,7 +1618,6 @@ fn a_view_knows_its_key() {
 
 #[test]
 fn push_requests_on_the_wire() {
-    // What the iPhone app writes.
     let req = Request::RegisterPush(PushToken {
         token: Secret(s("00ff")),
         env: s("sandbox"),
@@ -1638,8 +1628,6 @@ fn push_requests_on_the_wire() {
         serde_json::to_value(crate::wire::Up::Req { id: 3, req }).unwrap(),
         json!({"t": "req", "id": 3, "m": "push.register", "p": {"token": "00ff", "env": "sandbox", "topic": "com.useflotilla.flotilla"}})
     );
-    // With the relay the phone registered with (FlotillaKit's `push register and unregister`);
-    // an older app's, without, reads as before.
     let relay = crate::PushRelay {
         url: s("https://push.useflotilla.com"),
         handle: s("giLjuhbbFalUBROEtNqwBg"),
@@ -1658,7 +1646,6 @@ fn push_requests_on_the_wire() {
         wire
     );
     assert!(!format!("{relay:?}").contains("c2VjcmV0") && !format!("{relay:?}").contains("a2V5"));
-    // Its answer: the relay the server sends through, or none (FlotillaKit reads both).
     let answer = |mode: crate::PushMode| {
         serde_json::to_value(Ok::<Reply, String>(Reply::Push(mode))).unwrap()
     };
@@ -1680,7 +1667,6 @@ fn push_requests_on_the_wire() {
         .unwrap(),
         json!({"t": "req", "id": 4, "m": "push.unregister"})
     );
-    // The token never shows in a log.
     let t = PushToken {
         token: Secret(s("00ff")),
         env: s("sandbox"),
@@ -1692,7 +1678,6 @@ fn push_requests_on_the_wire() {
 
 #[test]
 fn phone_preview_and_services_on_the_wire() {
-    // What the iPhone app writes (FlotillaKit's `ServicesTests`).
     let up = |id, req| serde_json::to_value(crate::wire::Up::Req { id, req }).unwrap();
     assert_eq!(
         up(
@@ -1724,7 +1709,6 @@ fn phone_preview_and_services_on_the_wire() {
         up(10, Request::Services(ServiceCmd::Ensure(s("t1")))),
         json!({"t": "req", "id": 10, "m": "services", "p": {"ensure": "t1"}})
     );
-    // Make public… and Make private (FlotillaKit's `PublicLinksTests`).
     for (i, (for_, word)) in crate::PublicFor::ALL
         .into_iter()
         .zip(["hour", "day", "week", "until_stopped"])
@@ -1757,7 +1741,6 @@ fn phone_preview_and_services_on_the_wire() {
         serde_json::to_value(Reply::Url(s("https://3000-bx1.example.com/?_token=t"))).unwrap(),
         json!({"url": "https://3000-bx1.example.com/?_token=t"})
     );
-    // A thread view's services, as the phone reads them (`ServicesTests.wire`).
     let preview = |port: u16| Some(format!("https://{port}-bx1.example.com/?_token=t"));
     let services = ThreadServices {
         sandbox: s("bx_1"),
@@ -1810,7 +1793,6 @@ fn phone_preview_and_services_on_the_wire() {
         serde_json::to_value(&services).unwrap(),
         serde_json::from_str::<serde_json::Value>(phone).unwrap()
     );
-    // A thread view's public links, as the phone reads them (`PublicLinksTests.wire`).
     let public = vec![
         crate::PublicLink {
             port: 3000,
@@ -1830,14 +1812,12 @@ fn phone_preview_and_services_on_the_wire() {
         serde_json::to_value(&public).unwrap(),
         serde_json::from_str::<serde_json::Value>(phone).unwrap()
     );
-    // A server from before public links sends none.
     let old: ThreadDetail = serde_json::from_value(json!({"id": "t1", "thread": null, "messages": [], "sent": [], "start_error": null, "stages": null, "project": null, "resume": null, "archive": null, "setup_failure": null, "services": null, "lineage": null, "parent": null, "children": []})).unwrap();
     assert!(old.public.is_empty());
 }
 
 #[test]
 fn usage_from_a_server_before_the_full_usage() {
-    // What a server before extra starts and read times sent: still read, the new fields empty.
     let old = json!({"vms": [3, 100], "minute": [0, 12], "hour": [7, 60], "day": [120, 200], "vm_hours": [549, 556], "renews": "2026-11-30T01:01:38.000Z", "blocked": null});
     let u: Usage = serde_json::from_value(old).unwrap();
     assert_eq!(

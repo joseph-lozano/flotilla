@@ -111,7 +111,6 @@ impl Gh {
     }
 
     fn check_uncached(&self) -> GhStatus {
-        // A token in the environment is what's used: gh, if there is one, doesn't matter.
         if let Some((token, var)) = env_token() {
             return match token_user(&token) {
                 Ok(u) => GhStatus::SignedIn {
@@ -141,7 +140,6 @@ impl Gh {
         if !version_at_least(&version, MIN_GH) {
             return GhStatus::TooOld { version };
         }
-        // Exits non-zero when not signed in; the JSON is still printed.
         let out = match run_any(
             &gh,
             &["auth", "status", "--json", "hosts", "--hostname", HOST],
@@ -334,7 +332,6 @@ fn login_shell_lookup() -> Option<PathBuf> {
     if !out.0 {
         return None;
     }
-    // Shell start-up can print other lines; the answer is the last absolute path.
     out.1
         .lines()
         .rev()
@@ -503,7 +500,6 @@ impl GitHub {
                 .filter_map(|e| e["message"].as_str())
                 .collect::<Vec<_>>()
                 .join("; ");
-            // GraphQL's own rate limit comes back as 200 with an error.
             if errors
                 .iter()
                 .any(|e| e["type"].as_str() == Some("RATE_LIMITED"))
@@ -600,7 +596,6 @@ impl GitHub {
                 .to_string();
             match status.as_u16() {
                 401 if !retried => {
-                    // gh may have refreshed its token since; ask again once.
                     self.gh.forget_token();
                     retried = true;
                     continue;
@@ -633,8 +628,6 @@ impl GitHub {
             }
         }
     }
-
-    // ---- repos ----
 
     /// The repos gh's account can see, most recently pushed first (up to 1,000).
     pub fn viewer_repos(&self) -> GitHubResult<Vec<RepoInfo>> {
@@ -683,8 +676,6 @@ impl GitHub {
                     owner: owner.to_string(),
                     name: name.to_string(),
                     private: n["isPrivate"].as_bool().unwrap_or(false),
-                    // Not asked for: `defaultBranchRef` takes GitHub ~4 s more a page of 100
-                    // (5.5 s, not 1.4). The repo picked is asked for its own.
                     default_branch: String::new(),
                     pushed_at: n["pushedAt"].as_str().map(str::to_string),
                     description: n["description"].as_str().map(str::to_string),
@@ -1269,7 +1260,6 @@ pub fn suggest_scripts(root: &[String], package_json: Option<&str>) -> Vec<Setup
             out.push(SetupScript::every("bun run build"));
         }
     } else if has("package.json") {
-        // Not `npm ci`: it deletes node_modules every time, and setup runs at every thread start.
         out.push(SetupScript::every("npm install"));
         if script("build") {
             out.push(SetupScript::every("npm run build"));
@@ -1317,12 +1307,9 @@ mod tests {
             pr("CLOSED", ago(90)),
             pr("MERGED", ago(1)),
         );
-        // No PR yet, or never read: look.
         assert!(pr_due(None, read(1), false, now));
         assert!(pr_due(Some(&quiet), None, false, now));
-        // Open and busy: every sweep.
         assert!(pr_due(Some(&busy), read(1), false, now));
-        // Quiet: every 5 min, a sweep that comes a moment early included.
         assert!(!pr_due(Some(&quiet), read(1), false, now));
         assert!(pr_due(
             Some(&quiet),
@@ -1330,11 +1317,9 @@ mod tests {
             false,
             now
         ));
-        // Closed: every 15 min. Merged: never, even when it's the open thread.
         assert!(!pr_due(Some(&closed), read(5), false, now));
         assert!(pr_due(Some(&closed), read(15), false, now));
         assert!(!pr_due(Some(&merged), None, true, now));
-        // The thread open in Flotilla: every sweep.
         assert!(pr_due(Some(&quiet), read(1), true, now));
         assert!(pr_due(Some(&closed), read(1), true, now));
     }

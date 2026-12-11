@@ -21,7 +21,6 @@ final class RelayPushUITests: FlotillaUITestCase {
         app.buttons["pairConnect"].tap()
         waitForThreads()
         allowNotifications(timeout: 10)
-        // Time to register with the relay and give the server what it got.
         sleep(5)
         shot("r1-paired")
     }
@@ -89,7 +88,6 @@ final class RelayPushUITests: FlotillaUITestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertTrue(app.textFields["pairServer"].waitForExistence(timeout: 10), "back at pairing")
-        // Time to tell the relay.
         sleep(3)
     }
 

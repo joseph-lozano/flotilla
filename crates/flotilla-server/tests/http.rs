@@ -15,7 +15,6 @@ pub fn http(addr: &str, head: &str, body: &[u8]) -> (String, String) {
         .unwrap();
     s.write_all(head.as_bytes()).unwrap();
     s.write_all(body).unwrap();
-    // The head, then as much body as it says (a 426 or 101 leaves the connection open).
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
@@ -80,12 +79,10 @@ fn blobs_the_descriptor_and_who_is_refused() {
     };
     let server = rt.block_on(Server::bind(config)).unwrap();
     let addr = server.tcp().unwrap().to_string();
-    // The lock file says where the CLI finds it: the socket, which needs no token.
     assert_eq!(
         flotilla_core::lock::holder(&db).and_then(|h| h.address),
         Some(format!("unix:{}", socket.display()))
     );
-    // Only its owner may use it: the socket 0600, in a directory made 0700.
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
@@ -104,8 +101,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
         let _ = stopped.await;
     }));
 
-    // A file in, named by its contents; the same again is the same blob. Over TCP only with a
-    // client's token; over the socket with none.
     let tcp = flotilla_client::Target::parse(&format!("ws://{addr}")).unwrap();
     let unix = flotilla_client::Target::Unix(socket.clone());
     let blob = flotilla_client::upload(&tcp, Some(&token), b"hello").unwrap();
@@ -135,7 +130,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
     .unwrap_err();
     assert!(e.contains("isn't paired"), "{e}");
 
-    // The descriptor and health are public.
     let (status, body) = http(
         &addr,
         &format!("GET /.well-known/flotilla HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
@@ -145,7 +139,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
     let d: flotilla_proto::wire::Descriptor = serde_json::from_str(&body).unwrap();
     assert_eq!(d.protocol, flotilla_proto::PROTOCOL);
     assert!(d.server.id.starts_with("srv_") && d.capabilities.iter().any(|c| c == "deltas"));
-    // Behind `tailscale serve` the Host is the tailnet's name.
     let (status, _) = http(
         &addr,
         "GET /v1/health HTTP/1.1\r\nHost: box.tail1.ts.net\r\nConnection: close\r\n\r\n",
@@ -153,7 +146,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
     );
     assert!(status.contains("200"), "{status}");
 
-    // Another protocol: 426, saying which this one speaks.
     let upgrade = |proto: &str, auth: &str| {
         format!(
             "GET /v1/ws HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nflotilla-protocol: {proto}\r\n{auth}\r\n"
@@ -162,7 +154,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
     let (status, body) = http(&addr, &upgrade("99", ""), b"");
     assert!(status.contains("426"), "{status}");
     assert!(body.contains("protocol 1"), "{body}");
-    // The WebSocket, from loopback too: no token, a wrong one, or another scheme is refused.
     for auth in [
         "",
         "Authorization: Bearer fct_nope\r\n",
@@ -182,7 +173,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
     );
     assert!(status.contains("101"), "{status}");
 
-    // A web page: refused.
     let (status, _) = http(
         &addr,
         &format!(
@@ -200,8 +190,6 @@ fn blobs_the_descriptor_and_who_is_refused() {
     );
     assert!(status.contains("403"), "{status}");
 
-    // A second server on the same database is refused, and once this one stops it's free (and
-    // its socket is gone).
     let second = Config {
         db: db.clone(),
         listen: vec![Listen::tcp("127.0.0.1", 0, false).unwrap()],

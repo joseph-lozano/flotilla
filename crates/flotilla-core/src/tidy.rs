@@ -130,7 +130,6 @@ pub fn merge_archives(t: &Seen, m: &Merge, now_ms: i64) -> bool {
     }
     match m.merged_ms {
         Some(merged) => now_ms - merged <= FRESH_MERGE_MS,
-        // GitHub didn't say when: a thread started in the last day.
         None => crate::util::iso_to_ms(&t.summary.thread.created_at)
             .is_some_and(|c| now_ms - c <= FRESH_MERGE_MS),
     }
@@ -206,7 +205,6 @@ mod tests {
     fn idle_threads_are_archived_after_the_days_set() {
         let s = summary(Activity::Idle, ThreadState::Stopped, 8);
         assert!(idle(&seen(&s), 7, NOW));
-        // Not yet, never, or not this long.
         assert!(!idle(
             &seen(&summary(Activity::Idle, ThreadState::Stopped, 6)),
             7,
@@ -214,13 +212,11 @@ mod tests {
         ));
         assert!(!idle(&seen(&s), 0, NOW));
         assert!(!idle(&seen(&s), 14, NOW));
-        // An idle VM that's still up counts too.
         assert!(idle(
             &seen(&summary(Activity::Idle, ThreadState::Idle, 8)),
             7,
             NOW
         ));
-        // A failed start with no VM is just a flag to set.
         assert!(idle(
             &seen(&summary(Activity::Idle, ThreadState::Error, 30)),
             7,
@@ -230,13 +226,11 @@ mod tests {
 
     #[test]
     fn idle_leaves_unread_working_kept_running_open_busy_and_scheduled_threads_alone() {
-        // A reply nobody has read.
         assert!(!idle(
             &seen(&summary(Activity::Unread, ThreadState::Stopped, 30)),
             7,
             NOW
         ));
-        // A turn running, or a VM coming up or going down.
         for state in [
             ThreadState::Running,
             ThreadState::Starting,
@@ -253,11 +247,9 @@ mod tests {
             7,
             NOW
         ));
-        // Kept running.
         let mut kept = summary(Activity::Idle, ThreadState::Idle, 30);
         kept.thread.keep_running = true;
         assert!(!idle(&seen(&kept), 7, NOW));
-        // On someone's screen, or with an action under way.
         let s = summary(Activity::Idle, ThreadState::Stopped, 30);
         assert!(!idle(
             &Seen {
@@ -275,7 +267,6 @@ mod tests {
             7,
             NOW
         ));
-        // Inside the thread that handed it its work.
         assert!(!idle(
             &Seen {
                 handed: true,
@@ -284,7 +275,6 @@ mod tests {
             7,
             NOW
         ));
-        // A schedule that isn't paused sends to it (a weekly one, between its runs).
         assert!(!idle(
             &Seen {
                 scheduled: true,
@@ -294,7 +284,6 @@ mod tests {
             NOW
         ));
         assert!(idle(&seen(&s), 7, NOW));
-        // Archived or expired already.
         assert!(!idle(
             &seen(&summary(Activity::Archived, ThreadState::Stopped, 30)),
             7,
@@ -310,7 +299,6 @@ mod tests {
     #[test]
     fn coming_back_from_archived_starts_the_idle_days_again() {
         let s = summary(Activity::Idle, ThreadState::Stopped, 30);
-        // Undone (or unarchived) yesterday: it's had a day, not seven.
         let back = Seen {
             unarchived_ms: Some(NOW - DAY_MS),
             ..seen(&s)
@@ -352,7 +340,6 @@ mod tests {
             &merge(Some(minute), true, Some(10 * minute)),
             NOW
         ));
-        // Hold to merge: the thread is open.
         assert!(merge_archives(
             &Seen {
                 open: true,
@@ -361,7 +348,6 @@ mod tests {
             &merge(Some(minute), true, None),
             NOW
         ));
-        // Merged on GitHub before reading the last reply: archived, still unread.
         let unread = summary(Activity::Unread, ThreadState::Stopped, 0);
         assert!(merge_archives(
             &seen(&unread),
@@ -401,13 +387,11 @@ mod tests {
     #[test]
     fn work_asked_for_after_the_merge_keeps_the_thread_out() {
         let s = summary(Activity::Idle, ThreadState::Stopped, 0);
-        // A message sent after the merge: the thread's in use for something else.
         assert!(!merge_archives(
             &seen(&s),
             &merge(Some(10 * 60_000), true, Some(60_000)),
             NOW
         ));
-        // Brought back from Archived after the merge.
         let back = Seen {
             unarchived_ms: Some(NOW - 60_000),
             ..seen(&s)
@@ -422,19 +406,16 @@ mod tests {
     #[test]
     fn an_old_merge_seen_for_the_first_time_after_a_rebuild_doesnt_archive() {
         let s = summary(Activity::Idle, ThreadState::Stopped, 40);
-        // Never seen open here, merged weeks ago.
         assert!(!merge_archives(
             &seen(&s),
             &merge(Some(20 * DAY_MS), false, None),
             NOW
         ));
-        // Never seen open here, but merged in the last hour: news.
         assert!(merge_archives(
             &seen(&s),
             &merge(Some(60 * 60_000), false, None),
             NOW
         ));
-        // No merge time from GitHub, and a thread from weeks ago.
         assert!(!merge_archives(&seen(&s), &merge(None, false, None), NOW));
     }
 }

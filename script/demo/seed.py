@@ -52,7 +52,6 @@ def main():
     src.backup(db)
     src.close()
     db.close()
-    # This build's schema.
     subprocess.run([flotilla, "--db", path, "devices"], check=True, capture_output=True)
     db = sqlite3.connect(path)
     dev_db().scrub(db)
@@ -64,19 +63,16 @@ def main():
         for c in text_columns(db, table):
             db.execute(f'UPDATE "{table}" SET "{c}" = tidy("{c}")')
 
-    # Only what the threads' views read.
     ids = [r[0] for r in db.execute("SELECT id FROM threads")]
     keep = ["catalog"] + [f"{p}%{t}%" for t in ids for p in ("mentions:", "lineage:", "orch:", "side:")]
     db.execute("DELETE FROM kv WHERE NOT (" + " OR ".join("key LIKE ?" for _ in keep) + ")", keep)
     for table in ("events", "turns", "sent_prompts", "thread_views", "thread_archive", "summaries", "thread_prs"):
         db.execute(f"DELETE FROM {table} WHERE thread_id NOT IN ({','.join('?' * len(ids))})", ids)
 
-    # Stopped VMs, nothing expired or running, and files sent with nothing left to open.
     db.execute("UPDATE threads SET state='stopped', data_expired_at=NULL, keep_running=0, archive_after=NULL")
     db.execute("UPDATE turns SET done=1, settled=1")
     db.execute("UPDATE events SET settled=1")
     db.execute("UPDATE sent_prompts SET attachments=json_replace(attachments, '$[0].blob', '') WHERE attachments LIKE '%\"blob\"%'")
-    # #19, still to merge; its project, as the threads have it.
     db.execute("UPDATE thread_prs SET state='OPEN', mergeable='MERGEABLE', review='APPROVED', checks_json=?, additions=38, deletions=4 WHERE number=19", (CHECKS,))
     env = db.execute("SELECT name FROM environments WHERE is_default=0 ORDER BY name LIMIT 1").fetchone()
     for (project,) in db.execute("SELECT DISTINCT repo_project_id FROM threads WHERE repo_project_id IS NOT NULL").fetchall():
@@ -87,7 +83,6 @@ def main():
         )
     db.commit()
 
-    # Nothing written if anything's left.
     left = dev_db().leaks(db)
     words = [w for o in owners for w in [o] + re.split(r"[-_.]", o) if len(w) >= 4]
     for table in TABLES:
@@ -126,8 +121,6 @@ def leak(v, words):
     for pattern, why in ((TOKEN, "a token"), (EMAIL, "an email address")):
         if pattern.search(v):
             return why
-    # Machine names that must not appear come from ~/.config/flotilla-dev/scrub or
-    # $DEV_DB_SCRUB (dev-db.py's list), so they stay out of the repo.
     for w in ("/users/", "localhost:", *(n.lower() for n in private_names())):
         if w in low:
             return w

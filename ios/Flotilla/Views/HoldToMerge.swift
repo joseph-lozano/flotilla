@@ -105,7 +105,6 @@ struct HoldToMerge: View {
         fire?.cancel()
         fire = Task {
             try? await Task.sleep(for: .seconds(Self.hold))
-            // Still the same press, never let go.
             guard !Task.isCancelled, phase == .holding(since: since) else { return }
             phase = .done
             merges += 1

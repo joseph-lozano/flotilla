@@ -89,8 +89,6 @@ class FlotillaUITestCase: XCTestCase {
         element.tap()
     }
 
-    // MARK: Threads
-
     /// The Threads list.
     func waitForList() {
         XCTAssertTrue(app.navigationBars["Threads"].waitForExistence(timeout: 20), "the threads list")
@@ -149,8 +147,6 @@ class FlotillaUITestCase: XCTestCase {
             if choice.waitForExistence(timeout: 3) { choice.tap() }
         }
     }
-
-    // MARK: Pairing
 
     /// `$FLOTILLA_LINK`.
     func pairingLink() throws -> String {

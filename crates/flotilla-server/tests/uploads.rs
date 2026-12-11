@@ -189,7 +189,6 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         .unwrap();
     let mut d = Paired::pair(&s, "My MacBook");
     let target = Target::parse(&s.url).unwrap();
-    // Picked on the client: uploaded as it is there, with the client's token.
     let file = s.dir.join("notes.txt");
     std::fs::write(&file, "the codeword is PLUM\n").unwrap();
     let picked = flotilla_core::attach::from_path(&file).unwrap();
@@ -205,7 +204,6 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
     })
     .unwrap();
     std::fs::remove_file(&file).unwrap();
-    // The stand-in engine never answers a send: wait for it to be asked.
     d.client.send(ClientMsg::Req {
         id: 100,
         req: Request::Send {
@@ -231,12 +229,10 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         }
     };
     assert_eq!(sent[0].from.as_deref(), Some(d.id.as_str()));
-    // The engine sends what was uploaded, though the file's gone from the client.
     let blobs = flotilla_core::blobs::Blobs::beside(&s.db);
     let boat = flotilla_core::attach::load(&sent, &blobs).unwrap();
     assert_eq!(boat[0].filename, "notes.txt");
     assert_eq!(boat[0].base64_data, "dGhlIGNvZGV3b3JkIGlzIFBMVU0K");
-    // A path instead of an upload is refused before anything's read.
     let path = Attached {
         path: "/etc/passwd".into(),
         name: "passwd".into(),
@@ -252,7 +248,6 @@ fn an_attachment_goes_up_then_by_its_blob_id() {
         local: "local-2".into(),
     });
     assert_eq!(r, Err("passwd wasn't uploaded".into()));
-    // And the client can't set the server's boat key, or its Claude token.
     let r = d.ask(Request::SetBoatKey(Secret("boat_nope".into())));
     assert!(r.unwrap_err().contains("flotilla setup"));
     for token in [Some(Secret("sk-ant-oat01-nope".into())), None] {
@@ -301,7 +296,6 @@ fn a_skill_goes_up_packed_and_says_where_it_came_from() {
         ),
         (Some(d.id.as_str()), "My MacBook", folder.as_path())
     );
-    // What the server provisions VMs from unpacks to the folder.
     let bytes = flotilla_core::blobs::Blobs::beside(&s.db)
         .read(&kept.blob)
         .unwrap();
@@ -319,7 +313,6 @@ fn a_skill_goes_up_packed_and_says_where_it_came_from() {
         std::fs::read_to_string(out.join("plum/SKILL.md")).unwrap(),
         "---\ndescription: Say the codeword\n---\nSay PLUM.\n"
     );
-    // Update: packed again and put in its place.
     std::fs::write(
         folder.join("SKILL.md"),
         "---\ndescription: Say the new codeword\n---\nSay PEAR.\n",

@@ -24,7 +24,6 @@ public enum Delta {
     /// failure `data` may be part-changed, as Rust's is; the replica lets go of it then.
     public static func apply(_ view: ViewKey, to data: inout JSON, _ ops: [Op]) throws(Failure) {
         guard case .object(var fields) = data else { throw Failure("the view isn't an object") }
-        // Let go of the old value so `fields` is the only copy and changes in place.
         data = .null
         defer { data = .object(fields) }
         for op in ops {

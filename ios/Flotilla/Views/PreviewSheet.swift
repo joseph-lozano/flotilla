@@ -50,7 +50,6 @@ struct PreviewButton: View {
             Button("Cancel", role: .cancel) {}
             Button("Make public…") {
                 guard let p = previewPort(port) else { return }
-                // Once the alert has gone: a dialog asked for while it goes never shows.
                 Task {
                     try? await Task.sleep(for: .milliseconds(450))
                     publishing = PublicAsk(port: p, what: "port \(p)")
@@ -309,7 +308,6 @@ struct ServicesSheet: View {
                 if let why { refused = "Couldn't make \(ask.what) public: \(why)" }
             }
         }
-        // Over the sheet, as the alert under it would say it.
         .alert(refused ?? "", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused = nil } })) {
             Button("OK", role: .cancel) {}
         }
@@ -356,7 +354,6 @@ private struct PublicLine: View {
             }
             .accessibilityIdentifier("public-\(key)")
             FlowRow(spacing: 8) {
-                // Its URL isn't known until boat has answered (boat down as it was made public).
                 if !link.url.isEmpty {
                     Button {
                         UIPasteboard.general.string = link.url
@@ -544,7 +541,6 @@ private struct ServiceOutput: View {
             .padding(16)
             .accessibilityIdentifier("serviceOutput")
         }
-        // Opened at the newest; a short output sits at the top.
         .defaultScrollAnchor(.top, for: .alignment)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)

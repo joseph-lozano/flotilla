@@ -153,8 +153,6 @@ fn diff_list(field: &str, path: &[&str], old: &[Value], new: &[Value]) -> Option
             keys: gone,
         });
     }
-    // What the client's list will be after the dels and puts: the old order, less what went,
-    // then what's new, appended in the new order.
     let mut after: Vec<&str> = old_keys
         .iter()
         .map(String::as_str)
@@ -220,7 +218,6 @@ mod tests {
         let mut got = old.clone();
         apply(view, &mut got, &ops).unwrap();
         assert_eq!(got, new, "ops {ops:?}");
-        // And through JSON, as they travel.
         let ops: Vec<Op> = serde_json::from_str(&serde_json::to_string(&ops).unwrap()).unwrap();
         let mut got = old;
         apply(view, &mut got, &ops).unwrap();
@@ -240,7 +237,6 @@ mod tests {
     fn messages_go_by_seq_and_other_fields_whole() {
         let t = ViewKey::Thread("t1".into());
         let old = json!({"id": "t1", "messages": [msg(0, "a"), msg(1, "b")], "start_error": null});
-        // One appended, one changed in place, a field replaced.
         let ops = check(
             &t,
             old.clone(),
@@ -248,13 +244,11 @@ mod tests {
         );
         assert_eq!(ops.len(), 3);
         assert!(ops.iter().all(|o| !matches!(o, Op::Order { .. })));
-        // A partial gone and its final in its place; the tail trimmed.
         check(
             &t,
             json!({"id": "t1", "messages": [msg(0, "a"), msg(1, "b"), msg(2, "c")]}),
             json!({"id": "t1", "messages": [msg(0, "a"), msg(1, "B")]}),
         );
-        // Emptied, and filled from empty.
         check(
             &t,
             old.clone(),
@@ -265,9 +259,7 @@ mod tests {
             json!({"id": "t1", "messages": []}),
             json!({"id": "t1", "messages": [msg(0, "a")]}),
         );
-        // Equal: nothing.
         assert!(diff(&t, &old, &old).unwrap().is_empty());
-        // A field gone.
         check(&t, old, json!({"id": "t1", "messages": []}));
     }
 
@@ -275,27 +267,23 @@ mod tests {
     fn rows_go_by_thread_id_and_keep_their_order() {
         let s = ViewKey::Sidebar;
         let old = json!({"threads": [row("a", "A"), row("b", "B"), row("c", "C")], "waiting": []});
-        // A row moves to the top: an order op.
         let ops = check(
             &s,
             old.clone(),
             json!({"threads": [row("c", "C!"), row("a", "A"), row("b", "B")], "waiting": []}),
         );
         assert!(ops.iter().any(|o| matches!(o, Op::Order { .. })));
-        // A new row at the top, one gone.
         check(
             &s,
             old.clone(),
             json!({"threads": [row("d", "D"), row("a", "A"), row("c", "C")], "waiting": ["a"]}),
         );
-        // A new row last needs no order.
         let ops = check(
             &s,
             old.clone(),
             json!({"threads": [row("a", "A"), row("b", "B"), row("c", "C"), row("d", "D")], "waiting": []}),
         );
         assert!(!ops.iter().any(|o| matches!(o, Op::Order { .. })));
-        // Two rows with one id: the list goes whole.
         let ops = check(
             &s,
             old,
@@ -343,9 +331,7 @@ mod tests {
         );
         let mut not_object = json!(null);
         assert!(apply(&t, &mut not_object, &[]).is_err());
-        // Not objects: only a snapshot will do.
         assert!(diff(&ViewKey::Catalog, &json!(null), &json!({"providers": []})).is_none());
-        // An op from a newer server is skipped.
         let op: Op = serde_json::from_str(r#"{"op":"splice","field":"messages","at":3}"#).unwrap();
         assert_eq!(op, Op::Unknown);
         apply(&t, &mut v, &[op]).unwrap();
@@ -366,7 +352,6 @@ mod tests {
         let mut old =
             json!({"threads": ids.iter().map(|i| row(&i.to_string(), "x")).collect::<Vec<_>>()});
         for round in 0..500 {
-            // Drop some, add some, move some, retitle some.
             ids.retain(|_| next(5) != 0);
             for _ in 0..next(3) {
                 ids.insert(

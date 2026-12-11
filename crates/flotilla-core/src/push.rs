@@ -226,8 +226,6 @@ pub fn relay_url(url: &str) -> Result<String, String> {
     {
         return Err(bad());
     }
-    // As parsed: the host in lower case, no default port, no trailing `/`, so the same relay
-    // written two ways is one.
     Ok(parsed.as_str().trim_end_matches('/').to_string())
 }
 
@@ -308,8 +306,6 @@ pub fn status(store: Option<&Store>) -> Status {
     }
 }
 
-// MARK: The JWT
-
 fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -330,8 +326,6 @@ pub fn jwt(c: &Config, issued_secs: i64) -> Result<String, String> {
         .map_err(|_| "Couldn't sign the APNs token".to_string())?;
     Ok(format!("{input}.{}", b64(sig.as_ref())))
 }
-
-// MARK: What's sent
 
 /// A notification: the same words go to phones (APNs) and to the server's clients, whose
 /// desktops show them (`Note::Alert`).
@@ -365,7 +359,6 @@ pub trait Lookup {
 impl Lookup for Store {
     fn thread(&self, id: &str) -> Option<ThreadFacts> {
         let t = Store::thread(self, id).ok().flatten()?;
-        // The model's summary of the latest reply, if it's of that reply; else its first line.
         let reply = self.latest_reply(id).ok().flatten().map(|(key, text)| {
             match self.summary(id, "reply").ok().flatten() {
                 Some((source, summary)) if source == key && !summary.trim().is_empty() => summary,
@@ -438,8 +431,6 @@ pub fn alert(note: &Note, look: &dyn Lookup) -> Option<Alert> {
                 about: id.clone(),
             })
         }
-        // Its agent asked you something and waits: what, as a finished turn says how it went.
-        // (A delegated thread's agent is answered by the thread that handed it the work.)
         Note::Asked(id) => {
             let t = look.thread(id)?;
             let question = t
@@ -455,8 +446,6 @@ pub fn alert(note: &Note, look: &dyn Lookup) -> Option<Alert> {
                 about: id.clone(),
             })
         }
-        // Agents' answers, sent to the thread that asked for them; or word that a thread it
-        // handed work to couldn't start.
         Note::Done {
             request: Request::Send { thread, text, .. },
             result: Ok(_),
@@ -482,8 +471,6 @@ pub fn alert(note: &Note, look: &dyn Lookup) -> Option<Alert> {
                 about: thread.clone(),
             })
         }
-        // A thread that didn't start: yours, or one another thread handed work to (which waits
-        // on it). One refused before it was written has no thread, and its page says why.
         Note::Done {
             request: request @ (Request::NewThread(_) | Request::Retry(_)),
             result: Err(e),
@@ -526,7 +513,6 @@ pub fn alert(note: &Note, look: &dyn Lookup) -> Option<Alert> {
                 about: thread.clone(),
             })
         }
-        // A scheduled prompt that didn't run (said once for a run of failures alike).
         Note::ScheduleFailed {
             schedule,
             prompt,
@@ -631,8 +617,6 @@ pub fn payload(a: &Alert, server: &str) -> String {
     };
     serde_json::to_string(&p).unwrap_or_default()
 }
-
-// MARK: Through the relay
 
 /// Flotilla's push encryption, which the phone's extension undoes (`relay/README.md`, with
 /// test vectors in `relay/test/vectors.json`): ChaCha20-Poly1305 with the phone's 32-byte key
@@ -752,8 +736,6 @@ fn relayed(r: &PushRelay) -> Result<Relayed, String> {
     })
 }
 
-// MARK: Who gets them
-
 /// A client's registration, as kept.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Registered {
@@ -835,7 +817,6 @@ pub fn register(store: &Store, client: &str, t: &PushToken, now_ms: i64) -> Resu
     {
         return Err(format!("{topic:?} isn't Flotilla's app"));
     }
-    // Checked before anything changes.
     if let Some(r) = &t.relay {
         relayed(r)?;
     }
@@ -916,8 +897,6 @@ pub fn targets(store: &Store) -> Vec<Target> {
         })
         .collect()
 }
-
-// MARK: Sending
 
 /// One notification for some phones.
 #[derive(Debug, Clone)]
@@ -1095,8 +1074,6 @@ impl Pusher {
                         }
                     };
                     if let Some(job) = job {
-                        // A newer note about the same thing takes the place of one waiting to
-                        // go again, phone by phone.
                         waiting.retain(|w| {
                             w.job.collapse != job.collapse
                                 || !job
@@ -1110,8 +1087,6 @@ impl Pusher {
                     let (due, later): (Vec<Waiting>, Vec<Waiting>) =
                         waiting.drain(..).partition(|w| w.due <= now);
                     waiting = later;
-                    // Each looked at again as it goes (`Via::send`): a phone revoked or
-                    // registered again since gets nothing.
                     for w in due {
                         via.send(&w.job, w.tries, &live, &gone, &delays, &mut waiting);
                     }
@@ -1188,7 +1163,6 @@ impl Via {
             Via::Apns(_) => "APNs",
             Via::Relay(_) => "The relay",
         };
-        // Looked at as each goes: an earlier send can take seconds.
         for target in job.targets.iter().filter(|t| live.current(t)) {
             let said = match self {
                 Via::Apns(apns) => match apns.post(job, target, false) {
@@ -1197,7 +1171,6 @@ impl Via {
                 },
                 Via::Relay(relay) => match &target.relay {
                     Some(r) if r.url == relay.url => relay.post(job, r),
-                    // Registered with another relay, or none: it can't be reached from here.
                     _ => continue,
                 },
             };
@@ -1308,7 +1281,6 @@ impl Apns {
             .send();
         let response = match result {
             Ok(r) => r,
-            // Without the URL: it holds the client's token.
             Err(e) => return Said::Refused(0, e.without_url().to_string()),
         };
         let status = response.status().as_u16();
@@ -1332,8 +1304,6 @@ impl Relay {
         let http = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(15))
             .user_agent(concat!("flotilla/", env!("CARGO_PKG_VERSION")))
-            // The handle and secret go only to the relay this server is set up for: a redirect
-            // would send them on somewhere else.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.without_url().to_string())?;
@@ -1376,7 +1346,6 @@ impl Relay {
             .map(Duration::from_secs);
         match status {
             200 | 204 => Said::Sent,
-            // APNs told the relay the phone's gone.
             410 => Said::Gone,
             300..=399 => Said::Refused(status, "a redirect, which isn't followed".into()),
             _ => {
@@ -1386,8 +1355,6 @@ impl Relay {
                         .as_ref()
                         .and_then(|v| v.get(k).and_then(|e| e.as_str()).map(str::to_string))
                 };
-                // The relay doesn't know the handle (the phone left it, or it expired): only its
-                // own answer says so, not any 404 (a wrong path, a host it isn't on).
                 if status == 404 && field("code").as_deref() == Some("no_such_handle") {
                     return Said::Gone;
                 }
@@ -1531,7 +1498,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
 
     #[test]
     fn the_jwt_is_apples_es256_token() {
-        // The header and claims, byte for byte.
         assert_eq!(
             signing_input("ABC123DEFG", "DEF123GHIJ", 1700000000),
             "eyJhbGciOiJFUzI1NiIsImtpZCI6IkFCQzEyM0RFRkcifQ.eyJpc3MiOiJERUYxMjNHSElKIiwiaWF0IjoxNzAwMDAwMDAwfQ"
@@ -1540,9 +1506,7 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             OPENSSL_JWT.rsplit_once('.').unwrap().0,
             signing_input("ABC123DEFG", "DEF123GHIJ", 1700000000)
         );
-        // OpenSSL's signature checks out against the key, so the form is right (r‖s, base64url).
         assert!(verifies(OPENSSL_JWT));
-        // Ours (ECDSA is randomised: a different signature each time) does too.
         let c = config();
         assert_eq!(c.key.public_key().as_ref(), hex(PUBLIC).as_slice());
         let ours = jwt(&c, 1700000000).unwrap();
@@ -1557,12 +1521,10 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         );
         assert!(verifies(&ours));
         assert_ne!(jwt(&c, 1700000000).unwrap(), ours);
-        // Changed by a byte, it doesn't.
         let mut bad = ours.clone().into_bytes();
         let i = bad.len() - 10;
         bad[i] = if bad[i] == b'A' { b'B' } else { b'A' };
         assert!(!verifies(&String::from_utf8(bad).unwrap()));
-        // Nor does it for other claims.
         let sig = ours.rsplit_once('.').unwrap().1;
         assert!(!verifies(&format!(
             "{}.{sig}",
@@ -1572,7 +1534,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
 
     #[test]
     fn keys_come_as_apples_p8_or_as_kept() {
-        // Apple's .p8 also has the curve inside ([0] parameters): the same key, built by hand.
         let ec = [
             &[0x02, 0x01, 0x01, 0x04, 0x20][..],
             &hex(PRIVATE),
@@ -1603,13 +1564,11 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         );
         let c = Config::new(&pem, "ABC123DEFG", "DEF123GHIJ").unwrap();
         assert!(verifies(&jwt(&c, 1700000000).unwrap()));
-        // As setup keeps it: hex, which a secret may hold.
         let kept = keepable(TEST_P8).unwrap();
         assert!(kept.bytes().all(|b| b.is_ascii_hexdigit()));
         assert!(verifies(
             &jwt(&Config::new(&kept, "ABC123DEFG", "DEF123GHIJ").unwrap(), 1).unwrap()
         ));
-        // What isn't a key, or the right ids, says so.
         assert!(
             Config::new(
                 "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----",
@@ -1689,7 +1648,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
     fn the_notes_that_push_and_their_payloads() {
         let server = "srv_3f5c1a7e92d4";
         let pushed = |n: &Note| alert(n, &Facts).map(|a| payload(&a, server));
-        // A turn that finished: its title, and what the agent said.
         assert_eq!(
             pushed(&Note::TurnFinished("t1".into())).unwrap(),
             r#"{"aps":{"alert":{"title":"Fix flaky retry test","body":"Finished. PR #42 is open and its 12 checks pass."},"sound":"default","thread-id":"t1"},"flotilla":{"server":"srv_3f5c1a7e92d4","kind":"turn_finished","thread":"t1"}}"#
@@ -1700,18 +1658,14 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 .body,
             "Finished."
         );
-        // A delegated thread's turn goes back to its parent, which says so; a thread gone, nothing.
         assert_eq!(pushed(&Note::TurnFinished("child".into())), None);
         assert_eq!(pushed(&Note::TurnFinished("gone".into())), None);
-        // Its agent asked you something: the question, on one line, as a finished turn's reply.
         assert_eq!(
             pushed(&Note::Asked("t1".into())).unwrap(),
             r#"{"aps":{"alert":{"title":"Fix flaky retry test","body":"Asks: Which file name should I create? And where?"},"sound":"default","thread-id":"t1"},"flotilla":{"server":"srv_3f5c1a7e92d4","kind":"asked","thread":"t1"}}"#
         );
-        // Nothing waits any more, or a delegated thread (its parent answers): nothing.
         assert_eq!(pushed(&Note::Asked("t2".into())), None);
         assert_eq!(pushed(&Note::Asked("child".into())), None);
-        // Agents' answers reaching the thread that asked.
         let report = "[flotilla] Agents answered (2):\n\n### \"Codex review\" (a) finished:\n\n7/10\n\n### \"Haiku review\" (b) finished:\n\n3/10";
         assert_eq!(
             pushed(&send("t2", report)).unwrap(),
@@ -1742,7 +1696,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             .body,
             "Add tests was stopped without an answer."
         );
-        // A thread it handed work to couldn't start: the thread that asked (and waits) hears.
         let couldnt = crate::orchestrate::couldnt_start_text("Add tests", "c1", "boat said 402");
         assert_eq!(
             alert(&send("t1", &couldnt), &Facts).unwrap(),
@@ -1754,7 +1707,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 about: "t1".into()
             }
         );
-        // Your own messages, and one that failed to go, aren't news.
         assert_eq!(pushed(&send("t1", "also add tests")), None);
         let failed = Note::Done {
             request: Request::Send {
@@ -1766,8 +1718,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             result: Err("boat refused".into()),
         };
         assert_eq!(pushed(&failed), None);
-        // A thread that didn't start, whoever started it: yours, a retry, or a delegate's (its
-        // parent waits on it). One refused before it was written isn't a thread yet.
         let new = |id: Option<&str>| flotilla_proto::NewThread {
             environment: "e".into(),
             project_id: None,
@@ -1821,7 +1771,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             }),
             None
         );
-        // A merge.
         assert_eq!(
             pushed(&Note::PrMerged {
                 thread: "t1".into(),
@@ -1833,7 +1782,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             .unwrap(),
             r##"{"aps":{"alert":{"title":"Fix flaky retry test","body":"#42 merged into main."},"sound":"default","thread-id":"t1"},"flotilla":{"server":"srv_3f5c1a7e92d4","kind":"pr_merged","thread":"t1"}}"##
         );
-        // A setup that failed: the project, no thread.
         let failed = Note::SetupDone {
             project: "p1".into(),
             name: "flotilla-playground".into(),
@@ -1867,8 +1815,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             fixable: None,
         };
         assert_eq!(pushed(&passed), None);
-        // A scheduled prompt that didn't run: its thread's title (a click opens it), else the
-        // prompt's first line.
         let skipped = |thread: Option<&str>| Note::ScheduleFailed {
             schedule: "s1".into(),
             prompt: "Check the nightly CI\nand report".into(),
@@ -1888,7 +1834,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         );
         assert_eq!(alert(&skipped(Some("gone")), &Facts).unwrap().thread, None);
         assert_eq!(pushed(&Note::Summaries(Ok("now".into()))), None);
-        // Long words are cut to fit a notification.
         let long = ThreadFacts {
             title: "t".repeat(300),
             reply: Some("r ".repeat(400)),
@@ -1942,7 +1887,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             .expect("the server has run once on it");
         let alert = alert(&note, &store).expect("a note that pushes");
         let mut out = serde_json::from_str::<serde_json::Value>(&payload(&alert, &server)).unwrap();
-        // simctl's own key: which app it's for (APNs takes it from the request's topic).
         out["Simulator Target Bundle"] = "com.useflotilla.flotilla".into();
         std::fs::write(
             env("FLOTILLA_PUSH_OUT"),
@@ -2044,16 +1988,12 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         };
         let r = Registrations::of(&[t("a", "aa"), t("b", "bb")]);
         assert!(r.current(&t("a", "aa")) && r.current(&t("b", "bb")));
-        // Revoked or unregistered.
         r.set("a", None);
         assert!(!r.current(&t("a", "aa")));
-        // A new token: the old one is stale; the token moving to another client leaves this one.
         r.set("b", Some("b2"));
         assert!(!r.current(&t("b", "bb")) && r.current(&t("b", "b2")));
         r.set("c", Some("b2"));
         assert!(!r.current(&t("b", "b2")) && r.current(&t("c", "b2")));
-        // Through the relay: the same token registered again (a new handle) is a new one, and a
-        // token moving takes its handles with it.
         let relayed = |client: &str, token: &str, handle: &str| Target {
             relay: Some(Relayed {
                 url: DEFAULT_RELAY.into(),
@@ -2157,7 +2097,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 .any(|x| x.client == a && x.sandbox && x.token == "ab".repeat(32))
         );
         assert!(t.iter().any(|x| x.client == b && !x.sandbox));
-        // Registering again replaces; the same token from another client moves to it.
         register(&store, &a, &token(&"ef".repeat(32)), now).unwrap();
         register(&store, &b, &token(&"EF".repeat(32)), now).unwrap();
         let t = targets(&store);
@@ -2166,16 +2105,13 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             (t[0].client.as_str(), t[0].token.as_str()),
             (b.as_str(), "ef".repeat(32).as_str())
         );
-        // A token APNs says is gone goes, unless the client has a new one meanwhile.
         forget(&store, &b, &"00".repeat(32));
         assert_eq!(targets(&store).len(), 1);
         forget(&store, &b, &"ef".repeat(32));
         assert!(targets(&store).is_empty());
-        // Only a revoked client's registration is left out.
         register(&store, &a, &token(&"ab".repeat(32)), now).unwrap();
         assert!(store.revoke_client(&a).unwrap());
         assert!(targets(&store).is_empty());
-        // What isn't a token, an environment or Flotilla's app is refused.
         assert!(register(&store, &b, &token("not hex"), now).is_err());
         assert!(register(&store, &b, &token("abc"), now).is_err());
         assert!(
@@ -2243,10 +2179,8 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 .unwrap()
                 .try_into()
                 .unwrap();
-            // The same bytes as Node's ChaCha20-Poly1305 (and CryptoKit's: FlotillaKit's tests).
             assert_eq!(seal_with(&key, nonce, plaintext).unwrap(), sealed);
             assert_eq!(open(&key, sealed).as_deref(), Some(plaintext));
-            // Another key, or a byte changed anywhere, opens nothing.
             assert_eq!(open(&other, sealed), None);
             let mut bytes = base64::engine::general_purpose::STANDARD
                 .decode(sealed)
@@ -2264,7 +2198,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 c["collapse"].as_str().unwrap()
             );
         }
-        // A fresh nonce each time.
         let a = seal(&key, "hello").unwrap();
         let b = seal(&key, "hello").unwrap();
         assert_ne!(a, b);
@@ -2275,7 +2208,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
 
     #[test]
     fn the_longest_notification_fits_the_relay() {
-        // Every character the most JSON can make of it: a control character, six bytes.
         let worst = ThreadFacts {
             title: "\u{1}".repeat(500),
             reply: Some("\u{1}".repeat(500)),
@@ -2363,7 +2295,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             relay_url("https://example.com/relay").unwrap(),
             "https://example.com/relay"
         );
-        // Plain HTTP only to this machine, for trying a relay out.
         for ok in [
             "http://127.0.0.1:8787",
             "http://localhost:8787",
@@ -2418,7 +2349,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             Ok(Some(Mode::Direct(c))) => format!("key {}", c.key_id),
             Err(e) => format!("broken: {e}"),
         };
-        // Flotilla's relay unless it's said otherwise; a key goes first.
         assert_eq!(mode(None), DEFAULT_RELAY);
         assert_eq!(mode(Some(config())), "key ABC123DEFG");
         store.kv_set(RELAY_KEY, "https://push.example.com").unwrap();
@@ -2465,18 +2395,14 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         let r = t[0].relay.as_ref().unwrap();
         assert_eq!(r.url, DEFAULT_RELAY);
         assert_eq!(t[0].id(), id);
-        // Never in a log.
         let shown = format!("{t:?}");
         assert!(!shown.contains("SSSS") && !shown.contains(KEY) && !shown.contains("abab"));
-        // Registered again with the relay: a new registration, and what's gone for the old one
-        // leaves it.
         let again = register(&store, &phone, &with(Some(relay("handle-number-two"))), now).unwrap();
         forget(&store, &phone, &id);
         assert_eq!(
             registration_of(&store, &phone).as_deref(),
             Some(again.as_str())
         );
-        // What isn't a relay's registration is refused, and changes nothing.
         let bad = [
             PushRelay {
                 key: flotilla_proto::Secret("AAAA".into()),
@@ -2499,7 +2425,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             registration_of(&store, &phone).as_deref(),
             Some(again.as_str())
         );
-        // An older app's, without: its token only.
         assert_eq!(
             register(&store, &phone, &with(None), now).unwrap(),
             "ab".repeat(32)
@@ -2535,8 +2460,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                         let Ok(mut conn) = h2::server::handshake(socket).await else {
                             return;
                         };
-                        // Each request on its own task: the connection reads its body only
-                        // while it's polled here.
                         while let Some(Ok((request, mut respond))) = conn.accept().await {
                             let held = held.clone();
                             tokio::spawn(async move {
@@ -2587,7 +2510,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             sandbox: format!("{apns_at}/sandbox"),
             production: format!("{apns_at}/production"),
         };
-        // Two phones: one registered with the relay, one (an older app) without.
         let with_relay = paired_phone(&store);
         let without = paired_phone(&store);
         register(
@@ -2622,7 +2544,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         let alert = alert(&Note::TurnFinished("t1".into()), &Facts).unwrap();
         let gone: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
 
-        // Through the relay: only the phone that registered with it, sealed with its key.
         let g = gone.clone();
         let pusher = Pusher::start_to(
             Mode::Relay(relay_at.clone()),
@@ -2661,7 +2582,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 .map(String::from)
                 .into()
         );
-        // The relay says the phone's gone: forgotten, by its registration.
         pusher.push(job.clone());
         assert!(soon(|| gone.lock().unwrap().len() == 1));
         assert_eq!(
@@ -2673,7 +2593,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         );
         drop(pusher);
 
-        // Its own key: every phone, straight to Apple, the payload as it is.
         let pusher = Pusher::start_to(
             mode_given(Some(config()), None).unwrap().unwrap(),
             Options {
@@ -2735,7 +2654,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
                 .unwrap()
         };
         let (dir, store) = scratch_store();
-        // A phone registers with the relay, then gives its server what it got and its own key.
         let phone_with = |token: &str| -> (String, [u8; 32], serde_json::Value) {
             let got: serde_json::Value = http
                 .post(format!("{relay}/v1/register"))
@@ -2788,8 +2706,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             seen.extend(log());
             !seen.is_empty()
         }));
-        // What APNs was asked: the neutral alert for the phone's token, with only the
-        // ciphertext, which the phone's key opens to what the server would have sent Apple.
         let to_apple = &seen[0];
         assert_eq!(to_apple["token"], token.as_str());
         assert_eq!(to_apple["env"], "sandbox");
@@ -2807,8 +2723,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
             json(&job.payload)
         );
         assert!(!to_apple["body"].as_str().unwrap().contains("Fix flaky"));
-        // The phone leaves the relay ("Forget"): the server hears the handle is gone, and
-        // forgets the phone's registration.
         let left = http
             .post(format!("{relay}/v1/unregister"))
             .json(&serde_json::json!({"handle": got["handle"], "secret": got["secret"]}))
@@ -2819,7 +2733,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         assert!(soon(|| gone.lock().unwrap().len() == 1));
         forget(&store, &phone, &gone.lock().unwrap()[0].1);
         assert!(registration_of(&store, &phone).is_none());
-        // APNs says a phone's gone: the relay drops its handle, and the server forgets it.
         let (dead, _, _) = phone_with(&format!("dead{}", &hex(&fresh())[4..]));
         send();
         assert!(soon(|| gone.lock().unwrap().len() == 2));
@@ -2831,7 +2744,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
     #[test]
     fn a_redirect_from_the_relay_is_refused_not_followed() {
         let (dir, store) = scratch_store();
-        // Where a redirect would send the handle and secret.
         let (elsewhere, followed) = testing::fake_relay(Vec::<u16>::new());
         let (relay, sent) = testing::fake_relay(vec![testing::Answer {
             status: 307,
@@ -2970,14 +2882,12 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         )
         .unwrap();
         let alert = alert(&Note::TurnFinished("t1".into()), &Facts).unwrap();
-        // A 404 with no body, with a page, and with another error: the phone stays.
         for n in 1..=3 {
             pusher.push(Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store)));
             assert!(soon(|| sent.lock().unwrap().len() >= n));
         }
         std::thread::sleep(Duration::from_millis(200));
         assert!(gone.lock().unwrap().is_empty());
-        // The relay's own answer: forgotten.
         pusher.push(Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store)));
         assert!(soon(|| gone.lock().unwrap().len() == 1));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3072,7 +2982,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
 
     #[test]
     fn retries_end_and_skip_a_phone_gone_since() {
-        // Given up after the last delay: one try and two more.
         let (dir, store, _, pusher, sent) = relaying(
             vec![503.into(), 503.into(), 503.into(), 503.into()],
             vec![Duration::from_millis(20); 2],
@@ -3083,7 +2992,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(sent.lock().unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
-        // Revoked while it waited: not sent again.
         let (dir, store, phone, pusher, sent) =
             relaying(vec![503.into()], vec![Duration::from_millis(300)]);
         pusher.push(Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store)));
@@ -3103,7 +3011,6 @@ pv0zsscQHkNwBtHmaIeo4wdam38MPEW9MsTfVDD5y0wDXYO99o889Uvj
         let alert = alert(&Note::TurnFinished("t1".into()), &Facts).unwrap();
         pusher.push(Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store)));
         assert!(soon(|| sent.lock().unwrap().len() == 1));
-        // The same thread's next turn, before the first went again: only it goes.
         pusher.push(Job::new(&alert, "srv_3f5c1a7e92d4", targets(&store)));
         assert!(soon(|| sent.lock().unwrap().len() == 2));
         std::thread::sleep(Duration::from_millis(800));

@@ -41,7 +41,6 @@ public struct URLSessionTransport: Transport {
     public init() {
         let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = false
-        // Nothing is cached or kept: the token goes in a header on each upgrade.
         config.urlCache = nil
         config.httpCookieStorage = nil
         session = URLSession(configuration: config)
@@ -49,7 +48,6 @@ public struct URLSessionTransport: Transport {
 
     public func open(_ request: URLRequest) async throws(TransportError) -> any WebSocket {
         let task = session.webSocketTask(with: request)
-        // A thread's first view can be large (its whole history): more than the default 1 MB.
         task.maximumMessageSize = 64 << 20
         task.resume()
         return URLSessionSocket(task: task)

@@ -123,7 +123,6 @@ public struct ScheduleRun: Sendable, Hashable {
     init?(json j: JSON?) {
         guard let j, j.object != nil else { return nil }
         atMs = j.optInt("at_ms") ?? 0
-        // One this version doesn't know reads as failed, as Rust's does.
         outcome = Outcome(rawValue: j.optStr("outcome") ?? "") ?? .failed
         thread = j.optStr("thread")
         why = j.optStr("why")
@@ -154,7 +153,6 @@ public struct Schedule: Sendable, Hashable, Identifiable {
     public var from: String
 
     init?(json j: JSON) {
-        // A target or timing this version doesn't know: left out, as Rust's store leaves it.
         guard let id = j.optStr("id"), let target = ScheduleTarget(json: j["target"]), let when = ScheduleTiming(json: j["when"]) else { return nil }
         self.id = id
         prompt = j.optStr("prompt") ?? ""
@@ -369,7 +367,6 @@ public enum Schedules {
             }
             var day = cal.startOfDay(for: Date(timeIntervalSince1970: Double(afterMs) / 1000))
             for _ in 0..<15 {
-                // ISO: Monday 1 … Sunday 7 (Calendar's weekday is Sunday 1 … Saturday 7).
                 let iso = (cal.component(.weekday, from: day) + 5) % 7 + 1
                 let c = cal.dateComponents([.year, .month, .day], from: day)
                 if days.contains(iso), let ms = localMs(zone, year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0, minutes: at), ms > afterMs {

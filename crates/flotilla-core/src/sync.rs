@@ -120,7 +120,6 @@ fn fetch(
     let mut cursor = ss.cursor.clone();
     let mut etag = None;
     for page_no in 0..MAX_PAGES {
-        // The etag only covers the first page, so it's only sent there.
         let inm = if page_no == 0 {
             ss.etag.as_deref()
         } else {
@@ -143,14 +142,11 @@ fn fetch(
                 if page_no == 0 {
                     etag = tag;
                 }
-                // Page on from the last event that can't vanish before the next request:
-                // boat silently restarts from the first event for a cursor naming a gone id.
                 let next = events
                     .iter()
                     .rev()
                     .find(|e| !e.is_partial() && !e.is_queued_placeholder())
                     .map(|e| encode_cursor(e.timestamp, &e.id))
-                    // A page of nothing but partials: boat's own cursor is all there is.
                     .or(next_cursor);
                 for e in events {
                     by_key.insert(
@@ -164,8 +160,6 @@ fn fetch(
                 }
                 match next {
                     Some(n) if has_more => {
-                        // A multi-page fetch: a later page can change without the first page's
-                        // etag changing, so don't keep it.
                         etag = None;
                         cursor = Some(n);
                     }
@@ -202,7 +196,6 @@ pub fn poll_thread(
     };
     let mut ss = store.sync_state(thread_id)?;
 
-    // 1–2. Fetch and apply.
     let mut new_terminal = Vec::new();
     match fetch(boat, &sandbox_id, &conversation_id, &ss)? {
         None => out.not_modified = true,
@@ -215,10 +208,8 @@ pub fn poll_thread(
         }
     }
 
-    // 4. Check turn status.
     let stopped = matches!(thread.state, ThreadState::Stopped | ThreadState::Expired);
     let mut statuses_changed = false;
-    // Turns boat says failed, still unsettled: their reply is looked for now, not after the grace.
     let mut failed_now = Vec::new();
     for mut turn in store.unsettled_turns(thread_id)? {
         let prompt_event = store.event(thread_id, &turn.prompt_id)?;
@@ -231,7 +222,6 @@ pub fn poll_thread(
             turn.status = s.clone();
         }
         if terminal && new_terminal.contains(&turn.prompt_id) {
-            // First seen already over (e.g. on a rebuild): no need to ask boat.
             turn.done = true;
             turn.settled = true;
             turn.done_at.get_or_insert_with(now_iso);
@@ -253,7 +243,6 @@ pub fn poll_thread(
                         failed_now.push(turn.prompt_id.clone());
                     }
                 }
-                // A stopped VM runs nothing, so whatever boat recorded is final.
                 Err(_) if stopped => {
                     turn.done = true;
                     turn.done_at.get_or_insert_with(now_iso);
@@ -262,7 +251,6 @@ pub fn poll_thread(
                     turn.done = true;
                     turn.done_at.get_or_insert_with(now_iso);
                 }
-                // Leave the turn unsettled and try again next poll.
                 Err(e) => out
                     .warnings
                     .push(format!("prompt {} status: {e}", turn.prompt_id)),
@@ -282,9 +270,6 @@ pub fn poll_thread(
         store.update_turn(&turn)?;
     }
 
-    // A turn that failed with nothing said: boat can file why (an agent's expired sign-in)
-    // outside the thread's conversation, at once. Find it by the turn's id as soon as boat says
-    // the turn failed (each poll until it's there), and last as the turn settles.
     let mut asked = out.settled_turns.clone();
     asked.extend(
         failed_now
@@ -302,10 +287,8 @@ pub fn poll_thread(
         match stray_replies(boat, &sandbox_id, &silent) {
             Ok(found) if !found.is_empty() => {
                 store.apply_events(thread_id, &found, false)?;
-                // Settled now: a later full read of the conversation won't have them.
                 store.settle_events(thread_id, &found)?;
                 out.changed = true;
-                // Its reply is what the grace waits for: the turn is over.
                 for mut turn in store.unsettled_turns(thread_id)? {
                     if found
                         .iter()
@@ -322,12 +305,10 @@ pub fn poll_thread(
         }
     }
 
-    // 3. Rebuild messages if anything changed.
     if out.changed || statuses_changed {
         store.rebuild_messages(thread_id)?;
     }
 
-    // 5. With no turn unsettled, settle the events and move the cursor.
     let unsettled = store.unsettled_turns(thread_id)?;
     out.active = !unsettled.is_empty();
     if unsettled.is_empty() {
@@ -340,7 +321,6 @@ pub fn poll_thread(
             ss.etag = None;
         }
         live.partials.clear();
-        // The row was read before the fetch: write only the state, not the rest of it.
         if thread.state == ThreadState::Running {
             thread.state = ThreadState::Idle;
             store.set_thread_state(thread_id, ThreadState::Idle)?;
@@ -377,7 +357,6 @@ fn stray_replies(
     turns: &[(String, String)],
 ) -> Result<Vec<RawEvent>, BoatError> {
     let ids: HashSet<&str> = turns.iter().map(|(id, _)| id.as_str()).collect();
-    // A minute's slack: boat's clock and ours.
     let since = turns
         .iter()
         .filter_map(|(_, at)| parse_iso(at))
@@ -446,16 +425,11 @@ pub fn full_sync(
 ) -> Result<FullSyncReport> {
     let mut report = FullSyncReport::default();
 
-    // 1. Environments (id, name, is_default only).
     let envs = boat.environments()?;
     store.replace_environments(&envs)?;
     report.environments = envs.len();
 
-    // 2. Threads from sandboxes labelled flotilla=1 (flotilla=dev in a dev build; stopped
-    // ones included) that are this Flotilla's: another on this boat account syncs, and acts
-    // on, its own.
     let owner = crate::owner::Owner::load(store)?;
-    // Each thread's VM before the list is read: one a thread gets meanwhile isn't in it.
     let vm_before: HashMap<String, String> = store
         .threads()?
         .into_iter()
@@ -479,9 +453,6 @@ pub fn full_sync(
                 apply_sandbox(&mut t, sb, active);
                 store.update_thread(&t)?;
                 crate::lifecycle::seen_vm(store, &t.id, sb, t.state);
-                // The auto-stop as the thread has it: a Keep running change or a start's setup
-                // stop that a quit cut short never got to boat. Only on a VM that's up (a resume
-                // sets it anyway) and not while it's starting (setup has its own).
                 if matches!(t.state, ThreadState::Idle | ThreadState::Running)
                     && store.start_stages(&t.id)?.is_none()
                 {
@@ -510,8 +481,6 @@ pub fn full_sync(
         }
     }
 
-    // 3. Local threads whose sandbox is gone: deleted on boat, now read-only. Only a VM the
-    // thread had before the list was read: one made since can't be in it.
     for mut t in store.threads()? {
         if let Some(sb) = &t.sandbox_id
             && vm_before.get(&t.id) == Some(sb)
@@ -524,9 +493,6 @@ pub fn full_sync(
         }
     }
 
-    // 4. A thread without a conversation: the one the server's agents have for it (a
-    // rebuild's threads come back from their VMs without theirs), read in full below. Else its
-    // agent hasn't started yet, and it has no history: that's all of it.
     let mut kept: Option<HashMap<String, String>> = None;
     for t in store.threads()? {
         if t.conversation_id.is_some() || t.state == ThreadState::Expired {
@@ -547,7 +513,6 @@ pub fn full_sync(
         }
     }
 
-    // 5. Events for every thread.
     for t in store.threads()? {
         if t.conversation_id.is_none()
             || t.sandbox_id.is_none()
@@ -581,7 +546,6 @@ fn thread_from_sandbox(store: &Store, thread_id: &str, sb: &Sandbox) -> Result<T
         Some(name) => store.environment(name)?,
         None => None,
     };
-    // A project thread: kept only if that project is still here.
     let project = sb
         .label("flotilla.project")
         .filter(|id| store.project(id).ok().flatten().is_some());
@@ -603,7 +567,6 @@ fn thread_from_sandbox(store: &Store, thread_id: &str, sb: &Sandbox) -> Result<T
         effort: sb.label("flotilla.effort"),
         fast: sb.label("flotilla.fast").as_deref() == Some("true"),
         state: ThreadState::Starting,
-        // Keep running is the only way a Flotilla VM gets no auto-stop (`ttlSeconds: null`).
         keep_running: sb.ttl_seconds.is_none(),
         archive_after: None,
         last_stopped_at: None,

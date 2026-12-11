@@ -24,7 +24,6 @@ import Testing
         let archived = try #require(Down(text: #"{"t":"note","note":{"kind":"pr_merged","data":{"thread":"t1","number":12,"title":"Fix login","branch":"main","archived":true}},"n":4}"#))
         guard case .note(let n, 4) = archived, let m = n.prMerged else { Issue.record("\(archived)"); return }
         #expect(m == PRMerged(thread: "t1", number: 12, title: "Fix login", branch: "main", archived: true))
-        // From a server before archiving: not archived.
         let older = try #require(Down(text: #"{"t":"note","note":{"kind":"pr_merged","data":{"thread":"t1","number":12,"title":"Fix login","branch":"main"}}}"#))
         guard case .note(let o, _) = older else { Issue.record("\(older)"); return }
         #expect(o.prMerged?.archived == false)
@@ -59,21 +58,15 @@ import Testing
         func fit(_ p: String, _ m: String, _ e: String?, _ fast: Bool) -> (String?, Bool)? {
             c.fit(provider: p, model: m, effort: e, fast: fast).map { ($0.effort, $0.fast) }
         }
-        // The same level where the model has it.
         #expect(fit("codex", "gpt-terra", "high", false)! == ("high", false))
-        // Max on a model without it: the nearest it has.
         #expect(fit("codex", "gpt-terra", "max", false)! == ("xhigh", false))
         #expect(fit("claude-code", "haiku", "max", false)! == ("high", false))
         #expect(fit("claude-code", "opus", "minimal", false)! == ("low", false))
-        // A level nothing knows the order of: the model's default.
         #expect(fit("claude-code", "haiku", "turbo", false)! == ("medium", false))
-        // No effort asked: the default; a model without levels takes none.
         #expect(fit("claude-code", "haiku", nil, false)! == ("medium", false))
         #expect(fit("codex", "plain", "high", false)! == (nil, false))
-        // Fast only where the model has it.
         #expect(fit("claude-code", "opus", "high", true)! == ("high", true))
         #expect(fit("claude-code", "haiku", "high", true)! == ("high", false))
-        // An unknown model is still refused.
         #expect(c.fit(provider: "codex", model: "nope", effort: nil, fast: false) == nil)
     }
 
@@ -100,7 +93,6 @@ import Testing
         #expect(Usage(vms: Count(100, of: 100), minute: Count(0, of: 12)).startRoom == 0)
         #expect(Usage(minute: Count(14, of: 12)).startRoom == 0)
         #expect(Usage().startRoom == nil)
-        // Extra starts carry on past the windows (billed): only running VMs count, until the cap.
         #expect(Usage(vms: Count(3, of: 100), minute: Count(12, of: 12), extraStarts: ExtraStarts(on: true)).startRoom == 97)
         #expect(Usage(vms: Count(3, of: 100), minute: Count(12, of: 12), extraStarts: ExtraStarts(on: true, capReached: true)).startRoom == 0)
     }
@@ -121,11 +113,9 @@ import Testing
         ]
         let reqs = FanOut.threads(ids: ["a", "b"], models: models, catalog: Self.catalog, environment: "env", projectID: "p1", onBranch: nil, prompt: "Fix it", attachments: [photo])
         #expect(reqs.map(\.id) == ["a", "b"])
-        // A model without a label is named by its id.
         #expect(reqs.map(\.branchTag) == ["Opus 5.5", "plain"])
         #expect(reqs.allSatisfy { $0.prompt == "Fix it" && $0.attachments == [photo] && $0.projectID == "p1" && $0.environment == "env" })
         #expect(Request.newThread(reqs[0]).params?["branch_tag"] == "Opus 5.5")
-        // No project: no tag, and no branch either.
         let loose = FanOut.threads(ids: ["a", "b"], models: models, catalog: Self.catalog, environment: "env", projectID: nil, onBranch: OnBranch(name: "x", base: "main"), prompt: "p", attachments: [])
         #expect(loose.allSatisfy { $0.branchTag == nil && $0.onBranch == nil })
         let one = FanOut.threads(ids: ["a"], models: [models[0]], catalog: Self.catalog, environment: "env", projectID: "p1", onBranch: nil, prompt: "p", attachments: [])
@@ -136,7 +126,6 @@ import Testing
         #expect(FanOut.problem([("Opus 5.5", "boat said no")], of: 1) == "Couldn't start the thread: boat said no")
         #expect(FanOut.problem([("GPT-6.1 Sol", "quota")], of: 2) == "Couldn't start on GPT-6.1 Sol: quota")
         #expect(FanOut.problem([("Opus 5.5", "a"), ("GPT-6.1 Sol", "b")], of: 3) == "Couldn't start on Opus 5.5: a\nCouldn't start on GPT-6.1 Sol: b")
-        // All refused for the same reason: said once.
         #expect(FanOut.problem([("Opus 5.5", "offline"), ("GPT-6.1 Sol", "offline")], of: 2) == "Couldn't start the threads: offline")
     }
 

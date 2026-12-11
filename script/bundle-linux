@@ -1,22 +1,4 @@
 #!/bin/bash
-# Build a .deb of the Linux desktop app: target/release/flotilla_<version>_<arch>.deb. It
-# installs the release binary as /usr/bin/flotilla-app, a .desktop file named by the app's id
-# (com.useflotilla.flotilla) that registers the flotilla:// scheme (pairing links), and the
-# icon in the hicolor sizes, cut from a full-bleed 1024×1024 PNG (default
-# design/icons/AppIcon.png) into a rounded square, its pixels kept crisp.
-#
-# --dev builds target/debug/flotilla-dev_<version>_<arch>.deb from a debug build instead, to
-# install beside the release one: Flotilla Dev, /usr/bin/flotilla-dev-app, its own icon
-# (design/icons/AppIcon-dev.png) and flotilla-dev:// links.
-#
-# --appimage also builds target/release/Flotilla-<x86_64|aarch64>.AppImage from the same files,
-# for other distributions (see the AppImage part below).
-#
-# Needs dpkg-dev (dpkg-shlibdeps), ImageMagick, and GPUI's build packages (docs/server.md); for
-# --appimage, patchelf and squashfs-tools too.
-#
-#   script/bundle-linux [--dev | --appimage] [artwork.png]
-#   sudo apt install ./target/release/flotilla_0.1.0_$(dpkg --print-architecture).deb
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 appimage=0
@@ -56,8 +38,6 @@ mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications" "$stag
 install -m 0755 "$root/target/$profile/flotilla-app" "$stage/usr/bin/$bin"
 strip --strip-unneeded "$stage/usr/bin/$bin"
 
-# The icon: the artwork on the same grid as the Mac's (an 824/1024 body, corners 185.4/1024),
-# without its shadow. Nearest-neighbour inside, so the pixel art stays crisp.
 for size in 16 24 32 48 64 128 256 512; do
   dir=$stage/usr/share/icons/hicolor/${size}x${size}/apps
   mkdir -p "$dir"
@@ -69,7 +49,6 @@ for size in 16 24 32 48 64 128 256 512; do
     -compose over -background none -gravity center -extent "${size}x${size}" "PNG32:$dir/$id.png"
 done
 
-# Exec takes the link as its argument (%u): a second start hands it to the running app.
 cat > "$stage/usr/share/applications/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -99,9 +78,6 @@ commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 printf '%s (%s) unstable; urgency=medium\n\n  * Built from %s by script/bundle-linux.\n\n -- Flotilla <you@example.com>  %s\n' \
   "$pkg" "$version" "$commit" "$(date -R)" | gzip -9n > "$stage/usr/share/doc/$pkg/changelog.gz"
 
-# The libraries the binary links, as package names. GPUI also loads Vulkan or EGL, and
-# Wayland's client library, when it runs; xdg-open opens links; desktop-file-utils indexes the
-# .desktop file, so xdg-open finds the flotilla:// handler.
 mkdir -p "$tmp/shlibs/debian"
 printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$pkg" "$pkg" > "$tmp/shlibs/debian/control"
 shlibs=$(cd "$tmp/shlibs" && dpkg-shlibdeps -O "$stage/usr/bin/$bin" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
@@ -127,8 +103,6 @@ dpkg-deb --build --root-owner-group "$stage" "$deb" >/dev/null
 echo "built $deb"
 (( appimage )) || exit 0
 
-# The AppImage: the same files, run by AppImage's static runtime, which mounts them with FUSE
-# and needs no libfuse2 (Ubuntu 22.04 and later don't have it). Pinned, and checked.
 machine=$(uname -m)
 case $machine in
   x86_64) runtime_sha=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d ;;
@@ -145,11 +119,6 @@ cp "$stage/usr/share/applications/$id.desktop" "$app/"
 ln -s "usr/share/icons/hicolor/256x256/apps/$id.png" "$app/$id.png"
 ln -s "$id.png" "$app/.DirIcon"
 ln -s "usr/bin/$bin" "$app/AppRun"
-# Every desktop has glibc, libxcb, a GPU driver and the Vulkan loader, so those stay out. Not
-# every one has libxkbcommon-x11 (sway, i3 or Xfce may not), which the binary needs to start; it
-# only works with the libxkbcommon it was built with, so both go in, with its libxcb-xkb (a
-# package of its own on Debian and Ubuntu). The binary finds them by its RPATH: unlike
-# LD_LIBRARY_PATH, that doesn't reach the programs it starts, like a browser.
 for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
   path=$(ldd "$app/usr/bin/$bin" | awk -v lib="$lib" '$1 == lib { print $3 }')
   [[ -f $path ]] || { echo "$bin doesn't link $lib" >&2; exit 1; }

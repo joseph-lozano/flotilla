@@ -40,22 +40,17 @@ import Testing
         r.welcome(epoch: "e1")
         r.subscribe(.catalog)
         #expect(r.held() == [Held(view: .catalog, rev: nil)])
-        // The first snapshot is handed on even if it's empty; the same again isn't.
         guard case .changed(.catalog(nil)) = r.snap(.catalog, rev: 3, data: .null) else { Issue.record("first"); return }
         guard case .same = r.snap(.catalog, rev: 4, data: .null) else { Issue.record("same"); return }
         #expect(r.rev(.catalog) == 4)
-        // A stale or repeated delta is skipped; one from a revision not held is a doubt.
         guard case .same = r.delta(.catalog, base: 2, rev: 4, ops: []) else { Issue.record("stale"); return }
         guard case .doubt = r.delta(.catalog, base: 5, rev: 6, ops: []) else { Issue.record("gap"); return }
         #expect(r.rev(.catalog) == nil)
-        // While a snapshot is awaited, deltas wait too.
         guard case .same = r.delta(.catalog, base: 4, rev: 7, ops: []) else { Issue.record("waiting"); return }
         guard case .changed(.catalog(let c?)) = r.snap(.catalog, rev: 8, data: ["providers": []]) else { Issue.record("catalog"); return }
         #expect(c.providers.isEmpty)
-        // Another server run: nothing held counts.
         r.welcome(epoch: "e2")
         #expect(r.held()[0].rev == nil)
-        // Not subscribed: ignored.
         guard case .same = r.snap(.settings, rev: 1, data: [:]) else { Issue.record("unsubscribed"); return }
     }
 
@@ -64,13 +59,11 @@ import Testing
         let t = ViewKey.mentions("t1")
         r.subscribe(t)
         guard case .changed = r.snap(t, rev: 1, data: ["thread": "t1", "mentions": nil]) else { Issue.record("first"); return }
-        // A thread view whose messages aren't a list.
         let th = ViewKey.thread("t1")
         r.subscribe(th)
         guard case .changed = r.snap(th, rev: 1, data: ["id": "t1", "messages": []]) else { Issue.record("thread"); return }
         guard case .doubt = r.delta(th, base: 1, rev: 2, ops: [.set(field: "messages", v: 5)]) else { Issue.record("unreadable"); return }
         #expect(r.rev(th) == nil)
-        // A snapshot of another thread under this key doesn't read: kept, not asked for again.
         guard case .unreadable = r.snap(t, rev: 3, data: ["thread": "t2", "mentions": nil]) else { Issue.record("other key"); return }
     }
 
@@ -80,22 +73,16 @@ import Testing
         r.subscribe(t)
         let first: JSON = ["thread": "t1", "mentions": nil]
         guard case .changed = r.snap(t, rev: 1, data: first) else { Issue.record("first"); return }
-        // A delta that changes a field and then fails: none of it is held.
         guard case .doubt = r.delta(t, base: 1, rev: 2, ops: [.set(field: "mentions", v: []), .del(field: "mentions", keys: ["x"])]) else { Issue.record("half"); return }
         #expect(r.rev(t) == nil && r.data(t) == nil)
-        // Its snapshot, the same as was shown, isn't handed on again.
         guard case .same = r.snap(t, rev: 3, data: first) else { Issue.record("shown"); return }
         #expect(r.rev(t) == 3 && r.data(t) == first)
-        // A gap, and data that doesn't read as the view: the same.
         guard case .doubt = r.delta(t, base: 4, rev: 5, ops: []) else { Issue.record("gap"); return }
         #expect(r.rev(t) == nil && r.data(t) == nil)
-        // A snapshot that doesn't read as the view: kept with its revision, and not asked for
-        // again (asking gets the same); what was shown stays.
         let odd: JSON = ["thread": "t2", "mentions": nil]
         guard case .unreadable = r.snap(t, rev: 6, data: odd) else { Issue.record("other thread"); return }
         #expect(r.rev(t) == 6 && r.data(t) == odd)
         guard case .same = r.snap(t, rev: 7, data: first) else { Issue.record("still shown"); return }
-        // Another server run lets go of it too.
         r.welcome(epoch: "e2")
         #expect(r.rev(t) == nil && r.data(t) == nil)
     }
@@ -116,7 +103,6 @@ import Testing
     }
 
     @Test func `a client paired as an assistant reads as one, and only by its scope's name`() throws {
-        // "agent", the assistant scope's name before, isn't read: that client is a full one.
         let j = try JSON(parsing: #"{"clients":[{"id":"a","name":"Claude Code","platform":"macos","paired_ms":1,"last_seen_ms":2,"connected":true,"scope":"agent"},{"id":"b","name":"iPhone","platform":"ios","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"full"},{"id":"c","name":"OpenClaw","platform":"linux","paired_ms":1,"last_seen_ms":2,"connected":false,"scope":"assistant"}]}"#)
         guard case .clients(let list) = try ServerView(key: .clients, data: j) else { Issue.record("not clients"); return }
         #expect(list.map { $0.assistant } == [false, false, true])
@@ -176,7 +162,6 @@ import Testing
         let (ups, lost) = welcomed(&core, welcome(resumed: false, epoch: "e2"))
         #expect(ups == [.req(id: 1, .send(thread: "t", text: "hi", local: "local-1"))])
         #expect(lost == [2])
-        // Its numbering starts again.
         #expect(core.got == nil)
         guard case .deliver = core.received(.note(Note(json: ["kind": "turn_finished", "data": "t"])!, n: 1)) else { Issue.record("note"); return }
     }
@@ -210,10 +195,8 @@ import Testing
         live(&core)
         _ = core.app(.sub(.thread("t1")))
         core.lost(unsent: [])
-        // The hello holds t1 (its snapshot hadn't come), so the server subscribes it again...
         guard case .hello(let h) = core.hello(app: "a", version: "0", platform: "ios") else { Issue.record("hello"); return }
         #expect(h.subs == [Held(view: .thread("t1"), rev: nil)])
-        // ...and closing it before the welcome must still reach the server, after the welcome.
         #expect(core.app(.unsub(.thread("t1"))).isEmpty)
         #expect(core.app(.req(id: 7, .cachedRepos)).isEmpty)
         let (ups, _) = welcomed(&core, welcome(resumed: true))
@@ -246,7 +229,6 @@ import Testing
         var core = SessionCore(id: "s1")
         live(&core)
         let ups = core.app(.sub(.thread("t1"))) + core.app(.unsub(.thread("t1")))
-        // Neither was written before the socket went.
         core.lost(unsent: ups)
         #expect(core.waiting.isEmpty)
         guard case .hello(let h) = core.hello(app: "a", version: "0", platform: "ios") else { Issue.record("hello"); return }
@@ -258,18 +240,15 @@ import Testing
         live(&core)
         _ = core.app(.req(id: 1, .archive("t")))
         let queued = core.app(.req(id: 2, .markUnread("t")))
-        // 1 was being written (it may have arrived); 2, queued behind it, never was.
         core.lost(unsent: queued)
         #expect(Array(core.inflight.keys) == [1])
         #expect(core.waiting == [.req(id: 2, .markUnread("t"))])
         _ = core.hello(app: "a", version: "0", platform: "ios")
-        // It arrived: it isn't sent again.
         let (ups, lost) = welcomed(&core, welcome(resumed: true, seen: 1))
         #expect(ups == [.req(id: 2, .markUnread("t"))] && lost.isEmpty)
         _ = core.received(.res(id: 1, result: .success(.done), n: 1))
         _ = core.received(.res(id: 2, result: .success(.done), n: 2))
         #expect(core.inflight.isEmpty)
-        // A new session: whether it arrived can't be known, so it isn't run twice; it's lost.
         _ = core.app(.req(id: 3, .archive("t")))
         core.lost(unsent: [])
         _ = core.hello(app: "a", version: "0", platform: "ios")
@@ -285,7 +264,6 @@ import Testing
         guard case .resync(.catalog, _) = core.received(.delta(.catalog, base: 5, rev: 6, ops: [])) else { Issue.record("doubt"); return }
         #expect(core.replica.rev(.catalog) == nil)
         guard case .unreadable(.catalog, _) = core.received(.snap(.catalog, rev: 7, data: ["providers": "not a list"])) else { Issue.record("unreadable"); return }
-        // Kept, with its revision, and not asked for again.
         #expect(core.replica.rev(.catalog) == 7)
     }
 
@@ -300,13 +278,11 @@ import Testing
         guard case .nothing = core.received(.synced) else { Issue.record("no connection"); return }
         _ = core.hello(app: "a", version: "0", platform: "ios")
         guard case .fail = core.received(.res(id: 1, result: .success(.done), n: 1)) else { Issue.record("an answer"); return }
-        // Not taken as had.
         #expect(core.got == nil)
         guard case .fail = core.received(.synced) else { Issue.record("synced"); return }
         #expect(core.phase == .hello)
         guard case .welcomed = core.received(.welcome(welcome(resumed: false))) else { Issue.record("welcome"); return }
         #expect(core.phase == .live)
-        // A welcome once welcomed is nothing to the session.
         guard case .nothing = core.received(.welcome(welcome(resumed: true))) else { Issue.record("again"); return }
     }
 

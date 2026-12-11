@@ -19,7 +19,6 @@ final class StartHereUITests: FlotillaUITestCase {
     func pair() throws {
         try startPairing()
         app.buttons["pairConnect"].tap()
-        // Connected, the app asks once to send notifications: allowed, so it's out of the shot.
         allowNotifications(timeout: 4)
     }
 

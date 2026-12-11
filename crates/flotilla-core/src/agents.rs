@@ -197,7 +197,6 @@ pub fn run_hook(
     let started = Instant::now();
     while run.state == "running" && started.elapsed() < hook.timeout() {
         sleep(Duration::from_millis(500));
-        // A failed look is tried again until the time is up.
         let Ok(st) = boat.command_status(sandbox, pid, run.out_at, run.err_at) else {
             continue;
         };
@@ -206,7 +205,6 @@ pub fn run_hook(
         }
     }
     if run.state == "running" {
-        // Out of time: stop it (its output so far stays). A failed stop changes nothing here.
         let _ = boat.stop_command(sandbox, pid);
         time_out(&mut run);
     }
@@ -282,7 +280,6 @@ mod tests {
         };
         save(&store, Hook::Resume, "t1", Some(&run)).unwrap();
         assert_eq!(hook_run(&store, Hook::Resume, "t1").unwrap(), Some(run));
-        // Each hook keeps its own.
         assert!(hook_run(&store, Hook::Archive, "t1").unwrap().is_none());
         save(&store, Hook::Resume, "t1", None).unwrap();
         assert!(hook_run(&store, Hook::Resume, "t1").unwrap().is_none());

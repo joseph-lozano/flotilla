@@ -85,7 +85,6 @@ fn paths(db: &Path) -> (PathBuf, PathBuf, PathBuf) {
 /// has `db`, hand it `links`.
 pub fn start(db: &Path, links: &[String], deliver: impl Fn(String) + Send + 'static) -> Start {
     let (lock_path, socket, run) = paths(db);
-    // Only this user may reach the socket: `run/` is 0700, as the server keeps it.
     if let Err(e) = std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -117,7 +116,6 @@ pub fn start(db: &Path, links: &[String], deliver: impl Fn(String) + Send + 'sta
             loop {
                 match hand_over(&socket, links) {
                     Ok(()) => return Start::Other,
-                    // No socket can be made at that path (too long): no app listens there.
                     Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return Start::First,
                     Err(e) if Instant::now() >= until => {
                         eprintln!(
@@ -128,8 +126,6 @@ pub fn start(db: &Path, links: &[String], deliver: impl Fn(String) + Send + 'sta
                     }
                     Err(_) => {}
                 }
-                // It's busy or quitting: be the app once it's gone, or ask again (it, or
-                // whichever app took its place).
                 if lock.try_lock().is_ok() {
                     listen(lock, &socket, deliver);
                     return Start::First;
@@ -166,7 +162,6 @@ fn listen(lock: File, socket: &Path, deliver: impl Fn(String) + Send + 'static) 
                 for link in links {
                     send(link, &deliver);
                 }
-                // Say so once the window took them; a window that's gone never does.
                 let until = Instant::now() + TAKE;
                 while TOOK.load(Ordering::SeqCst) < want && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(20));
@@ -252,7 +247,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("flotilla.db");
-        // The window: takes each link as it comes.
         let (tx, rx) = std::sync::mpsc::channel();
         assert!(matches!(
             start(&db, &[], move |l| {
@@ -281,8 +275,6 @@ mod tests {
         ));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "");
 
-        // A first whose window is busy (blocked for a while, then takes everything at once): a
-        // later start asks again until it's taken, rather than becoming a second app.
         let busy = dir.join("busy/flotilla.db");
         let (queued, queue) = std::sync::mpsc::channel::<String>();
         let (opened, seen) = std::sync::mpsc::channel();
@@ -308,7 +300,6 @@ mod tests {
         assert!(asked.elapsed() < Duration::from_secs(10));
         assert_eq!(seen.recv_timeout(Duration::from_secs(5)).unwrap(), link);
 
-        // Another database is another app.
         let (tx2, _rx2) = std::sync::mpsc::channel();
         assert!(matches!(
             start(&dir.join("other/flotilla.db"), &[], move |l| tx2

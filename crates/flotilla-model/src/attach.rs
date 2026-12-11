@@ -237,7 +237,6 @@ mod tests {
         assert_eq!(kind("cut", &"\u{e9}".as_bytes()[..1]), Kind::Text);
         assert_eq!(kind("pic.png", b"not really"), Kind::Image);
         std::fs::remove_dir_all(&dir).unwrap();
-        // Files sent before kinds were kept read back as Other.
         let old: Attached =
             serde_json::from_str(r#"{"path":"/tmp/a","name":"a","size":1}"#).unwrap();
         assert_eq!(old.kind, Kind::Other);

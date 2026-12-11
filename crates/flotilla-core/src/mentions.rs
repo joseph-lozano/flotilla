@@ -193,7 +193,6 @@ fn front_matter(text: &str) -> Front {
                 inside = false;
                 continue;
             }
-            // A folded or literal description goes on while it's indented.
             if block && line.starts_with([' ', '\t']) && !line.trim().is_empty() {
                 let more = line.trim();
                 f.description = if f.description.is_empty() {
@@ -369,8 +368,6 @@ not json
             std::process::id(),
             crate::util::now_ms()
         ));
-        // Claude Code's config dir on the server, with a skill and a command of its own (as
-        // in the real run recorded beside them), and one hidden from the user.
         let config = root.join("claude");
         for f in ["skills/greet/SKILL.md", "commands/ops/deploy.md"] {
             let to = config.join(f);
@@ -383,7 +380,6 @@ not json
             "---\nname: quiet\nuser-invocable: false\n---\n",
         )
         .unwrap();
-        // The repo's, as the VM listed them: a skill with the server's name, and a command.
         let in_repo = parse(
             r#"{"kind":"skill","name":"greet","description":"The repo's","harness":"claude-code","dir":"/home/user/app/.claude/skills","path":"/home/user/app/.claude/skills/greet/SKILL.md","insert":"/greet","shadowed":false}
 {"kind":"command","name":"test","description":"Run the tests","harness":"claude-code","insert":"/test","shadowed":false}
@@ -418,8 +414,6 @@ not json
                 ),
             ]
         );
-        // Then Claude Code's built-in skills, as the session's transcript lists them: not
-        // those it lists from the files above again.
         let built_in: Vec<&str> = m.entries[5..].iter().map(|e| e.name.as_str()).collect();
         assert!(built_in.contains(&"code-review") && built_in.contains(&"init"));
         assert!(!built_in.contains(&"greet") && !built_in.contains(&"ops:deploy"));
@@ -432,7 +426,6 @@ not json
             (m.root.as_str(), m.files.as_slice()),
             ("/home/user/app", ["README.md".to_string()].as_slice())
         );
-        // No transcript yet: the files' and /compact.
         let m = with_server(Mentions::default(), &config, None);
         assert_eq!(m.entries.len(), 3);
         let _ = std::fs::remove_dir_all(&root);

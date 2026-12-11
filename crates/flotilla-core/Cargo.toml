@@ -7,8 +7,6 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# For other crates' tests: `public::testing`, a stand-in for boat's host API; and agents on
-# the server run a stand-in for Claude Code, never Claude Code (`server_agents`).
 testing = []
 
 [dependencies]
@@ -27,12 +25,9 @@ dirs.workspace = true
 sha2 = "0.10"
 subtle = "2.6"
 getrandom = "0.3"
-# ES256 for APNs' provider tokens (`push`); already in the build through rustls.
 ring = "0.17"
 
 [dev-dependencies]
-# A stand-in APNs, over HTTP/2 as Apple's is (`push`'s tests); already in the build through
-# reqwest.
 h2 = "0.4"
 http = "1"
 tokio.workspace = true

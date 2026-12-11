@@ -125,7 +125,6 @@ pub fn server_id(store: &Store) -> Result<String> {
         return Ok(id);
     }
     let id = format!("srv_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    // Two first askers at once (the host and the engine): the first one written wins.
     store.conn().execute(
         "INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?1, ?2, ?3)",
         rusqlite::params![SERVER_ID_KEY, id, crate::util::now_iso()],
@@ -226,7 +225,6 @@ impl Owner {
         };
         match sb.label(SERVER_LABEL).filter(|s| !s.is_empty()) {
             Some(s) if s == self.id => Whose::Mine,
-            // An imported database's: its threads and projects came along.
             Some(s) if self.adopted.contains(&s) && knows() => Whose::Mine,
             Some(server) => Whose::Other {
                 server,
@@ -358,7 +356,6 @@ mod tests {
         store.kv_set(SERVER_ID_KEY, "srv_me").unwrap();
         store.insert_thread(&thread("t-known")).unwrap();
         let owner = Owner::load(&store).unwrap();
-        // Mine by label, whether or not this database knows the thread yet (a rebuild).
         assert_eq!(
             owner.whose(&vm(
                 "bx_1",
@@ -366,12 +363,10 @@ mod tests {
             )),
             Whose::Mine
         );
-        // Another's, even for a thread this database knows (a copied database).
         assert_eq!(
             owner.whose(&vm("bx_2", json!({"flotilla": "1", "flotilla.thread": "t-known", "flotilla.server": "srv_box", "flotilla.host": "box"}))),
             Whose::Other { server: "srv_box".into(), host: Some("box".into()) }
         );
-        // Made before labels: mine only if this database knows it.
         assert_eq!(
             owner.whose(&vm(
                 "bx_3",
@@ -415,7 +410,6 @@ mod tests {
             )),
             Whose::Mine
         );
-        // One the Mac made after the copy is still the Mac's.
         assert!(matches!(
             owner.whose(&vm(
                 "bx_2",
@@ -490,12 +484,10 @@ mod tests {
                 .token
         };
 
-        // A skill's file, kept as uploads are.
         let skill = crate::blobs::Blobs::beside(&mac_db)
             .put(b"a packed skill")
             .unwrap();
         let got = Store::import(&mac_db, &box_db, false).unwrap();
-        // `flotilla import` copies the files beside it too.
         let (to, from) = (
             crate::blobs::Blobs::beside(&box_db),
             crate::blobs::Blobs::beside(&mac_db),
@@ -522,7 +514,6 @@ mod tests {
             b.kv_get(crate::summarize::MODEL_KEY).unwrap().as_deref(),
             Some("claude-sonnet-5-5")
         );
-        // Its own id, URL, Tailscale and clients; not the Mac's.
         assert_eq!(server_id(&b).unwrap(), "srv_box");
         assert_eq!(
             b.kv_get("server_url").unwrap().as_deref(),
@@ -535,13 +526,11 @@ mod tests {
         assert!(b.authenticate(&box_token, None, now).is_ok());
         assert!(b.authenticate(&mac_token, None, now).is_err());
         assert!(b.unused_codes().unwrap().is_empty());
-        // The Mac's VMs for its threads are the box's now.
         let owner = Owner::load(&b).unwrap();
         assert!(owner.mine(&vm(
             "bx_1",
             json!({"flotilla.thread": "t-mac", "flotilla.server": "srv_mac"})
         )));
-        // The source is as it was.
         let mac = Store::open(&mac_db).unwrap();
         assert_eq!(mac.clients(now).unwrap().len(), 1);
         assert_eq!(
@@ -550,7 +539,6 @@ mod tests {
         );
         drop((b, mac));
 
-        // Now the box has threads: only --replace puts them aside.
         let e = Store::import(&mac_db, &box_db, false).unwrap_err();
         assert!(e.to_string().contains("--replace"), "{e}");
         let again = Store::import(&mac_db, &box_db, true).unwrap();
@@ -559,7 +547,6 @@ mod tests {
             adopted(&Store::open(&box_db).unwrap()).unwrap(),
             ["srv_mac"]
         );
-        // Not a database, or itself: refused.
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
         assert!(Store::import(&dir.join("notes.txt"), &box_db, true).is_err());
         assert!(Store::import(&box_db, &box_db, true).is_err());
@@ -588,13 +575,10 @@ mod tests {
             (recorded_id(&mac_db).as_deref(), moved(&mac_db)),
             (Some("srv_mac"), None)
         );
-        // No database there: nothing to say, and none is made.
         assert_eq!((recorded_id(&none), moved(&none)), (None, None));
         assert!(mark_moved(&none, &Moved::to("srv_box", None)).is_err());
         assert!(!none.exists());
 
-        // An earlier move, then the import here: the box's copy carries no marker, and says
-        // which Flotilla the source went to.
         mark_moved(&mac_db, &Moved::to("srv_old", None)).unwrap();
         assert_eq!(
             moved(&mac_db).map(|m| m.place()).as_deref(),

@@ -5,7 +5,6 @@
 pub fn parse_report(text: &str) -> Option<Vec<(&str, &str)>> {
     let rest = text.strip_prefix("[flotilla] Agents answered (")?;
     let mut out = Vec::new();
-    // By its headings, wherever they fall (a preview has it on one line).
     for part in rest.split("### \"").skip(1) {
         let Some((title, after)) = part.split_once("\" (") else {
             continue;
@@ -43,7 +42,6 @@ mod tests {
 
     #[test]
     fn a_report_reads_back_on_one_line_or_several() {
-        // As `flotilla_core::side::report` writes one (its test checks they agree).
         let text = "[flotilla] Agents answered (2):\n\n### \"Review a\" (a) finished:\n\nFine. 9/10\n\n### \"Review b\" (b) failed without an answer: no key for that model.";
         assert_eq!(
             parse_report(text),

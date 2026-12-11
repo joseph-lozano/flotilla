@@ -15,6 +15,5 @@ fn a_bind_beyond_this_machine_needs_insecure() {
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(said.contains("--insecure"), "{host}: {said}");
     }
-    // Nothing was made.
     assert!(!dir.exists());
 }

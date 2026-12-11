@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# The relay and the server together, on this machine: the Worker under `wrangler dev` and the
-# fake APNs (script/local), then the server's sender against them (push.rs's
-# `relay_end_to_end`): register, push, Forget, and APNs saying a phone's gone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export RELAY_PORT=${RELAY_PORT:-8796} APNS_PORT=${APNS_PORT:-8797}

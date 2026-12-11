@@ -263,7 +263,6 @@ impl SettingsView {
         ];
         subs.push(
             cx.subscribe_in(&instructions, window, |this, _, event, _, cx| {
-                // As they're written, so a quit with the box still open loses nothing.
                 if let InputEvent::Change | InputEvent::Blur = event {
                     this.save_instructions(cx);
                 }
@@ -351,7 +350,6 @@ impl SettingsView {
         let Some(current) = &mut self.settings else {
             return;
         };
-        // A skill being added is done once the list has a newer one of its name.
         self.adding.retain(|(name, before)| {
             !settings
                 .skills
@@ -455,7 +453,6 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             let paths = match chosen.await {
                 Ok(Ok(Some(paths))) => paths,
-                // Linux: the desktop portal's picker, which may not be running.
                 Ok(Err(e)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.skills_note = Some(format!("Couldn't open the folder picker: {e}"));
@@ -644,9 +641,6 @@ impl SettingsView {
                 .child(Icon::new(icon).small().text_color(theme.muted_foreground))
                 .child(div().flex_1().min_w_0().text_sm().truncate().child(name))
         };
-        // Where threads can live, a row each: This Mac, and the server it's paired with (to
-        // forget, in use or not); the one in use ticked, the other to use. Then connecting to a
-        // server (in place of the paired one), on a line of its own.
         let tick = || {
             div()
                 .flex_none()
@@ -689,7 +683,6 @@ impl SettingsView {
                     .child(use_("use-server", || SettingsEvent::UseServer))
             });
         }
-        // Dev: a server named by FLOTILLA_SERVER, in use but not paired.
         if let Some(s) = self
             .server
             .as_ref()
@@ -733,10 +726,8 @@ impl SettingsView {
                 );
                 clients
             }
-            // This Mac: other clients connect only while it lets them.
             None => {
                 let (on, tailscale, state) = self.clients_in.clone();
-                // Without Tailscale it listens on this Mac alone: no address to give out.
                 let reachable =
                     matches!(&state, crate::app::ClientsIn::Open(o) if !loopback(&o.url));
                 list = list.child(
@@ -783,7 +774,6 @@ impl SettingsView {
                                 .text_color(theme.muted_foreground)
                                 .child(o.url.clone()),
                         ),
-                        // Tailscale asked for but not forwarding: why.
                         crate::app::ClientsIn::Open(o) if o.tailscale.is_some() => {
                             list.child(line(
                                 format!("Tailscale: {}", o.tailscale.clone().unwrap_or_default()),
@@ -1026,9 +1016,6 @@ impl SettingsView {
         let theme = cx.theme().clone();
         let remote = self.server.is_some();
         let doctor = self.settings.as_ref().and_then(|s| s.doctor.as_ref());
-        // One line, how many of the checks pass ("6/7"), until it's opened; open by itself when
-        // one fails or warns (it needs you), or This Mac has no key to check yet.
-        // Optional parts that are off (push, remote MCP) aren't counted.
         let (ok, all) = doctor.map_or((0, 0), |d| d.tally());
         let needs_you = doctor.is_some_and(|d| {
             d.checks
@@ -1159,7 +1146,6 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Any model, even one the list doesn't offer, so a failing one can be shown.
         let (choices, index) = summary_model_choices(None, model);
         self.summary_model.update(cx, |s, cx| {
             s.set_items(choices, window, cx);
@@ -1197,7 +1183,6 @@ impl SettingsView {
     fn save_prefix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.prefix.read(cx).value().trim().to_string();
         let clean = flotilla_model::lifecycle::clean_branch_prefix(&typed);
-        // The trailing slash it adds isn't worth a note.
         let changed = typed.trim_end_matches('/') != clean.trim_end_matches('/');
         self.prefix_note = changed.then(|| match clean.as_str() {
             "" => "Git doesn't allow that; no prefix".to_string(),
@@ -1397,7 +1382,6 @@ impl Render for SettingsView {
         );
 
         let (server, clients) = self.render_server(cx);
-        // Taller than a small window: the content scrolls inside the dialog.
         scroll()
             .child(server)
             .children(clients)
@@ -1739,7 +1723,6 @@ impl Render for SettingsView {
                             .child(div().flex_1().min_w_0().child(text)),
                     )
             })
-            // Nothing to list (projects' own environments aren't shown): no section.
             .when(!self.environments.is_empty(), |el| el.child(environments))
             .child(
                 section().child(heading("Plan and billing")).child(

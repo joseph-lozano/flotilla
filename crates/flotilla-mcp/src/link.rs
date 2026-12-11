@@ -85,7 +85,6 @@ impl Link {
             match m {
                 ServerMsg::Snap { view } => {
                     let key = view.key();
-                    // A thread no tool call holds any more isn't kept.
                     if !matches!(key, ViewKey::Thread(_)) || s.held.contains_key(&key) {
                         s.views.insert(key, *view);
                     }
@@ -203,7 +202,6 @@ impl Link {
             let mut s = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             s.answers.remove(&id)
         };
-        // Taken out under the lock as it's found, so two waiters can't both have it.
         loop {
             self.wait("an answer", patience, |s| {
                 s.answers.contains_key(&id).then_some(())

@@ -72,7 +72,6 @@ pub fn check_url(url: &str) -> Result<String, String> {
         ))
     };
     let given = url.trim();
-    // The parser drops tabs and newlines inside an address; here they make it wrong.
     if given.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return refuse();
     }

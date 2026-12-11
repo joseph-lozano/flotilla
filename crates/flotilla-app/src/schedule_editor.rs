@@ -146,7 +146,6 @@ impl ScheduleEditor {
             saving: false,
             _subscriptions: vec![],
         };
-        // A new one starts an hour on (a round minute); recurring ones at 09:00.
         let first = sched::quick_times(now, &editor.zone)
             .into_iter()
             .next()
@@ -160,8 +159,6 @@ impl ScheduleEditor {
         }
         match seed.when {
             Some(When::Once { at_ms }) => once_at = at_ms,
-            // Every N hours, set before runs had to be a day apart: daily at its first run's
-            // time, for an edit to make it so.
             Some(When::Hours { from_ms, .. }) => {
                 editor.kind = Repeat::Daily;
                 at_minutes =
@@ -190,7 +187,6 @@ impl ScheduleEditor {
         if let Some(t) = NaiveTime::from_hms_opt(at_minutes / 60, at_minutes % 60, 0) {
             editor.at.update(cx, |a, cx| a.set_time(t, window, cx));
         }
-        // What's typed or picked changes the next time shown.
         let subs = vec![
             cx.subscribe(
                 &editor.once,
@@ -553,7 +549,6 @@ impl Render for ScheduleEditor {
                         theme.muted_foreground
                     })
                     .child(line)
-                    // Set on a client in another zone: its times are that zone's.
                     .when(self.zone != here, |el| {
                         el.child(
                             div()

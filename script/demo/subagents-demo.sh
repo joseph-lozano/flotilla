@@ -1,15 +1,4 @@
 #!/bin/zsh
-# The subagents demo: a Claude Code thread with two subagents (pinned while they run, then a
-# card each), then Codex and OpenCode, narrated by Marin (script/demo/subagents-demo.tsv) into
-# ~/Movies/Flotilla/flotilla-subagents.mp4.
-#
-#   script/demo/subagents-demo.sh voice     voice the narration in one take (OpenRouter's Marin)
-#   script/demo/subagents-demo.sh record [take]   record the takes (or one) into $D/{claude,codex,opencode,close}
-#   script/demo/subagents-demo.sh build     narrate and assemble each take, then join them
-#
-# Recorded as Flotilla Dev (FLOTILLA_DEV=1): its threads' VMs are labelled flotilla=dev, so the
-# release app doesn't pick them up. FLOTILLA_DEMO=1 hides the Dev tag. Build first:
-#   cargo build --release -p flotilla-app --features snapshot --target-dir target/demo
 set -eu
 root=${0:A:h:h:h}
 D=${FLOTILLA_SUBAGENTS_DIR:-/tmp/flotilla-subagents}
@@ -18,7 +7,6 @@ APP=$root/target/demo/release/flotilla-app
 narrate=(uv run --quiet --python 3.13 --with mlx-audio==0.4.2 --with soundfile python $root/script/demo/narrate.py)
 db=$D/demo.db
 
-# The default agent for the next New thread.
 agent() { sqlite3 $db "update kv set value='$1' where key='default_provider'; update kv set value='$2' where key='default_model'; update kv set value='' where key='default_effort';" }
 
 run() {
@@ -32,7 +20,6 @@ two="Use your Agent tool to start TWO subagents at the same time, in one message
 
 record() {
   mkdir -p $D
-  # A scratch database: the release one's settings, no threads or projects (kept for a retake).
   if [[ -z ${1:-} || ! -f $db ]]; then
     rm -f $db $db-wal $db-shm
     sqlite3 "$HOME/Library/Application Support/Flotilla/flotilla.db" ".backup $db"
@@ -45,27 +32,21 @@ record() {
   return 0
 }
 
-# 1. Claude Code: two subagents, pinned while they work, then a card each, one opened. The
-# pointer stays on the rows' empty right side, off their words.
 claude() {
   agent claude-code claude-haiku-5-5
   run $D/claude "wait:3500;step:new-thread;wait:1200;rec:start:15;caption:Subagents;glide:730,360,600;type:$two;wait:500;glide:1065,426,500;click:1065,426;wait:2500;rec:pause;until:subagents,240;wait:1500;rec:resume;caption:Pinned while they work;glide:640,97,700;wait:5600;caption:Each one, live;step:pinned-open;wait:7600;rec:pause;until:idle,300;wait:2000;rec:resume;caption:A card each;glide:840,290,700;wait:6400;caption:Open a card;glide:840,356,500;step:subagent-open;wait:1500;scroll:730,450,-250;wait:3600;rec:stop"
 }
 
-# 2. Codex: the same, from what Codex records (boat shows none of it).
 codex() {
   agent codex gpt-5.6-terra
   run $D/codex "wait:3500;step:new-thread;wait:1000;type:${two//Agent tool/spawn_agent tool} Wait for both with wait_agent.;glide:1065,426,500;click:1065,426;wait:2000;until:subagents,240;wait:1500;rec:start:15;caption:Codex too;wait:3200;rec:pause;until:idle,300;wait:3000;rec:resume;glide:840,300,600;wait:4800;rec:stop"
 }
 
-# 3. OpenCode: a subagent's card opened, with the task the agent gave it.
 opencode() {
   agent opencode gpt-5.6-terra
   run $D/opencode "wait:3500;step:new-thread;wait:1000;type:Use your task tool to start ONE subagent described as 'Check the system'. Have it run uname -a, then df -h /, and report in one sentence. Don't run anything yourself. Then sum up its report in one sentence.;glide:1065,426,500;click:1065,426;wait:2000;until:idle,300;wait:3000;rec:start:15;caption:And OpenCode;glide:840,280,600;step:subagent-open;wait:3900;rec:stop"
 }
 
-# 4. The three threads in the sidebar, the first one open (the pointer kept off the rows,
-# whose hover cards would cover them).
 close() {
   agent claude-code claude-haiku-5-5
   run $D/close "wait:3500;step:thread;wait:1500;rec:start:15;caption:Flotilla;glide:760,560,900;wait:7400;rec:stop"

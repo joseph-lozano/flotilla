@@ -64,7 +64,6 @@ final class ScheduleUITests: FlotillaUITestCase {
         let kind = any("laterKind")
         XCTAssertTrue(kind.waitForExistence(timeout: 5))
         kind.tap()
-        // Nothing more often than daily.
         XCTAssertTrue(app.buttons["Weekly"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Every N hours"].exists, "no every N hours")
         sleep(1)

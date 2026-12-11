@@ -1,4 +1,3 @@
-// Vitest's global setup, in Node: the fake APNs the Worker under test sends to.
 import { start } from "./fake-apns.mjs";
 
 export default async function ({ provide }) {

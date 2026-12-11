@@ -365,7 +365,6 @@ pub fn run_as(cmd: Cmd, address: &str, token: Option<Secret>) -> Result<(), Stri
                 follow(&mut c, &id, false)?;
             }
         }
-        // The server steers while a turn runs, and prompts otherwise.
         Cmd::Steer { thread, text } => {
             send(&mut c, &thread, text)?;
         }
@@ -382,7 +381,6 @@ pub fn run_as(cmd: Cmd, address: &str, token: Option<Secret>) -> Result<(), Stri
                 .into_iter()
                 .chain(detail.messages)
             {
-                // Verbose shows tool inputs whole: those cut on the wire are fetched.
                 let m = if verbose && !m.cut.is_empty() {
                     c.uncut(&t.thread.id, m)?
                 } else {
@@ -604,7 +602,6 @@ fn send(c: &mut Conn, thread: &str, text: String) -> Result<String, String> {
 fn done(c: &mut Conn, thread: &str, req: impl FnOnce(String) -> Request) -> Result<(), String> {
     let t = c.find(thread)?;
     c.ask(req(t.thread.id.clone()))?;
-    // The views it changed came before the answer.
     match c.row(&t.thread.id)? {
         Some(s) => println!("{}", thread_line(&s.thread)),
         None => println!("{}", t.thread.id),
@@ -617,7 +614,6 @@ fn done(c: &mut Conn, thread: &str, req: impl FnOnce(String) -> Request) -> Resu
 fn follow(c: &mut Conn, id: &str, from_start: bool) -> Result<(), String> {
     let mut out = std::io::stdout();
     if from_start {
-        // What came before the view, once: the loop prints the view's as they settle.
         let first = c.detail(id)?;
         for m in c.older(id, &first)? {
             print_message(&m, false, "");
@@ -688,14 +684,10 @@ fn follow_views(
         let row = c.row(id)?;
         let now_busy = row.as_ref().is_some_and(busy);
         was_busy |= now_busy;
-        // Done once it was at work and isn't, or it never got going.
         if (was_busy && !now_busy)
             || (!now_busy && started.elapsed() > Duration::from_secs(60))
             || row.is_none()
         {
-            // The server sends the sidebar before the thread's view: the row can say the turn's
-            // over while the view with its last messages (Codex's answer, which comes with the
-            // turn's end) is still on its way. Take what's still coming, then look once more.
             let until = Instant::now() + SETTLED_PATIENCE;
             while Instant::now() < until && c.pump(SETTLED_QUIET)? {}
             shown.settle(out, &c.detail(id)?.messages).map_err(io)?;

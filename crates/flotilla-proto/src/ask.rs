@@ -142,7 +142,6 @@ mod tests {
         };
         assert_eq!(questions(&m), qs);
         assert_eq!(answers(&m), Some(tidied));
-        // Only the fields that are set go on the wire.
         assert_eq!(
             serde_json::to_string(&qs[0]).unwrap(),
             r#"{"question":"Which file name should I create?","options":[{"label":"alpha.txt (recommended)"},{"label":"beta.txt"}]}"#

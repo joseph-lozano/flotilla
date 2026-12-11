@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-# Make the docs' Markdown from their HTML, so the two can't drift:
-#
-#   - www/docs/<version>/<page>.md beside each <page>.html, the same content, its links
-#     pointing at the other .md pages (the llms.txt convention: the same URL with .md);
-#   - www/docs/<version>/prompt-<name>.md, the text of each setup prompt
-#     (<div class="cmd prompt" data-prompt="<name>">);
-#   - www/llms.txt (https://llmstxt.org) and www/llms-full.txt (every page in one file), for
-#     the default version in www/docs/versions.json;
-#   - the setup prompts on the home page (<code id="prompt-<name>">), from the default version.
-#
-#   script/docs-md            # write them
-#   script/docs-md --check    # change nothing; fail if any is missing or stale
-#
-# Only Python's standard library. script/docs-release runs it after freezing a version.
 import html.parser
 import json
 import re
@@ -24,7 +10,6 @@ ROOT = Path(__file__).resolve().parent.parent
 WWW = ROOT / "www"
 DOCS = WWW / "docs"
 
-# The setup prompts, as llms.txt lists them.
 PROMPTS = {
     "desktop": ("Install and set up the desktop app",
                 "for a coding agent on a Mac or Linux desktop: check what's needed, get the app, connect boat.dev, start a first thread"),
@@ -100,7 +85,6 @@ def tag(name, cls=None):
     return lambda n: n.tag == name and (cls is None or cls in n.classes())
 
 
-# The page being made, and each page's heading ids with the anchors Markdown gives them.
 HERE = {"page": "", "anchors": {}}
 
 
@@ -135,7 +119,6 @@ def href_md(href):
     elif re.fullmatch(r"[\w.-]+\.html", path):
         path = path[:-5] + ".md"
     elif path.startswith("../"):
-        # Outside this version's folder: the site's own page.
         parts = path.split("/")
         while parts and parts[0] == "..":
             parts.pop(0)
@@ -195,7 +178,6 @@ def flat(node):
 
 
 def para(node):
-    # A paragraph mustn't start like a heading, a quote or a list item.
     return re.sub(r"^([#>+-]|\d+[.)])(?=\s)", r"\\\1", flat(node))
 
 
@@ -415,7 +397,6 @@ def main():
         raise SystemExit("usage: script/docs-md [--check]")
     files = outputs()
     stale = [p for p, text in files.items() if not p.exists() or p.read_text() != text]
-    # A .md with no page or prompt to make it from.
     extra = [p for v in DOCS.iterdir() if v.is_dir() for p in v.glob("*.md") if p not in files]
     if check:
         for p in stale:

@@ -119,7 +119,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     let tcp = Target::parse(&format!("ws://{addr}")).unwrap();
     let unix = Target::Unix(socket.clone());
 
-    // The view: its newest pages, and the big result cut.
     let live = Live {
         status: SyncStatus::default(),
         github: GhStatus::Unknown,
@@ -131,8 +130,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     assert_eq!(view.older, 150);
     assert_eq!(view.pages.len(), 6);
 
-    // Each older page, with a token over TCP and with none over the socket: what the view's
-    // marks say, and together every message before the view.
     let mut older = Vec::new();
     for page in 0..view.older / PAGE {
         let before = (page + 1) * PAGE;
@@ -160,7 +157,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     assert_eq!(parsed["command"], "cat big.log");
     assert!(parsed["content"].as_str().unwrap().ends_with('…'));
 
-    // The whole of it, by its mark, either way in.
     let whole = flotilla_client::full(&tcp, Some(&token), "t1", big.seq, &big.cut[0]).unwrap();
     assert_eq!(whole.len() as u64, big.cut[0].bytes);
     assert_eq!(
@@ -176,7 +172,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     let e = flotilla_client::full(&tcp, Some(&token), "t1", big.seq, &stale).unwrap_err();
     assert!(e.contains("changed"), "{e}");
 
-    // Refused over TCP without a token, or a wrong one.
     for t in [
         None,
         Some(Secret(
@@ -195,7 +190,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
         ),
     );
     assert!(status.contains("401"), "{status}");
-    // A web page, even with a token.
     let status = get(
         &addr,
         &format!(
@@ -204,7 +198,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
         ),
     );
     assert!(status.contains("403"), "{status}");
-    // Pages that aren't: not on a page boundary, none, past the end, another thread.
     for before in ["0", "49", "-50", "x", "100000"] {
         let status = get(
             &addr,
@@ -229,7 +222,6 @@ fn older_pages_and_whole_strings_need_what_everything_else_needs() {
     let e = flotilla_client::history(&tcp, Some(&token), "nope", 50).unwrap_err();
     assert!(e.contains("no page"), "{e}");
 
-    // Revoked: refused at once, and the other client still reads.
     assert!(store.revoke_client(&phone.client).unwrap());
     let e = flotilla_client::history(&tcp, Some(&token), "t1", 50).unwrap_err();
     assert!(e.contains("isn't paired"), "{e}");

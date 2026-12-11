@@ -98,14 +98,12 @@ impl NewThreadPage {
                 .placeholder("What should the agent do?")
                 .submit_on_enter(true)
         });
-        // The arrows and clicks move the caret without an edit: the menu follows it too.
         let caret = cx.observe(&prompt, |this, _, cx| this.caret_moved(cx));
         let sub = cx.subscribe_in(&prompt, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter {
                 shift: false,
                 secondary,
             } => this.start(*secondary, window, cx),
-            // The send button enables once there's text.
             InputEvent::Change => this.follow_prompt(cx),
             InputEvent::Blur => {
                 this.menu.close();
@@ -315,7 +313,6 @@ impl NewThreadPage {
         if self.projects.iter().any(|p| p.id == project) {
             self.set_project(Some(project.to_string()), window, cx);
         }
-        // The fix goes on a new branch from the default branch.
         self.on_branch = None;
         self.refresh_branches(window, cx);
         self.error = None;
@@ -528,7 +525,6 @@ impl NewThreadPage {
             choice.apply(p, window, cx);
             p.focus(window, cx);
         });
-        // A folder stays open: list what's in it.
         if choice.folder {
             self.follow_prompt(cx);
         }
@@ -725,7 +721,6 @@ impl NewThreadPage {
             cx.notify();
             return;
         }
-        // Several from one prompt: each branch carries its model's name, so they differ.
         let several = models.len() > 1;
         let threads = models
             .into_iter()
@@ -749,8 +744,6 @@ impl NewThreadPage {
             .collect();
         self.error = None;
         if stay {
-            // Ready for the next one now: the prompt, files and size picked go; the rest
-            // stays.
             self.prompt
                 .update(cx, |p, cx| p.set_value(String::new(), window, cx));
             self.attachments.clear();
@@ -816,7 +809,6 @@ impl Render for NewThreadPage {
             cx,
             |p: &mut NewThreadPage, i, _| p.attachments.remove(i),
         );
-        // With No project there's nothing to offer; a project's list comes from its threads.
         let menu = self.project.is_some().then(|| {
             let waiting = match &self.mentions {
                 Some((id, Some(_))) if Some(id) == self.project.as_ref() => "",
@@ -884,7 +876,6 @@ impl Render for NewThreadPage {
                 },
             )
         };
-        // A set width: the select's trigger fills whatever it's given.
         let branch_menu = self.chosen().map(|_| {
             div().flex_none().w(px(240.)).child(
                 Select::new(&self.branch)
@@ -941,8 +932,6 @@ impl Render for NewThreadPage {
                                         div()
                                             .px_3()
                                             .pt_3()
-                                            // While the menu has rows, the arrows move through them, Enter and
-                                            // Tab pick one and Escape closes it.
                                             .capture_action(cx.listener(|this, _: &gpui_kit::component::input::MoveUp, _, cx| {
                                                 if this.menu_ready(cx) {
                                                     this.menu.step(-1);
@@ -962,13 +951,11 @@ impl Render for NewThreadPage {
                                                     this.accept_mention(None, window, cx);
                                                     cx.stop_propagation();
                                                 } else if !e.shift && !e.secondary && this.menu.is_open() {
-                                                    // Nothing to pick: Enter closes the menu rather than send the sign.
                                                     this.menu.dismiss();
                                                     cx.notify();
                                                     cx.stop_propagation();
                                                 }
                                             }))
-                                            // Whole characters (an emoji family, a flag, an accented letter), not code points.
                                             .capture_action(cx.listener(|this, _: &gpui_kit::component::input::MoveLeft, window, cx| {
                                                 if this.prompt.update(cx, |c, cx| crate::graphemes::handle(c, crate::graphemes::Key::Left, window, cx)) {
                                                     cx.stop_propagation();
@@ -1111,7 +1098,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(start_room(&u), Some(0));
-        // With extra starts on, boat starts past the windows (billed); only running VMs count.
         let extra = |cap_reached| {
             Some(flotilla_proto::ExtraStarts {
                 on: true,
