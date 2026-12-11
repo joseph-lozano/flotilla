@@ -819,7 +819,8 @@ impl State {
     }
 
     /// If `note` is one that notifies (`flotilla_core::push::alert`, the one rule): every
-    /// client is told, after the note itself, and the phones that registered are pushed it.
+    /// client is told, after the note itself, and the phones that registered are pushed it, with
+    /// how many threads are unread (counted now: the sidebar isn't computed until the flush).
     fn alert_for(&mut self, note: &Note) {
         let Some(alert) = self
             .store
@@ -834,6 +835,11 @@ impl State {
                 .filter(|t| push.reaches(t))
                 .collect();
             if !targets.is_empty() {
+                read_open(store, &self.open, &self.keep_unread);
+                match store.thread_summaries() {
+                    Ok(threads) => push.set_unread(flotilla_proto::thread::unread(&threads)),
+                    Err(e) => eprintln!("[push] couldn't count the unread threads: {e}"),
+                }
                 push.push(flotilla_core::push::Job::new(
                     &alert,
                     &self.info.id,
@@ -3047,13 +3053,7 @@ impl State {
             || dirty.contains(&ViewKey::Sidebar)
             || self.sidebar.is_none();
         if sidebar_due {
-            for id in self
-                .open
-                .iter()
-                .filter(|id| !self.keep_unread.contains(*id))
-            {
-                let _ = store.mark_viewed(id);
-            }
+            read_open(store, &self.open, &self.keep_unread);
             let live = Live {
                 status: self.status.clone(),
                 github: self.github.clone(),
@@ -3064,6 +3064,9 @@ impl State {
                 Ok(s) => {
                     if subs.contains(&ViewKey::Sidebar) {
                         out.push(View::Sidebar(s.clone()));
+                    }
+                    if let Some(push) = &self.push {
+                        push.set_unread(flotilla_proto::thread::unread(&s.threads));
                     }
                     self.sidebar = Some(s);
                 }
@@ -3236,6 +3239,13 @@ fn last_usage(store: &Store) -> Option<Usage> {
         .ok()
         .flatten()
         .and_then(|j| serde_json::from_str(&j).ok())
+}
+
+/// Threads open somewhere are read by being on screen, but for those marked unread there.
+fn read_open(store: &Store, open: &[String], keep_unread: &HashSet<String>) {
+    for id in open.iter().filter(|id| !keep_unread.contains(*id)) {
+        let _ = store.mark_viewed(id);
+    }
 }
 
 fn reply(o: Outcome) -> Reply {
@@ -6012,6 +6022,97 @@ mod tests {
         assert!(
             opened.contains(r#""server":"srv_test""#) && opened.contains(r#""thread":"t1""#),
             "{opened}"
+        );
+    }
+
+    #[test]
+    fn a_notification_counts_the_unread_threads_as_the_sidebar_will() {
+        use flotilla_core::push::{self, Mode};
+        let key: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let (relay, sent) = push::testing::fake_relay(Vec::<u16>::new());
+        let mut f = fixture("badge");
+        for id in ["done", "other", "handed", "read", "open", "kept", "away"] {
+            f.store().insert_thread(&thread(id, None)).unwrap();
+            f.store().mark_viewed(id).unwrap();
+        }
+        flotilla_core::orchestrate::set_parent(f.store(), "handed", "read").unwrap();
+        f.state.push_as(Ok(Some(Mode::Relay(relay.clone()))));
+        let (phone, _) = paired(&f, "iPhone");
+        let c = f.connect_peer("phone", Peer::Client(phone), None, vec![], None);
+        f.ask_on(
+            c,
+            1,
+            Request::RegisterPush(flotilla_proto::PushToken {
+                token: flotilla_proto::Secret("ab".repeat(32)),
+                env: s("production"),
+                topic: s("com.useflotilla.flotilla"),
+                relay: Some(flotilla_proto::PushRelay {
+                    url: relay,
+                    handle: s("giLjuhbbFalUBROEtNqwBg"),
+                    secret: flotilla_proto::Secret("S".repeat(43)),
+                    key: flotilla_proto::Secret(s("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")),
+                }),
+            }),
+        );
+        f.sub(ViewKey::Sidebar);
+        f.sub(ViewKey::Thread(s("open")));
+        f.sub(ViewKey::Thread(s("kept")));
+        f.ask(2, Request::MarkUnread(s("kept")));
+        f.flush();
+        f.flush_raw(c);
+        for id in ["other", "handed", "open", "away"] {
+            f.store().mark_unread(id).unwrap();
+        }
+        f.store().set_archived("away", true).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let event = serde_json::json!({
+            "id": "e1",
+            "type": "result",
+            "taskId": "p1",
+            "conversationId": "c",
+            "timestamp": flotilla_core::util::now_ms(),
+            "data": {},
+        });
+        f.store()
+            .apply_events(
+                "done",
+                &[flotilla_proto::thread::RawEvent::from_value(event)],
+                true,
+            )
+            .unwrap();
+
+        f.engine(Event::TurnFinished(s("done")));
+        f.engine(Event::Changed(Changes::everything()));
+        let shown = flotilla_proto::thread::unread(&sidebar(&f.flush()).unwrap().threads);
+        assert_eq!(shown, 4, "done, other, handed and kept");
+        let pushed = |n: usize| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while sent.lock().unwrap().len() < n && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let sent = sent.lock().unwrap();
+            let note = push::open(&key, sent[n - 1]["ciphertext"].as_str().unwrap()).unwrap();
+            serde_json::from_str::<serde_json::Value>(&note).unwrap()["aps"]["badge"].clone()
+        };
+        assert_eq!(pushed(1), shown);
+
+        for id in ["done", "other", "handed", "kept"] {
+            f.ask(3, Request::MarkViewed(s(id)));
+        }
+        f.flush();
+        f.store().set_archived("away", false).unwrap();
+        f.engine(Event::PrMerged {
+            thread: s("read"),
+            number: 1,
+            title: s("x"),
+            branch: s("main"),
+            archived: false,
+        });
+        f.flush();
+        assert_eq!(
+            pushed(2),
+            1,
+            "brought back, though no sidebar has said so yet"
         );
     }
 

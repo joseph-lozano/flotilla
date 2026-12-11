@@ -4,9 +4,10 @@ import UserNotifications
 
 /// Puts in the words of a notification that came through the push relay: the relay sends only
 /// "Flotilla: New activity" with the server's ciphertext (`e`), which this phone's key opens
-/// into the notification its server wrote (title, body, grouping, and the `flotilla` fields a
-/// tap reads). One it can't open (no key here, another server's, a key since forgotten), or one
-/// sealed more than a day ago (replayed), shows as it came: the neutral alert.
+/// into the notification its server wrote (title, body, grouping, the badge on the app's icon,
+/// and the `flotilla` fields a tap reads). One it can't open (no key here, another server's, a
+/// key since forgotten), or one sealed more than a day ago (replayed), shows as it came: the
+/// neutral alert, with the badge left alone.
 nonisolated final class NotificationService: UNNotificationServiceExtension {
     private var deliver: ((UNNotificationContent) -> Void)?
     private var content: UNMutableNotificationContent?
@@ -21,6 +22,7 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
             content.title = note.title
             content.body = note.body
             if let thread = note.threadID { content.threadIdentifier = thread }
+            if let badge = note.badge { content.badge = NSNumber(value: badge) }
             var info = content.userInfo
             info["e"] = nil
             info["flotilla"] = note.flotilla

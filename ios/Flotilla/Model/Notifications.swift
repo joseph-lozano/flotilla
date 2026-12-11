@@ -51,6 +51,8 @@ final class Notifications {
     private(set) var access: NotificationAccess?
     @ObservationIgnored private let permission: any NotificationPermission
     @ObservationIgnored private var count: Int?
+    /// The icon may not say `count` any more.
+    @ObservationIgnored private var uncertain = false
 
     init(permission: any NotificationPermission = Notifications.forLaunch()) {
         self.permission = permission
@@ -70,10 +72,17 @@ final class Notifications {
         if access == .allowed { allowed() }
     }
 
-    /// Put `count` (the unread threads) on the app's icon. iOS ignores it until it lets Flotilla
-    /// notify, so it's put there again then.
+    /// The app came back: a notification may have put its own count on the icon meanwhile.
+    func cameBack() async {
+        uncertain = true
+        await refresh()
+    }
+
+    /// Put `count` (the unread threads) on the app's icon, if it doesn't say it already. iOS
+    /// ignores it until it lets Flotilla notify, so it's put there again then.
     func badge(_ count: Int) {
-        guard count != self.count else { return }
+        guard uncertain || count != self.count else { return }
+        uncertain = false
         self.count = count
         permission.badge(count)
     }
@@ -105,6 +114,8 @@ final class StandInPermission: NotificationPermission {
     private(set) var requests = 0
     private(set) var registered = 0
     private(set) var badges: [Int] = []
+    /// What the icon says: the app's last count, or a notification's since.
+    private(set) var icon = 0
 
     init(_ now: UNAuthorizationStatus, answer: UNAuthorizationStatus? = nil) {
         self.now = now
@@ -120,6 +131,12 @@ final class StandInPermission: NotificationPermission {
 
     func register() { registered += 1 }
 
-    func badge(_ count: Int) { badges.append(count) }
+    func badge(_ count: Int) {
+        badges.append(count)
+        icon = count
+    }
+
+    /// A notification put `badge` on the icon.
+    func pushed(badge: Int) { icon = badge }
 }
 #endif

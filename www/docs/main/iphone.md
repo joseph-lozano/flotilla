@@ -88,7 +88,7 @@ The app asks to send notifications the first time it connects. With notification
 - a scheduled prompt didn't run;
 - a project's setup fails.
 
-Tap one to open its thread. While the app is open, it doesn't notify you about the thread you're reading. The app's icon shows how many threads are unread, as of when the app was last open.
+Tap one to open its thread. While the app is open, it doesn't notify you about the thread you're reading. The app's icon shows how many threads are unread, as of the latest notification or when the app was last open.
 
 ### How they reach your phone
 

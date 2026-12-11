@@ -16,7 +16,7 @@
 //! - **The badge** counts the sidebar's Unread threads, so it clears as they're read.
 //! - **Settings → Notifications**, kept in `client.json` (on unless switched off), covers both.
 
-use flotilla_proto::{Activity, Alert, AlertKind, ThreadSummary};
+use flotilla_proto::{Alert, AlertKind};
 use gpui_kit::{App, Global, SharedString, SystemNotification};
 use std::collections::VecDeque;
 
@@ -89,12 +89,7 @@ pub fn target(tag: &str) -> Option<(String, Target)> {
 /// The Dock's count: threads the sidebar marks unread, whatever its filter. A thread another
 /// handed work to has a row of its own too, nested under that one (wherever that one is
 /// listed), so it counts as any other.
-pub fn unread(summaries: &[ThreadSummary]) -> usize {
-    summaries
-        .iter()
-        .filter(|s| s.activity == Activity::Unread)
-        .count()
-}
+pub use flotilla_proto::thread::unread;
 
 /// What's been shown, what the computer allows, and what the badge says: one for the app,
 /// however many windows it has.
@@ -446,7 +441,7 @@ mod launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flotilla_proto::{Thread, ThreadState};
+    use flotilla_proto::{Activity, Thread, ThreadState, ThreadSummary};
 
     fn alert(kind: AlertKind, thread: Option<&str>, about: &str) -> Alert {
         Alert {

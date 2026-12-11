@@ -94,7 +94,7 @@ What it asks APNs for, with `apns-push-type: alert`, priority 10, a 24-hour expi
 The relay never decrypts anything. For anyone writing a server or an app:
 - ChaCha20-Poly1305, with the phone's 32-byte key (base64 in `push.register`), a random 12-byte nonce and no associated data.
 - `ciphertext` is base64 (standard, padded) of nonce ‖ ciphertext ‖ tag, which is CryptoKit's `ChaChaPoly.SealedBox.combined`.
-- The plaintext is the JSON the server would have sent APNs itself: `aps.alert.title` and `body`, `aps.thread-id`, and `flotilla` (`server`, `kind`, `thread`) for where a tap goes.
+- The plaintext is the JSON the server would have sent APNs itself: `aps.alert.title` and `body`, `aps.thread-id`, `aps.badge` (how many threads are unread, left out at 0), and `flotilla` (`server`, `kind`, `thread`) for where a tap goes.
 - `collapse` is the first 32 hex digits of HMAC-SHA256(key, `"collapse:" + <kind>:<id>`), so a newer notification about the same thing replaces the last without the relay learning what it's about.
 - `test/vectors.json` has vectors, made with Node (`script/make-vectors.mjs`) and checked by the Rust and Swift tests.
 

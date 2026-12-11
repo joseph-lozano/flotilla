@@ -158,6 +158,15 @@ pub struct ThreadSummary {
     pub opens: Option<crate::search::Opens>,
 }
 
+/// How many threads are unread, nested or not: the count on the apps' icons, and in the
+/// notifications phones get.
+pub fn unread(threads: &[ThreadSummary]) -> usize {
+    threads
+        .iter()
+        .filter(|s| s.activity == Activity::Unread)
+        .count()
+}
+
 /// One row of a thread as shown: a prompt, steer, reply, tool call or notice, derived from
 /// boat's events and what was sent. Ordered by `seq`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

@@ -34,6 +34,7 @@ extension RelayKeychainUsers {
         let threadIdentifier: String
         let flotilla: [String: String]?
         let sealed: Bool
+        let badge: Int?
 
         init(_ c: UNNotificationContent) {
             title = c.title
@@ -41,6 +42,7 @@ extension RelayKeychainUsers {
             threadIdentifier = c.threadIdentifier
             flotilla = c.userInfo["flotilla"] as? [String: String]
             sealed = c.userInfo["e"] != nil
+            badge = c.badge?.intValue
         }
     }
 
@@ -69,12 +71,14 @@ extension RelayKeychainUsers {
         #expect(rest == ".com.useflotilla.flotilla.shared")
     }
 
-    /// The vectors' first note, sealed `age` seconds ago with the vectors' key.
-    func note(sealed age: TimeInterval) -> String {
+    /// The vectors' first note, sealed `age` seconds ago with the vectors' key, with `badge`
+    /// (none: from an older server).
+    func note(sealed age: TimeInterval, badge: Int? = nil) -> String {
         let v = Self.vectors
         let at = Int64(Date().timeIntervalSince1970 - age)
-        let plaintext = v.seals[0].plaintext.replacingOccurrences(of: #""sent_at":1793664000"#, with: #""sent_at":\#(at)"#)
+        var plaintext = v.seals[0].plaintext.replacingOccurrences(of: #""sent_at":1793664000"#, with: #""sent_at":\#(at)"#)
         #expect(plaintext != v.seals[0].plaintext)
+        if let badge { plaintext = plaintext.replacingOccurrences(of: #"{"aps":{"#, with: #"{"aps":{"badge":\#(badge),"#) }
         return PushSeal.seal(Data(plaintext.utf8), key: v.key)!
     }
 
@@ -86,17 +90,23 @@ extension RelayKeychainUsers {
         #expect(shown.threadIdentifier == "t1")
         #expect(!shown.sealed)
         #expect(shown.flotilla == ["server": "srv_3f5c1a7e92d4", "kind": "turn_finished", "thread": "t1"])
+        #expect(shown.badge == nil, "an older server's leaves the badge as it was")
+    }
+
+    @Test func `a relayed notification puts its server's count on the icon`() async {
+        let shown = await deliver(note(sealed: 60, badge: 3), key: Self.vectors.key)
+        #expect(shown.badge == 3 && shown.title == "Fix flaky retry test")
     }
 
     @Test func `one it can't open stays the neutral alert`() async {
         let v = Self.vectors
         for key in [v.other_key, nil] as [String?] {
-            let shown = await deliver(note(sealed: 60), key: key)
+            let shown = await deliver(note(sealed: 60, badge: 3), key: key)
             #expect(shown.title == "Flotilla" && shown.body == "New activity")
-            #expect(shown.flotilla == nil && shown.sealed)
+            #expect(shown.flotilla == nil && shown.sealed && shown.badge == nil)
         }
-        let replayed = await deliver(note(sealed: PushNote.maxAge + 60), key: v.key)
-        #expect(replayed.title == "Flotilla" && replayed.body == "New activity" && replayed.flotilla == nil)
+        let replayed = await deliver(note(sealed: PushNote.maxAge + 60, badge: 3), key: v.key)
+        #expect(replayed.title == "Flotilla" && replayed.body == "New activity" && replayed.flotilla == nil && replayed.badge == nil)
         let garbled = await deliver("not a ciphertext", key: v.key)
         #expect(garbled.title == "Flotilla" && garbled.body == "New activity")
     }

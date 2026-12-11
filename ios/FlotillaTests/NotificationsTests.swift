@@ -78,6 +78,21 @@ struct NotificationsTests {
         #expect(p.badges == [2, 0, 3, 3])
     }
 
+    /// The app says 2, a notification makes it 3 while the app is away, one is read on the Mac:
+    /// 2 again must reach the icon.
+    @Test func `the same count as last time is put over what a notification left`() async {
+        let p = StandInPermission(.authorized)
+        let n = Notifications(permission: p)
+        await n.refresh()
+        n.badge(2)
+        p.pushed(badge: 3)
+        await n.cameBack()
+        n.badge(2)
+        #expect(p.icon == 2)
+        n.badge(2)
+        #expect(p.badges == [2, 2], "and only once")
+    }
+
     @Test func `allowed before any threads come, the icon is left as it was`() async {
         let p = StandInPermission(.authorized)
         await Notifications(permission: p).refresh()
