@@ -119,7 +119,6 @@ pub fn setup(o: Options) -> Result<(), String> {
     println!("7. Remote MCP (optional)");
     remote_mcp(&o, &ask, &store)?;
 
-    // Pairing links give this out until `flotilla serve` says where it is.
     let url = match &name {
         Some(name) => format!("https://{name}"),
         None => store
@@ -294,7 +293,6 @@ fn push(o: &Options, store: &Store) -> Result<(), String> {
             .or_else(|| flotilla_core::push::key_id_of_file(&a.key))
             .ok_or("Say the key's id: --apns-key-id")?;
         let kept = flotilla_core::push::keepable(&text)?;
-        // Checked whole before anything is kept.
         flotilla_core::push::Config::new(&kept, &key_id, &a.team_id)?;
         let at = secrets::store()
             .set(Name::ApnsKey, &kept)
@@ -315,7 +313,6 @@ fn push(o: &Options, store: &Store) -> Result<(), String> {
 fn github(ask: &Asker) {
     let mut d = doctor::github(&System);
     say(&d);
-    // gh's own sign-in can be fixed from here; the rest is up to you.
     let fixable = |d: &Diagnosis| {
         d.health == Health::Fail && d.fix.first().is_some_and(|f| f.starts_with("gh auth "))
     };
@@ -364,7 +361,6 @@ fn agents(
             None
         }
     };
-    // One kept that you'd rather replace stays until another is kept.
     let mut old = None;
     let mut candidate = match (given, kept) {
         (Some(g), _) => Some(g),
@@ -383,7 +379,6 @@ fn agents(
         }
         (None, None) => None,
     };
-    // `claude setup-token` ran: a token that didn't work is pasted again, not made again.
     let mut made = false;
     for _ in 0..3 {
         let (token, source) = match candidate.take() {
@@ -493,8 +488,6 @@ fn tailscale(o: &Options, ask: &Asker, store: &Store) -> Option<String> {
         println!("   Off: the server answers on this machine only.");
         return None;
     }
-    // The checks' own verdict, as `flotilla doctor` gives it, and the name from what it read:
-    // read now, after any question.
     let (d, name) = doctor::tailscale_ready(flotilla_core::tailscale::status());
     say(&d);
     name
@@ -782,7 +775,6 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(funnel.funnel && funnel.url.is_none() && funnel.port == 8787);
-        // A port changes the port, and keeps how it's published.
         assert_eq!(
             mcp_wanted(
                 &McpFlags {
@@ -797,7 +789,6 @@ mod tests {
                 ..kept.clone()
             })
         );
-        // An address published elsewhere takes Funnel's place.
         let url = mcp_wanted(
             &McpFlags {
                 url: Some("https://mcp.example.com/".into()),
@@ -869,7 +860,6 @@ mod tests {
             start_command(&paths(None, None), true),
             "flotilla service install (or flotilla serve)"
         );
-        // Secrets kept elsewhere: the server is told where.
         let elsewhere =
             crate::Paths::resolve(Some("/srv/fl".into()), None, Some("/srv/private".into()))
                 .unwrap();
@@ -1037,16 +1027,13 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("Kept in "), "{said}");
-        // Never the token itself.
         assert!(!said.contains("oat01"), "{said}");
-        // The empty paste wasn't tried.
         assert_eq!(
             *claude.tried.borrow(),
             ["sk-ant-oat01-bad", "sk-ant-oat01-good"]
         );
         assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-good"));
 
-        // Run again: the one kept, kept, without making another.
         let term = FakeTerm::new(true, &[true], &[]);
         assert!(agents(None, &store, &claude, &term));
         assert!(
@@ -1055,12 +1042,10 @@ mod tests {
             term.said()
         );
 
-        // Or replaced with a new one.
         let claude = FakeClaude::new(&["sk-ant-oat01-good", "sk-ant-oat01-new"]);
         let term = FakeTerm::new(true, &[false, true], &["sk-ant-oat01-new"]);
         assert!(agents(None, &store, &claude, &term));
         assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-new"));
-        // Not made after all: the old one stays.
         let term = FakeTerm::new(true, &[false, false], &[]);
         assert!(!agents(None, &store, &claude, &term));
         assert!(term.said().contains("stays"), "{}", term.said());
@@ -1085,13 +1070,11 @@ mod tests {
         );
         assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-file"));
 
-        // One that doesn't work isn't kept, even on a terminal: the file is what was asked for.
         let term = FakeTerm::new(true, &[], &[]);
         let given = Some((s("sk-ant-oat01-stale"), Source::File(file)));
         assert!(!agents(given, &store, &claude, &term));
         assert_eq!(kept(&store).as_deref(), Some("sk-ant-oat01-file"));
 
-        // Nothing given or kept, no one to ask: what to run.
         let (empty, dir2) = scratch_secrets();
         let term = FakeTerm::new(false, &[], &[]);
         assert!(!agents(None, &empty, &claude, &term));
@@ -1104,7 +1087,6 @@ mod tests {
         );
         assert_eq!(kept(&empty), None);
 
-        // No claude: install it first, and nothing's asked.
         let mut claude = FakeClaude::new(&[]);
         claude.installed = false;
         let term = FakeTerm::new(true, &[], &[]);

@@ -35,7 +35,6 @@ final class VideoUITests: FlotillaUITestCase {
         if let path = env["FLOTILLA_GO"] {
             for _ in 0..<100 where !FileManager.default.fileExists(atPath: path) { usleep(100_000) }
         }
-        // The scene starts here (a held time of -1 marks it).
         mark(.zero, hold: -1)
     }
 
@@ -59,7 +58,6 @@ final class VideoUITests: FlotillaUITestCase {
         try openPairingLink(link)
         pause(1.8)
         tap(app.buttons["pairConnect"])
-        // The list is under the pairing screen all along: wait for its rows.
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'thread-'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), "the threads, from the server")
         allowNotifications(timeout: 3)
@@ -105,7 +103,6 @@ final class VideoUITests: FlotillaUITestCase {
         let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'"))
         XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 15), "the photo picker")
         pause(1)
-        // The library's oldest: the simulator's own photo of yellow flowers.
         tap(photos.element(boundBy: photos.count - 1))
         let add = app.buttons["Add"]
         if add.waitForExistence(timeout: 3) { tap(add) }

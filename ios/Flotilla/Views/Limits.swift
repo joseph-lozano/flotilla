@@ -111,7 +111,6 @@ struct ReachedLine: View {
     let context: ContextUse?
 
     var body: some View {
-        // Nothing to watch unless a window was used up when it was read.
         if Limits.reached(limits, context: context, now: 0) != nil {
             TimelineView(.periodic(from: .now, by: 30)) { tick in
                 if let (l, w) = Limits.reached(limits, context: context, now: ms(tick.date)) { LimitReached(limits: l, window: w) }
@@ -141,12 +140,10 @@ struct LimitsButton: View {
     let open: () -> Void
 
     var body: some View {
-        // Looked at again every 30 s: a window that resets goes.
         TimelineView(.periodic(from: .now, by: 30)) { tick in
             if let (l, w) = Limits.tightest(limits, now: ms(tick.date)) {
                 let tone = Limits.limitTone(w.used)
                 Button(action: open) {
-                    // The share, then the logo alone where large type leaves no room for it.
                     ViewThatFits(in: .horizontal) {
                         label(l, w, tone: tone, share: true)
                         label(l, w, tone: tone, share: false)
@@ -165,7 +162,6 @@ struct LimitsButton: View {
 
     private func label(_ l: AccountLimits, _ w: LimitWindow, tone: Limits.Tone, share: Bool) -> some View {
         HStack(spacing: 5) {
-            // The account's logo, not a gauge: boat's counts beside it have one.
             if let logo = Limits.logo(l.account) { ProviderLogo(provider: logo) }
             if share {
                 Text("\(w.used)%").fontWeight(.medium).monospacedDigit().foregroundStyle(color(tone, plain: Palette.text)).fixedSize()
@@ -188,7 +184,6 @@ struct WindowRow: View {
         }
         .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
-            // In a row; stacked where large type leaves no room for it.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     Text(window.label).foregroundStyle(Palette.dim).fixedSize()

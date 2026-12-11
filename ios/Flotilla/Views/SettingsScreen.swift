@@ -72,8 +72,6 @@ struct SettingsScreen: View {
         Text(s).font(.caption.weight(.semibold)).textCase(.uppercase).kerning(0.6).foregroundStyle(Palette.dim)
     }
 
-    // MARK: Server
-
     /// The server this phone is paired with: pairing with a different one (in its place), and
     /// forgetting it (back to pairing).
     @ViewBuilder private var server: some View {
@@ -97,8 +95,6 @@ struct SettingsScreen: View {
             }
         }
     }
-
-    // MARK: Notifications
 
     /// What iOS allows: on; off, with the way to Flotilla's page in iOS's Settings; or not
     /// asked yet.
@@ -133,8 +129,6 @@ struct SettingsScreen: View {
         }
     }
 
-    // MARK: Archiving
-
     /// The server archiving threads by itself: when their pull request merges, and after days
     /// idle.
     private var archiving: some View {
@@ -161,8 +155,6 @@ struct SettingsScreen: View {
         }
         .disabled(s == nil)
     }
-
-    // MARK: Clients
 
     private var clients: some View {
         Section {

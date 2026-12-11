@@ -3,7 +3,8 @@
 //!
 //! - `.agents/setup` runs in every setup run and at every project thread's start, after the
 //!   project's own scripts (Amp's pre-setup script). `FLOTILLA_SETUP` says `fresh` or
-//!   `update`. It's stopped after 20 min.
+//!   `update`. It's stopped after 20 min. A thread's first prompt waits for its setup only a
+//!   short while (`crate::thread_setup`): past that the prompt goes and setup goes on.
 //! - `.agents/resume` runs when a project thread's stopped VM starts again (a send that wakes
 //!   it, or Resume VM), before the agent gets the prompt. It's for quick work after a wake:
 //!   signing in again, reconnecting, repairing state. It must finish within 10 s: one still
@@ -40,10 +41,11 @@ pub use flotilla_model::agents::{
 const OUTPUT_CHARS: usize = 2000;
 
 /// Where a thread's last run of `hook` is kept in `kv`.
-fn key(hook: Hook, thread_id: &str) -> String {
+pub(crate) fn key(hook: Hook, thread_id: &str) -> String {
     match hook {
         Hook::Resume => format!("resume:{thread_id}"),
         Hook::Archive => format!("archive:{thread_id}"),
+        Hook::Setup => format!("setup:{thread_id}"),
     }
 }
 
@@ -92,21 +94,46 @@ pub fn hook_command(hook: Hook, env: &[(&str, &str)]) -> String {
 pub use flotilla_proto::HookRun;
 
 /// Hooks Flotilla was still waiting on when it quit (started before `started`, this run's
-/// start): no longer shown as running, since nothing will look at them again.
+/// start): no longer shown as running, since nothing will look at them again. A thread's setup
+/// it was still following is recorded on the thread as a setup that didn't finish, as one that
+/// failed is: it may have gone on in the VM, but Flotilla can't tell how it ended.
 pub fn interrupt_stale_hooks(store: &Store, started: &str) -> Result<()> {
-    for prefix in ["resume:", "archive:"] {
+    let mut first_err = None;
+    for prefix in ["resume:", "archive:", "setup:"] {
         for (key, json) in store.kv_with_prefix(prefix)? {
             let Ok(mut run) = serde_json::from_str::<HookRun>(&json) else {
                 continue;
             };
             if run.state == "running" && run.started_at.as_str() < started {
                 run.state = "failed".into();
-                run.output.push_str("\n(Flotilla quit while it ran)");
-                store.kv_set(&key, &serde_json::to_string(&run)?)?;
+                run.finished_at = Some(now_iso());
+                if prefix == "setup:" {
+                    run.output.push_str(crate::thread_setup::QUIT_NOTE);
+                    let failure = crate::setup::ScriptFailure {
+                        label: run.step.clone().unwrap_or_else(|| SETUP.to_string()),
+                        exit_code: None,
+                        timed_out: false,
+                        output: run.output.clone(),
+                    };
+                    let thread_id = &key[prefix.len()..];
+                    if let Err(e) =
+                        crate::setup::set_thread_setup_failure(store, thread_id, Some(&failure))
+                    {
+                        first_err.get_or_insert(e);
+                    }
+                } else {
+                    run.output.push_str("\n(Flotilla quit while it ran)");
+                }
+                let saved = serde_json::to_string(&run)
+                    .map_err(Error::from)
+                    .and_then(|j| store.kv_set(&key, &j));
+                if let Err(e) = saved {
+                    first_err.get_or_insert(e);
+                }
             }
         }
     }
-    Ok(())
+    first_err.map_or(Ok(()), Err)
 }
 
 pub fn hook_run(store: &Store, hook: Hook, thread_id: &str) -> Result<Option<HookRun>> {
@@ -115,7 +142,12 @@ pub fn hook_run(store: &Store, hook: Hook, thread_id: &str) -> Result<Option<Hoo
         .and_then(|j| serde_json::from_str(&j).ok()))
 }
 
-fn save(store: &Store, hook: Hook, thread_id: &str, run: Option<&HookRun>) -> Result<()> {
+pub(crate) fn save(
+    store: &Store,
+    hook: Hook,
+    thread_id: &str,
+    run: Option<&HookRun>,
+) -> Result<()> {
     store.kv_set(
         &key(hook, thread_id),
         &run.and_then(|r| serde_json::to_string(r).ok())
@@ -123,23 +155,33 @@ fn save(store: &Store, hook: Hook, thread_id: &str, run: Option<&HookRun>) -> Re
     )
 }
 
+/// Keep the last `max` bytes or so of `s` (cut at a character's edge).
+pub(crate) fn keep_end(s: &mut String, max: usize) {
+    if s.len() > max {
+        let cut = (s.len() - max..s.len())
+            .find(|i| s.is_char_boundary(*i))
+            .unwrap_or(0);
+        *s = s[cut..].to_string();
+    }
+}
+
+/// Move a background command's read offsets past what `st` brought.
+pub(crate) fn read_past(out_at: &mut u64, err_at: &mut u64, st: &CommandStatus) {
+    *out_at = st
+        .stdout_next_offset
+        .unwrap_or(*out_at + st.stdout.len() as u64);
+    *err_at = st
+        .stderr_next_offset
+        .unwrap_or(*err_at + st.stderr.len() as u64);
+}
+
 /// Fold one look at the command into `run`. False when the repo turned out to have no such
 /// script: there's nothing to show.
 fn absorb(hook: Hook, run: &mut HookRun, st: &CommandStatus) -> bool {
     run.output.push_str(&st.stdout);
     run.output.push_str(&st.stderr);
-    if run.output.len() > OUTPUT_CHARS {
-        let cut = (run.output.len() - OUTPUT_CHARS..run.output.len())
-            .find(|i| run.output.is_char_boundary(*i))
-            .unwrap_or(0);
-        run.output = run.output[cut..].to_string();
-    }
-    run.out_at = st
-        .stdout_next_offset
-        .unwrap_or(run.out_at + st.stdout.len() as u64);
-    run.err_at = st
-        .stderr_next_offset
-        .unwrap_or(run.err_at + st.stderr.len() as u64);
+    keep_end(&mut run.output, OUTPUT_CHARS);
+    read_past(&mut run.out_at, &mut run.err_at, st);
     if !st.running {
         if st.exit_code == Some(0) && run.output.trim() == none(hook) {
             return false;
@@ -197,7 +239,6 @@ pub fn run_hook(
     let started = Instant::now();
     while run.state == "running" && started.elapsed() < hook.timeout() {
         sleep(Duration::from_millis(500));
-        // A failed look is tried again until the time is up.
         let Ok(st) = boat.command_status(sandbox, pid, run.out_at, run.err_at) else {
             continue;
         };
@@ -206,7 +247,6 @@ pub fn run_hook(
         }
     }
     if run.state == "running" {
-        // Out of time: stop it (its output so far stays). A failed stop changes nothing here.
         let _ = boat.stop_command(sandbox, pid);
         time_out(&mut run);
     }
@@ -282,7 +322,6 @@ mod tests {
         };
         save(&store, Hook::Resume, "t1", Some(&run)).unwrap();
         assert_eq!(hook_run(&store, Hook::Resume, "t1").unwrap(), Some(run));
-        // Each hook keeps its own.
         assert!(hook_run(&store, Hook::Archive, "t1").unwrap().is_none());
         save(&store, Hook::Resume, "t1", None).unwrap();
         assert!(hook_run(&store, Hook::Resume, "t1").unwrap().is_none());

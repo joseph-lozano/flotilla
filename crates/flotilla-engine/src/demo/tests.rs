@@ -259,7 +259,6 @@ fn a_new_thread_plays_its_script() {
     );
     let pr = &store.pull_requests().unwrap()[&thread].0;
     assert_eq!((pr.number, pr.state.as_str()), (20, "OPEN"));
-    // Not in a project: no pull request.
     let (other, n) = f.launch(false);
     f.done(n).unwrap();
     f.finished(&other);
@@ -332,7 +331,6 @@ fn interrupt_and_stop() {
         files: vec![],
         local: None,
     };
-    // Sent and stopped at once: nothing has played yet.
     let a = f.act(send.clone());
     let b = f.act(Action::Interrupt(thread.clone()));
     f.done(a).unwrap();
@@ -371,7 +369,6 @@ fn merge_merges_and_archives() {
     let store = f.store();
     assert_eq!(store.pull_requests().unwrap()[WITH_PR].0.state, "MERGED");
     assert!(store.is_archived(WITH_PR).unwrap());
-    // Again: it isn't open now.
     let n = f.act(Action::MergePr(WITH_PR.into()));
     assert!(f.done(n).is_err());
 }
@@ -417,7 +414,6 @@ fn what_it_cant_do_is_refused_and_every_wait_answered() {
         },
     ];
     for cmd in asks {
-        // A command left unanswered times out here.
         eprintln!("{cmd:?}");
         (f.demo)(cmd);
         f.take(|e| {
@@ -465,7 +461,6 @@ fn the_standing_code_pairs_any_number() {
     }
     assert_eq!(store.clients(20).unwrap().len(), 3);
     assert!(standing(&store, "AAAA-AAAA-AAAA", 30).is_none());
-    // As typed, the standing code itself was spent by nothing.
     assert!(
         store
             .pair_client_noting(&code, "x", "ios", Default::default(), None, 40, None)

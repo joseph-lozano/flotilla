@@ -144,7 +144,6 @@ public enum Pairing {
     }
 }
 
-// A token or a code never shows in a log or a debugger's description.
 extension Pairing.Paired: CustomStringConvertible, CustomDebugStringConvertible {
     public var description: String { "Paired(client: \(client), server: \(server.id), token: …)" }
     public var debugDescription: String { description }

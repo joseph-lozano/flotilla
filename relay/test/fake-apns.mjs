@@ -1,15 +1,3 @@
-// A fake APNs for the relay's tests and the local end-to-end run (script/e2e).
-//
-// - POST [/sandbox|/production]/3/device/<token>: answers as APNs would, after checking the
-//   provider token's ES256 signature against the test key's public key. A device token
-//   starting "dead" is Unregistered (410), one starting "bad0" is BadDeviceToken (400), and
-//   an answer queued with POST /_answer goes first (after its `delay` in ms, if it has one).
-// - GET /_log: what it was sent since the last look (and forgets it).
-// - With FAKE_APNS_OUT=<dir>, each notification's body is also written there, for
-//   `xcrun simctl push`.
-//
-// Run alone: node test/fake-apns.mjs [port]
-
 import { createServer } from "node:http";
 import { createPublicKey, verify, randomUUID } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";

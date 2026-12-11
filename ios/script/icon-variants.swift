@@ -1,12 +1,3 @@
-// The iPhone icon's Dark and Tinted forms (iOS 18 and later), made from the full-colour icon.
-//
-//   swift ios/script/icon-variants.swift design/icons/AppIcon.png ios/Flotilla/Assets.xcassets/AppIcon.appiconset
-//
-// Both take the plum ground away (iOS draws its own behind them) and keep the three sails where
-// they are. Dark keeps their colours; Tinted is grey for iOS to tint, each sail as light as it
-// is in colour, the lightest white. Each pixel is read as a mix of the ground and the sail it's
-// nearest to, so a sail's edge keeps its softness as transparency.
-
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -46,8 +37,6 @@ func at(_ x: Int, _ y: Int) -> RGB {
     return (Double(px[i]), Double(px[i + 1]), Double(px[i + 2]))
 }
 
-// The ground, from the corners; the sails, from their middles (as PRODUCT.md has them:
-// coral, amber, lavender).
 let corners = [at(8, 8), at(w - 9, 8), at(8, h - 9), at(w - 9, h - 9)]
 let ground: RGB = (corners.map(\.0).reduce(0, +) / 4, corners.map(\.1).reduce(0, +) / 4, corners.map(\.2).reduce(0, +) / 4)
 let sails: [RGB] = [at(w * 250 / 1024, h * 560 / 1024), at(w * 520 / 1024, h * 450 / 1024), at(w * 800 / 1024, h * 520 / 1024)]
@@ -60,7 +49,6 @@ var tinted = [UInt8](repeating: 0, count: w * h * 4)
 for y in 0..<h {
     for x in 0..<w {
         let p = at(x, y)
-        // How far along ground → sail this pixel is, for the sail that explains it best.
         var best = (alpha: 0.0, miss: Double.infinity, sail: 0)
         for (n, s) in sails.enumerated() {
             let d = (s.0 - ground.0, s.1 - ground.1, s.2 - ground.2)
@@ -70,11 +58,9 @@ for y in 0..<h {
             let miss = r.0 * r.0 + r.1 * r.1 + r.2 * r.2
             if miss < best.miss { best = (a, miss, n) }
         }
-        // The ground's own grain isn't a sail.
         let alpha = best.alpha < 0.08 ? 0 : best.alpha
         let s = sails[best.sail]
         let i = (y * w + x) * 4
-        // Premultiplied.
         dark[i] = UInt8((s.0 * alpha).rounded())
         dark[i + 1] = UInt8((s.1 * alpha).rounded())
         dark[i + 2] = UInt8((s.2 * alpha).rounded())

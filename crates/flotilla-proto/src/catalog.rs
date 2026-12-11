@@ -58,7 +58,6 @@ impl Catalog {
         let s = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
         let mut providers = Vec::new();
         for (key, p) in obj {
-            // Skip envelope-ish fields if boat ever adds them.
             let Some(models) = p.get("models").and_then(Value::as_array) else {
                 continue;
             };
@@ -241,12 +240,10 @@ mod tests {
         let fit = |p: &str, m: &str, e: Option<&str>, fast: bool| {
             c.fit(p, m, e, fast).map(|s| (s.effort, s.fast)).unwrap()
         };
-        // The same level where the model has it.
         assert_eq!(
             fit("codex", "gpt-terra", Some("high"), false),
             (Some("high".into()), false)
         );
-        // Max on a model without it: the nearest it has.
         assert_eq!(
             fit("codex", "gpt-terra", Some("max"), false),
             (Some("xhigh".into()), false)
@@ -259,18 +256,15 @@ mod tests {
             fit("claude-code", "opus", Some("minimal"), false),
             (Some("low".into()), false)
         );
-        // A level nothing knows the order of: the model's default.
         assert_eq!(
             fit("claude-code", "haiku", Some("turbo"), false),
             (Some("medium".into()), false)
         );
-        // No effort asked: the default; a model without levels takes none.
         assert_eq!(
             fit("claude-code", "haiku", None, false),
             (Some("medium".into()), false)
         );
         assert_eq!(fit("codex", "plain", Some("high"), false), (None, false));
-        // Fast only where the model has it.
         assert_eq!(
             fit("claude-code", "opus", Some("high"), true),
             (Some("high".into()), true)
@@ -279,7 +273,6 @@ mod tests {
             fit("claude-code", "haiku", Some("high"), true),
             (Some("high".into()), false)
         );
-        // An unknown model is still an error.
         assert!(c.fit("codex", "nope", None, false).is_err());
     }
 }

@@ -125,6 +125,8 @@ The same menu opens from **⋯** in the thread's header, from a right-click on i
 
 A VM that's idle stops on its own, so you pay for work, not waiting. Choose how long it waits in **Settings** under **Stop idle VMs after**: 5, 10 (the default) or 30 minutes. A change applies from each thread's next turn. boat.dev stops the VM when its time is up, so it stops even with Flotilla closed.
 
+A VM never stops while its thread's turn runs, however long the turn: while one runs, or an agent one started works in the VM, Flotilla's server pushes the stop back every two minutes. The wait counts from the turn's end. If the server goes down mid-turn, the VM stops when its time is up after the last push.
+
 - Point at the dot by the thread's title for when it stops, or at its sidebar row for the minutes left.
 - Send to a stopped thread and its VM wakes, with your files where they were. If the repo has an `.agents/resume` script, it runs first.
 - **Stop VM** and **Resume VM** in the thread menu do it by hand.

@@ -13,7 +13,6 @@ final class PairingHelpUITests: FlotillaUITestCase {
             sleep(1)
             shot("pairing-\(look)")
         }
-        // At Accessibility Large, the line wraps and How to pair is still there to tap.
         app.launchArguments = ["-FlotillaForgetServer", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launch()
         XCTAssertTrue(app.links["How to pair"].waitForExistence(timeout: 10), "How to pair, at a large text size")
@@ -30,15 +29,12 @@ final class PairingHelpUITests: FlotillaUITestCase {
         link.tap()
         let close = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), "the in-app Safari view")
-        // The address the Safari view shows, and the section it opens at (the live site: it needs
-        // the network).
         let address = app.buttons["URL"]
         XCTAssertTrue(address.waitForExistence(timeout: 10), "Safari's address")
         XCTAssertTrue((address.value as? String ?? "").hasSuffix("useflotilla.com"), "the docs, at useflotilla.com: \(address.value ?? "")")
         XCTAssertTrue(app.staticTexts["Pair with your server"].waitForExistence(timeout: 15), "the iPhone docs' pairing section")
         sleep(1)
         shot("pairing-docs")
-        // Safari's Close is drawn by another process: a tap on the element doesn't reach it.
         close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.textFields["pairServer"].exists, "back at Connect to a server")

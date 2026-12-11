@@ -118,7 +118,6 @@ mod tests {
             Events::new(move |e| tx.send(e).is_ok()),
         );
         let settled = |w: &Worker| assert!(w.sweeper.settle(Duration::from_secs(10)));
-        // A second before the hour: nothing yet, and the next look comes at it.
         assert_eq!(worker.look(HOUR - 1_000), Duration::from_secs(1));
         assert!(rx.try_recv().is_err());
         assert_eq!(
@@ -126,9 +125,7 @@ mod tests {
             Duration::from_millis(200),
             "never sooner than 200 ms"
         );
-        // Far off: at most five seconds.
         assert_eq!(worker.look(0), LOOK_EVERY);
-        // Due: its end starts, and the next look comes soon while it's under way.
         assert_eq!(worker.look(HOUR), BUSY_AGAIN);
         settled(&worker);
         assert!(!held.lock().unwrap().public("bx_t1", 3000));
@@ -141,7 +138,6 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(worker.look(HOUR), LOOK_EVERY, "nothing under way");
-        // Off for two days, then started again.
         drop(worker);
         let (tx, rx) = mpsc::channel();
         let again = Worker::new(db.clone(), boat, Events::new(move |e| tx.send(e).is_ok()));
@@ -151,7 +147,6 @@ mod tests {
         assert!(
             matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Event::Changed(c)) if c.has_thread("t1"))
         );
-        // Until stopped: a year on, it still is.
         again.look(365 * 24 * HOUR);
         settled(&again);
         assert!(held.lock().unwrap().public("bx_t1", 4100));

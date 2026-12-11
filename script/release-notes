@@ -1,12 +1,4 @@
 #!/bin/bash
-# Print a release's notes, in Markdown: the tag's own message (written by hand when the tag
-# was made; see script/release), how to install each download, then the commits since the tag
-# before it. With no earlier tag (the first release), there's no list of commits.
-#
-# --unsigned adds how to open Mac downloads that Apple hasn't notarized. --dry-run writes the
-# notes HEAD would get as <tag>, with a placeholder message, whether or not the tag exists.
-#
-#   script/release-notes [--unsigned] [--dry-run] <tag>
 set -euo pipefail
 unsigned=0 dry_run=0
 while [[ ${1:-} == --* ]]; do
@@ -23,7 +15,6 @@ end=HEAD message=
 if (( !dry_run )); then
   git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "no tag $tag" >&2; exit 1; }
   end=$tag
-  # A lightweight tag has no message of its own.
   if [[ $(git cat-file -t "refs/tags/$tag") == tag ]]; then
     message=$(git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$tag")
   fi
@@ -67,7 +58,6 @@ fi
 previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$end^" 2>/dev/null || true)
 if [[ -n $previous ]]; then
   printf '\n### Changes since %s\n\n' "$previous"
-  # Without script/release's own "Flotilla <version>" commits.
   git log --no-merges -E --invert-grep --grep='^Flotilla [0-9]+\.[0-9]+\.[0-9]+[^ ]*$' \
     --format='- %s (%h)' "$previous..$end"
 fi

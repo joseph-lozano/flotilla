@@ -61,7 +61,7 @@ Flotilla reads the `.agents/` folder, the same convention [Amp](https://ampcode.
 
 | File | Runs | Use it for |
 | - | - | - |
-| `.agents/setup` | When a project is set up, and as each thread starts | Installing dependencies and building. Keep it quick when nothing changed. |
+| `.agents/setup` | When a project is set up, and as each thread starts (its first message waits up to 15 seconds, then goes while setup runs on) | Installing dependencies and building. Keep it quick when nothing changed. |
 | `.agents/resume` | When a stopped VM wakes, for up to 10 seconds | Signing back in, reconnecting |
 | `.agents/archive` | When a thread is archived or deleted | Cleaning up outside the VM, like a database branch |
 | `.agents/services.yml` | After setup, and after every wake | Dev servers and anything else that should stay running |

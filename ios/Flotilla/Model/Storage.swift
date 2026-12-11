@@ -31,7 +31,6 @@ enum Keychain {
             var item: CFTypeRef?
             status = SecItemCopyMatching(query as CFDictionary, &item)
             #if DEBUG
-            // UI tests: a launch whose Keychain doesn't answer.
             if ProcessInfo.processInfo.arguments.contains("-FlotillaKeychainFails") { status = errSecInteractionNotAllowed }
             #endif
             if status == errSecItemNotFound { return .missing }

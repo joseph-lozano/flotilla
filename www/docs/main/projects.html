@@ -131,7 +131,8 @@
       <li>every 12 days, to keep the copy fresh;</li>
       <li>when you run it from the project's settings.</li>
     </ul>
-    <p>It also runs as each thread starts, after the thread's branch is checked out: first the project's scripts, then <code>.agents/setup</code>. So keep them quick when nothing has changed. Mark a script <strong>From scratch only</strong> to run it only when setup starts from a fresh clone, not on updates.</p>
+    <p>It also runs as each thread starts, after the thread's branch is checked out: first the project's scripts, then <code>.agents/setup</code>. Mark a script <strong>From scratch only</strong> to run it only when setup starts from a fresh clone, not on updates.</p>
+    <p>Your first message waits for setup for up to 15 seconds. If setup is still running then, the message goes to the agent anyway, and setup carries on in the VM. The thread's header shows <strong>Setup still running</strong>, then <strong>Setup finished</strong> or where setup failed. The agent is told that setup is still running, where its output is, and how to wait for it before installing or building anything. Setup as a thread starts needs <code>flock</code> in the VM (util-linux, in every Debian and Ubuntu image): without it, the thread starts with a setup failure that says so. A setup that's quick when nothing has changed starts each thread as before, and a slow one doesn't hold up your message.</p>
     <p>A script has 45 minutes, and <code>.agents/setup</code> has 20. If setup fails or times out as a thread starts, the thread starts anyway: its header says where setup failed, with <strong>Show output</strong>.</p>
 
     <h3 id="setup-fails">When setup fails</h3>
@@ -151,16 +152,16 @@
     <div class="table"><table>
       <thead><tr><th>File</th><th>Runs</th><th>Use it for</th></tr></thead>
       <tbody>
-        <tr><td><code>.agents/setup</code></td><td class="wrap-ok">In every setup, and as each thread starts, after the project's scripts. Up to 20 minutes.</td><td class="wrap-ok">Installing dependencies and building. Keep it quick when nothing changed.</td></tr>
+        <tr><td><code>.agents/setup</code></td><td class="wrap-ok">In every setup, and as each thread starts, after the project's scripts. Up to 20 minutes. A thread's first message waits up to 15 seconds for setup, then goes while it runs on.</td><td class="wrap-ok">Installing dependencies and building. Keep it quick when nothing changed.</td></tr>
         <tr><td><code>.agents/resume</code></td><td class="wrap-ok">When a stopped VM wakes, before your message is sent. Up to 10 seconds; then the message goes anyway.</td><td class="wrap-ok">Signing back in, reconnecting.</td></tr>
         <tr><td><code>.agents/archive</code></td><td class="wrap-ok">When a thread is archived, or deleted without being archived first, before the VM stops. Up to 2 minutes; the archive goes ahead whatever it does.</td><td class="wrap-ok">Cleaning up outside the VM, like deleting a database branch. A stopped VM wakes to run it, which uses a VM start.</td></tr>
-        <tr><td><code>.agents/services.yml</code></td><td class="wrap-ok">After the first message, and after every wake.</td><td class="wrap-ok">Dev servers and anything else that should keep running. See <a href="previews.html#services">Services</a>.</td></tr>
+        <tr><td><code>.agents/services.yml</code></td><td class="wrap-ok">After the first message (once setup is done), and after every wake.</td><td class="wrap-ok">Dev servers and anything else that should keep running. See <a href="previews.html#services">Services</a>.</td></tr>
       </tbody>
     </table></div>
     <ul>
       <li>An executable script runs with its own <code>#!</code> line; otherwise bash runs it.</li>
       <li>Every script sees <code>FLOTILLA=1</code>. In a thread, scripts also see <code>FLOTILLA_THREAD_ID</code> and <code>FLOTILLA_BRANCH</code>; setup runs for the project's copy don't, so a script can tell the two apart. <code>.agents/setup</code> also sees <code>FLOTILLA_SETUP</code>: <code>fresh</code> on a fresh clone, <code>update</code> otherwise.</li>
-      <li>Each script's output is in the VM at <code>~/.cache/flotilla/logs/</code> (<code>setup.log</code>, <code>resume.log</code>, <code>archive.log</code>), replaced each run.</li>
+      <li>Each script's output is in the VM at <code>~/.cache/flotilla/logs/</code> (<code>setup.log</code>, <code>resume.log</code>, <code>archive.log</code>), replaced each run. As a thread starts, all of its setup's output, the project's scripts included, is in <code>thread-setup.log</code> too.</li>
     </ul>
 
     <h2 id="branches">Branches</h2>

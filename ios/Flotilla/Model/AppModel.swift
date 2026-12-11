@@ -189,13 +189,10 @@ final class AppModel {
         Task { active ? await client.resume() : await client.pause() }
     }
 
-    // MARK: What comes in
-
     private func take(_ e: ClientEvent) {
         switch e {
         case .view(.sidebar(let s)):
             sidebar = s
-            // A turn that ended takes its streaming text and its stop with it.
             for row in s.threads where row.turnStartedMs == nil {
                 live[row.id] = nil
                 stopping.remove(row.id)
@@ -204,7 +201,6 @@ final class AppModel {
                 let pr = s.threads.first { $0.id == t }?.pr
                 if pr?.open != true || Date().timeIntervalSince(since) > 30 { merging[t] = nil }
             }
-            // A thread this phone started is written: it shows as itself now.
             for id in starting.keys where s.threads.contains(where: { $0.id == id }) { starting[id] = nil }
         case .view(.catalog(let c)):
             catalog = c
@@ -212,9 +208,7 @@ final class AppModel {
             details[d.id] = d
             if onScreen == d.id || histories[d.id] != nil {
                 histories[d.id, default: History()].view(d)
-                // Opened at a search hit: every page down to its message is wanted.
                 if let seq = jumps[d.id] { _ = histories[d.id]?.reach(seq) }
-                // A page held that changed is fetched again.
                 fetchOlder(d.id)
             }
             let listed = Set(d.sent.map(\.id))
@@ -256,14 +250,11 @@ final class AppModel {
         if let ids = note.idleArchived, !ids.isEmpty {
             noteArchived(ids)
         }
-        // A scheduled prompt that didn't run (said once for a run of failures alike).
         if let f = note.scheduleFailed {
             let first = f.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? f.prompt
             problem = "Didn't run: \(first.count > 60 ? first.prefix(59) + "…" : Substring(first))\n\(f.why)"
         }
     }
-
-    // MARK: Scheduled prompts
 
     /// Keep these (one per target): nil once the server has them all, else why not.
     func putSchedules(_ specs: [ScheduleSpec]) async -> String? {
@@ -295,8 +286,6 @@ final class AppModel {
             return (["New thread", model] + [project].compactMap { $0 }).joined(separator: " · ")
         }
     }
-
-    // MARK: Threads
 
     func summary(_ id: String) -> ThreadSummary? { sidebar?.threads.first { $0.id == id } }
 
@@ -366,7 +355,6 @@ final class AppModel {
             fetching[id, default: 0] += 1
             Task {
                 #if DEBUG
-                // UI tests slow pages down, as a far server would be (`-FlotillaSlowHistory <ms>`).
                 let slow = UserDefaults.standard.integer(forKey: "FlotillaSlowHistory")
                 if slow > 0 { try? await Task.sleep(for: .milliseconds(slow)) }
                 #endif
@@ -380,16 +368,12 @@ final class AppModel {
                 guard histories[id] != nil else { return }
                 switch got {
                 case .success(let page):
-                    // Put in once what's in flight is in: a jump far back fetches dozens of pages,
-                    // and the page is laid out once, not once a page.
                     parked[id, default: []].append(page)
                     fetchOlder(id)
                     await putIn(id)
                 case .failure(let e):
                     log.error("couldn't read page \(p) of a thread: \(e.description, privacy: .public)")
                     await putIn(id)
-                    // Asked for again in a while, not at once (offline, the server rebuilding):
-                    // until then it still counts as asked.
                     try? await Task.sleep(for: .seconds(5))
                     guard histories[id] != nil else { return }
                     histories[id]?.failed(p)
@@ -455,7 +439,6 @@ final class AppModel {
             if case .failure(let e) = result {
                 sendFailures += 1
                 problem = "Couldn't send: \(e.message)"
-                // Back in the composer, as on the Mac.
                 if (drafts[thread] ?? "").isEmpty { drafts[thread] = text }
                 if (pending[thread] ?? []).isEmpty { pending[thread] = files }
             }
@@ -506,7 +489,6 @@ final class AppModel {
         let catalog = self.catalog
         Task {
             var failed: [(model: String, message: String)] = []
-            // Refused before the server wrote them: nothing of them is left.
             var unwritten = 0
             var anyFailed = false
             switch await upload(files) {
@@ -522,7 +504,6 @@ final class AppModel {
                             unwritten += 1
                             if path.last == ids[i] { path.removeLast() }
                         } else if path.last == ids[i] {
-                            // Written, and on screen: the thread says why itself.
                             continue
                         }
                         failed.append((Format.modelName(provider: models[i].provider, model: models[i].model, catalog: catalog), e.message))
@@ -539,7 +520,6 @@ final class AppModel {
             guard !failed.isEmpty else { return }
             let why = FanOut.problem(failed, of: models.count)
             if unwritten == models.count {
-                // None started: back to New thread, as it was, saying why.
                 drafts[""] = prompt
                 pending[""] = files
                 let back = NewThreadStart(project: project?.id, branch: onBranch, settings: models[0], also: Array(models.dropFirst()), problem: why)
@@ -573,14 +553,12 @@ final class AppModel {
         branchAsks[project] = ask
         Task {
             let asked = ContinuousClock.now
-            // The lists come as a note; a refusal (an offline server's) comes as the answer.
             let r = await answer(client, .listBranches(project))
             guard branchAsks[project] == ask else { return }
             if case .failure(let e) = r {
                 if case nil = branches[project] { branches[project] = .failure(e) }
                 return
             }
-            // Taken on: the note, or nothing in time.
             try? await Task.sleep(until: asked + Self.patience)
             guard branchAsks[project] == ask, branches[project] == nil else { return }
             branches[project] = .failure(ServerError(Self.noAnswer))
@@ -643,15 +621,12 @@ final class AppModel {
         guard let client, merging[thread] == nil else { return }
         merging[thread] = Date()
         Task {
-            // GitHub can take a while to merge; but not for good.
             if case .failure(let e) = await answer(client, .mergePR(thread), within: .seconds(60)) {
                 merging[thread] = nil
                 problem = "Couldn't merge the pull request: \(e.message)"
             }
         }
     }
-
-    // MARK: Asking the agent (the PR bar)
 
     /// Fill the thread's composer with a prompt to read over and send. With its VM gone, it
     /// goes to a new thread on the branch instead.
@@ -691,8 +666,6 @@ final class AppModel {
             problem = e.message
         }
     }
-
-    // MARK: Small requests
 
     func markUnread(_ thread: String) {
         guard let client else { return }
@@ -744,8 +717,6 @@ final class AppModel {
         }
     }
 
-    // MARK: Preview
-
     /// A private URL for `port` in the thread's VM, which the server wakes first if it's stopped
     /// (that takes a while). Nil if it didn't come, said as other failures are, or if another
     /// preview of the thread was asked for meanwhile.
@@ -755,13 +726,10 @@ final class AppModel {
         let ask = PreviewAsk(port: port, waking: state == .stopped || state == .stopping)
         previewing[thread] = ask
         #if DEBUG
-        // UI tests: a wait long enough to see, as a VM waking gives (`-FlotillaSlowPreview <ms>`;
-        // an offline server refuses at once).
         let slow = UserDefaults.standard.integer(forKey: "FlotillaSlowPreview")
         if slow > 0 { try? await Task.sleep(for: .milliseconds(slow)) }
         #endif
         let r = await answer(client, .preview(thread, port: port), within: .seconds(120))
-        // Another was asked for meanwhile: that one opens (or says why not), not this.
         guard previewing[thread] == ask else { return nil }
         previewing[thread] = nil
         switch r {
@@ -823,8 +791,6 @@ final class AppModel {
         return nil
     }
 
-    // MARK: Archived, with Undo
-
     /// Offer to undo an archive for a few seconds; archives in that time join the same notice.
     /// `merged`: threads the server archived because their pull request merged, and its number.
     func noteArchived(_ ids: [String], merged: [String: Int64] = [:]) {
@@ -855,8 +821,6 @@ final class AppModel {
         archived = nil
         for id in n.ids { archive(id, false) }
     }
-
-    // MARK: Settings
 
     /// Change one of the server's settings. The screen shows it at once; the server's view
     /// follows (or the old value comes back, and why).
@@ -954,8 +918,6 @@ final class AppModel {
         }
     }
 
-    // MARK: Notifications
-
     /// Connected and caught up: ask for notifications once, and give the server this phone's
     /// address for them.
     private func online() {
@@ -963,8 +925,6 @@ final class AppModel {
             askedForNotifications = true
             Task { await notifications.ask() }
         }
-        // Each connection: a server that forgot this phone (a rebuild, a relay that forgot it)
-        // has it again.
         pushed = false
         registerPush()
         #if DEBUG
@@ -987,7 +947,6 @@ final class AppModel {
         let ids = (note.prMerged.map { [$0.thread] } ?? []) + (note.idleArchived ?? [])
         Task {
             for id in ids { await client.send(.archive(id)) }
-            // As the server would: the archives, then the note (and time for the test to look).
             try? await Task.sleep(for: .seconds(3))
             heard(note)
         }
@@ -1027,8 +986,6 @@ final class AppModel {
         let topic = Bundle.main.bundleIdentifier ?? "com.useflotilla.flotilla"
         pushed = true
         Task {
-            // What it gave this server before, so the server keeps it meanwhile. A Keychain that
-            // doesn't answer would read as none, and the server would drop it: again next time.
             let kept = RelayLink.kept(for: server.id)
             guard kept.readable else {
                 pushed = false
@@ -1041,7 +998,6 @@ final class AppModel {
                 pushed = false
                 return
             }
-            // An older server answers Done: no relay.
             let uses: String? = if case .push(let relay) = reply { relay } else { nil }
             guard RelayLink.uses(uses) else {
                 if had != nil {
@@ -1056,7 +1012,6 @@ final class AppModel {
                 pushed = false
                 log.error("the server didn't take this phone's push relay: \(e.message, privacy: .public)")
             }
-            // The relay or the Keychain didn't answer: again on the next connection.
             if !relay.settled { pushed = false }
         }
     }

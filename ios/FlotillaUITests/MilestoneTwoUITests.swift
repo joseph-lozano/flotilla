@@ -50,7 +50,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         XCTAssertTrue(prompt.waitForExistence(timeout: 10))
         prompt.typeText("Make the sidebar remember folded groups for each server")
         XCTAssertTrue(app.buttons["projectChip"].exists)
-        // The project, then its branch picker (the lists come from GitHub, through the engine).
         app.buttons["projectChip"].tap()
         let playground = app.buttons["flotilla-playground"]
         XCTAssertTrue(playground.waitForExistence(timeout: 5))
@@ -144,7 +143,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
     func test23Settings() {
         launch()
         settings()
-        // The checks are one line ("6/7") until it's opened, none failing.
         let toggle = app.buttons["setupToggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         XCTAssertFalse(any("check-push").exists, "folded")
@@ -182,7 +180,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         launch()
         open(DevDB.slug)
         let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Review slug.py (Codex)'")).firstMatch
-        // To the top, so the card is clear of the navigation bar.
         for _ in 0..<5 { app.swipeDown(velocity: .fast) }
         sleep(1)
         XCTAssertTrue(card.waitForExistence(timeout: 10), "the delegate's card")
@@ -209,10 +206,8 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         XCUIDevice.shared.press(.home)
         sleep(1)
         try "ready".write(toFile: ready, atomically: true, encoding: .utf8)
-        // The host pushes a second after the marker; a banner stays about five seconds.
         sleep(3)
         shot("54-push-banner")
-        // Where the banner is: the top of the screen.
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.085)).tap()
         if !any("composer").waitForExistence(timeout: 15) {
             shot("55-after-tap")
@@ -223,8 +218,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         sleep(2)
         shot("55-push-opened-thread")
     }
-
-    // MARK: The live run (a real engine: `FLOTILLA_DEV=1 flotilla serve`)
 
     /// Pair with the live server from its link, opened while paired with another (which it
     /// replaces).
@@ -268,7 +261,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         let prompt = any("newPrompt")
         XCTAssertTrue(prompt.waitForExistence(timeout: 10))
         prompt.typeText("Describe the photo I attached in two or three sentences. Don't run any tools.")
-        // Claude Code's Haiku, low effort, no project.
         pickModel(search: "haiku 5.5", id: "claude-code/claude-haiku-5-5", effort: "Low")
         app.buttons["projectChip"].tap()
         let none = app.buttons["No project"]
@@ -285,7 +277,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         XCTAssertTrue(any("composer").waitForExistence(timeout: 15), "the thread opens at once")
         sleep(2)
         shot("63-live-starting")
-        // The VM starts, the photo goes up, Haiku answers.
         for i in 0..<36 {
             sleep(5)
             if i % 6 == 5 { shot(String(format: "64-live-%02d", i)) }
@@ -311,7 +302,6 @@ final class MilestoneTwoUITests: FlotillaUITestCase {
         XCTAssertEqual(tokens(), [], "its token is gone")
         sleep(1)
         shot("56-forgot-the-server")
-        // Launched again: still not paired.
         app.terminate()
         app.launch()
         XCTAssertTrue(app.textFields["pairServer"].waitForExistence(timeout: 10), "pairing after a launch")

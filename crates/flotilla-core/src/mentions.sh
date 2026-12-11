@@ -1,17 +1,7 @@
 #!/bin/bash
-# What a composer can offer after / or @ from a thread's repo, read in its VM: the repo's own
-# Claude Code skills and commands, as JSON lines (the server adds its own, and Claude Code's
-# built-ins: `crate::mentions`):
-#   {"kind":"skill|command","name","description","harness","dir","path","insert","shadowed"}
-# `insert` is the text that invokes it, at the very start of a prompt. `shadowed` marks a later
-# file with a name already listed (Claude Code uses the first). Claude Code names a skill by its
-# folder. Then a last line with the repo's files (tracked, or new and not ignored), capped at
-# $MAX_FILES:
-#   {"kind":"files","repo","truncated","files":[…]}
 set -u
 H=${HOME:-/home/user}
 CAP=${MAX_FILES:-20000}
-# $REPO: the project's folder under ~; otherwise the only git repo directly under ~.
 REPO=${REPO:+$H/$REPO}
 [ -n "$REPO" ] && [ ! -d "$REPO/.git" ] && REPO=
 if [ -z "$REPO" ]; then
@@ -20,9 +10,7 @@ if [ -z "$REPO" ]; then
 fi
 shopt -s nullglob dotglob globstar
 
-# Manifest: harness <TAB> kind <TAB> dir <TAB> file <TAB> rel (path under dir, for names)
-# In Claude Code's lookup order; later duplicates are shadowed.
-emit() { # harness kind dir glob…
+emit() {
   local h=$1 k=$2 d=$3; shift 3
   [ -d "$d" ] || return 0
   local f
@@ -30,7 +18,6 @@ emit() { # harness kind dir glob…
 }
 manifest() {
   [ -n "$REPO" ] || return 0
-  # Skills are <dir>/<name>/SKILL.md, one level.
   emit claude-code skill   "$REPO/.claude/skills"   "$REPO"/.claude/skills/*/SKILL.md
   emit claude-code command "$REPO/.claude/commands" "$REPO"/.claude/commands/**/*.md
 }
@@ -82,7 +69,6 @@ END {
   }
 }'
 
-# Repo files: tracked + untracked-not-ignored, NUL-safe, capped.
 if [ -n "$REPO" ]; then
   git -C "$REPO" ls-files -z --cached --others --exclude-standard 2>/dev/null | head -z -n $((CAP + 1)) \
   | jq -c -R -s --arg repo "$REPO" --argjson cap "$CAP" \

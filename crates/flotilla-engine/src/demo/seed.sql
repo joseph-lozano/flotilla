@@ -1,5 +1,3 @@
--- The demo server's threads (`flotilla serve --demo`), made by script/demo/seed.py from a
--- recording: make it again rather than editing it.
 INSERT INTO environments (id, name, is_default, updated_at) VALUES ('585998ba-4b24-47db-ac65-904eceb8cffa', 'base', 1, '2026-11-01T03:48:49.241Z');
 INSERT INTO environments (id, name, is_default, updated_at) VALUES ('0a61d15c-47c3-4c98-bfd2-84b788712499', 'flotilla-playground-cd084e', 0, '2026-11-01T03:48:49.241Z');
 INSERT INTO projects (id, owner, repo, default_branch, environment_name, created_at, template_sandbox_id, template_sha, template_built_at, prev_template_sandbox_id, head_sha, head_etag, checked_at) VALUES ('7c20c4de-0df1-4866-88b7-1689b24adb04', 'acme', 'flotilla-playground', 'main', 'flotilla-playground-cd084e', '2026-10-31T12:00:00.000Z', NULL, 'c5842f16d09d671879efa25b369524dde904ba31', '2026-10-31T12:00:00.000Z', NULL, NULL, NULL, NULL);

@@ -245,7 +245,6 @@ impl SearchableListDelegate for ModelList {
             None => mark.when(checked, |el| el.child(icon(IconName::Check).text_color(fg))),
             Some(toggle) => {
                 let (toggle, value) = (toggle.clone(), item.value.clone());
-                // The hover mark: + to add; − to take away, the check showing otherwise.
                 let (rest, hover) = match (checked, several) {
                     (true, true) => (
                         Some(icon(IconName::Check).text_color(fg)),
@@ -286,7 +285,6 @@ impl SearchableListDelegate for ModelList {
             .child(choice_row(item, cx))
             .child(mark);
         let row = match &self.toggle {
-            // ⇧-click anywhere on the row: as its mark.
             Some(toggle) => {
                 let (toggle, value) = (toggle.clone(), item.value.clone());
                 row.on_mouse_down(MouseButton::Left, move |e, window, cx| {
@@ -386,14 +384,12 @@ impl ThreadSettingsPicker {
             &model,
             window,
             |this, _, event: &SelectEvent<ModelList>, _, cx| {
-                // A plain pick (a ⇧-click never gets here: the row takes it).
                 if let SelectEvent::Confirm(Some(value)) = event {
                     this.choose(value.clone(), cx);
                     cx.emit(PickerEvent::Changed);
                 }
             },
         );
-        // Closed: the select's choice catches up with the chosen model.
         let closed = cx.subscribe_in(
             &model,
             window,
@@ -452,7 +448,6 @@ impl ThreadSettingsPicker {
             self.resync = true;
             self.fit_options_to_model(cx);
         }
-        // The open list's rows and the button redraw from what's picked.
         self.model.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -751,18 +746,13 @@ mod tests {
     /// go above, as tall as the select makes it.
     #[test]
     fn the_model_menu_fits_below_its_chip_where_there_is_room() {
-        // New thread in a 780-point window: the chip's foot at 438.
         let h = menu_list_height(780. - 438.).unwrap();
         assert!(
             h < MENU_LIST && h + super::MENU_CHROME <= 780. - 438.,
             "{h}"
         );
         assert_eq!(menu_list_height(2000.), Some(MENU_LIST));
-        // A little room: capped short, so it can't open above and then fit below once a search
-        // narrows it to one model.
         assert_eq!(menu_list_height(120.), Some(80.));
-        // Less than its smallest menu needs below (87 points, and the 8 kept clear: 79 leaves
-        // 71): above, as tall as the select makes it.
         assert_eq!(menu_list_height(79.), None);
         assert_eq!(menu_list_height(36.), None);
     }
@@ -775,7 +765,6 @@ mod tests {
     #[test]
     fn shift_click_adds_a_model_or_takes_one_away_while_another_is_left() {
         let mut models = vec![m("claude-code", "haiku")];
-        // Added after the rest; the first stays first.
         assert!(!toggled(&mut models, m("codex", "sol")));
         assert!(!toggled(&mut models, m("codex", "luna")));
         assert_eq!(
@@ -786,16 +775,12 @@ mod tests {
                 m("codex", "luna")
             ]
         );
-        // One after the first taken away.
         assert!(!toggled(&mut models, m("codex", "luna")));
         assert_eq!(models, vec![m("claude-code", "haiku"), m("codex", "sol")]);
-        // The first taken away: the next is first.
         assert!(toggled(&mut models, m("claude-code", "haiku")));
         assert_eq!(models, vec![m("codex", "sol")]);
-        // The last one stays.
         assert!(!toggled(&mut models, m("codex", "sol")));
         assert_eq!(models, vec![m("codex", "sol")]);
-        // Nothing picked (no catalog default): the first one.
         let mut none = Vec::new();
         assert!(toggled(&mut none, m("codex", "sol")));
         assert_eq!(none, vec![m("codex", "sol")]);
@@ -848,8 +833,6 @@ mod tests {
             .iter()
             .map(|s| (s.model.as_str(), s.effort.as_deref(), s.fast))
             .collect();
-        // The first as asked; the rest as near as each allows; a model the catalog no longer has
-        // left out.
         assert_eq!(
             got,
             vec![

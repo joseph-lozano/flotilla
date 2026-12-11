@@ -37,10 +37,10 @@ pub mod store;
 pub mod summarize;
 pub mod sync;
 pub mod tailscale;
+pub mod thread_setup;
 pub mod tidy;
 pub mod tools;
 
-// Moved whole to flotilla-model; kept here at their old paths.
 pub use flotilla_model::{fix, flavor, subagent, util};
 
 pub use error::{ApiError, BoatError, Error, Result};

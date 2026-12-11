@@ -58,9 +58,6 @@ impl Side {
     /// them while it runs, and how it ended and what it answered.
     pub fn follow(&mut self, events: &[RawEvent], now_ms: i64) {
         let messages = crate::normalize::normalize(&self.id, events, &[]);
-        // Its own turn (one kept from before turns were: the latest). Boat shows a prompt it
-        // took only as a placeholder at first, which isn't read: until it shows it, the turn
-        // before isn't this one, and it's still to run.
         let from = match &self.turn {
             Some(turn) => messages
                 .iter()
@@ -135,8 +132,6 @@ pub fn read_events(
         else {
             return Ok(None);
         };
-        // On from the last event that can't vanish: boat starts over for a cursor naming a gone
-        // one. Streaming text and queued placeholders aren't its record.
         let next = events
             .iter()
             .rev()
@@ -322,7 +317,6 @@ mod tests {
                 "prompt",
                 json!({"prompt": "Review", "status": "running"}),
             ),
-            // As boat sends a call: a response carrying it, its result pending.
             ev(
                 "u",
                 2,
@@ -393,17 +387,14 @@ mod tests {
                 .unwrap()
                 .unwrap()
         };
-        // As `side_follow_up` leaves it: running again, in a new batch, on boat's prompt t2.
         let mut s = side("a", "b2", "running");
         s.turn = Some("t2".into());
-        // Kept, and read back (a restart): it still knows its turn.
         let store = Store::open_in_memory().unwrap();
         save(&store, "t", &s).unwrap();
         let mut s = of(&store, "t").remove(0);
         s.follow(&read(&events), 10);
         assert_eq!((s.status.as_str(), s.answer.as_deref()), ("running", None));
         assert_eq!(report(std::slice::from_ref(&s), "b2"), None);
-        // Its turn shows, and runs.
         events[2] = at(
             "p2",
             4,
@@ -413,7 +404,6 @@ mod tests {
         );
         s.follow(&read(&events), 20);
         assert_eq!((s.status.as_str(), s.answer.as_deref()), ("running", None));
-        // And ends: its own answer.
         events[2] = at(
             "p2",
             4,
@@ -433,7 +423,6 @@ mod tests {
             (s.status.as_str(), s.answer.as_deref(), s.ended_ms),
             ("finished", Some("NEW ANSWER"), Some(30))
         );
-        // One kept from before turns were (none): its latest prompt, as then.
         let mut old = side("o", "b1", "running");
         old.follow(&read(&events[..2]), 40);
         assert_eq!(
@@ -475,7 +464,6 @@ mod tests {
 
     #[test]
     fn a_long_conversation_is_read_over_several_reads() {
-        // 25 pages of 2 events; 10 pages a read.
         let events: Vec<RawEvent> = (0..50)
             .map(|i| ev(&format!("e{i:02}"), i, "response", json!({"content": "x"})))
             .collect();
@@ -501,7 +489,6 @@ mod tests {
         let all = read_events(&mut reading, 10, page).unwrap().unwrap();
         assert_eq!(all.len(), 50);
         assert_eq!((all[0].id.as_str(), all[49].id.as_str()), ("e00", "e49"));
-        // And the next read starts from the top again.
         assert!(reading.cursor.is_none() && reading.events.is_empty());
     }
 

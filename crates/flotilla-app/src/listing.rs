@@ -81,7 +81,6 @@ impl<'a> Listing<'a> {
             by_id.entry(s.thread.id.as_str()).or_insert(s);
         }
         let nested_in = nesting(i.parents, &by_id);
-        // The threads each one handed work to, in the order it handed it.
         let mut hand_offs: HashMap<&str, Vec<&ThreadSummary>> = HashMap::new();
         for s in i.summaries {
             if let Some(p) = nested_in.get(s.thread.id.as_str()) {
@@ -98,7 +97,6 @@ impl<'a> Listing<'a> {
         for s in i.summaries {
             *titles.entry(s.thread.title.as_str()).or_default() += 1;
         }
-        // A nested thread shows in its top row's group.
         let top = |id: &'a str| -> &'a str {
             let mut at = id;
             while let Some(p) = nested_in.get(at) {
@@ -127,8 +125,6 @@ impl<'a> Listing<'a> {
                 tops[at].push(s);
             }
         }
-        // Working ones by when they started, so they hold still while their events come in;
-        // the rest by activity (as they came).
         tops[2].sort_by_key(|s| std::cmp::Reverse(s.turn_started_ms.unwrap_or(s.last_activity_ms)));
         let mut tree = Tree {
             by_id: &by_id,
@@ -501,8 +497,6 @@ mod tests {
 
     #[test]
     fn a_handed_thread_is_nested_under_its_parent_only_while_its_parent_is_there() {
-        // The parent there: the child's row right under it, one level in, whatever its own
-        // activity: it shows in its parent's group.
         let w = World::of(&[("c", Working), ("p", Idle)]).handed("c", "p");
         assert_eq!(w.shown(), vec![(Idle, ids(&["p", "c"]))]);
         let l = w.listing();
@@ -513,7 +507,6 @@ mod tests {
         assert_eq!(l.row_for("c"), "c");
         assert_eq!(l.shown_group("c"), Some(Idle));
         assert_eq!(l.count(Idle), 2);
-        // The parent gone (deleted, forgotten): its own row, marked as handed, with no parent.
         let w = World::of(&[("c", Working)]).handed("c", "p");
         assert_eq!(w.shown(), vec![(Working, ids(&["c"]))]);
         let l = w.listing();
@@ -534,7 +527,6 @@ mod tests {
             let c = &l.group(Archived)[0];
             assert_eq!(c.parent.map(|p| p.thread.id.as_str()), Some("p"));
             assert_eq!(c.depth, 0);
-            // Its parent's row doesn't count it.
             assert_eq!(l.group(Idle)[0].hand_offs, 0);
             assert_eq!(l.row_for("c"), "c");
         }
@@ -561,7 +553,6 @@ mod tests {
 
     #[test]
     fn hand_offs_nest_further_in_the_order_they_were_handed() {
-        // top handed work to a, then b; a handed work to a1. The rows come newest first.
         let w = World::of(&[
             ("b", Unread),
             ("a1", Working),
@@ -580,15 +571,12 @@ mod tests {
         let l = w.listing();
         let rows = l.group(Working);
         let at = |id: &str| rows.iter().find(|r| r.summary.thread.id == id).unwrap();
-        // The guide lines: top's goes on past a and a1 to b; a's ends at a1.
         assert_eq!(at("a").guides, [true]);
         assert_eq!(at("a1").guides, [true, false]);
         assert_eq!(at("b").guides, [false]);
         assert_eq!((at("top").hand_offs, at("a").hand_offs), (2, 1));
-        // A thread the sidebar doesn't have: itself.
         assert_eq!(l.row_for("gone"), "gone");
         assert_eq!(l.nested_under("a1"), ["a", "top"]);
-        // Working rows are ordered by when their turn started; the nested ones go with theirs.
         let mut w = w;
         for s in &mut w.summaries {
             s.turn_started_ms = match s.thread.id.as_str() {
@@ -610,16 +598,13 @@ mod tests {
             .handed("a", "top")
             .handed("b", "top")
             .handed("a1", "a");
-        // Fold a's: a1 goes, and a's row says one of them is unread.
         let one = w.collapse(&["a"]);
         assert_eq!(one.tree(), ["top", "  a", "  b"].map(String::from));
         let l = one.listing();
         let a = &l.group(Idle)[1];
         assert!(a.collapsed && a.folded_unread && a.hand_offs == 1);
         assert_eq!(l.row_for("a1"), "a");
-        // The group still counts every thread it lists.
         assert_eq!(l.count(Idle), 4);
-        // Fold top's too: everything under it goes, and it stands for them all.
         let both = one.collapse(&["top", "a"]);
         assert_eq!(both.tree(), ["top"].map(String::from));
         let l = both.listing();
@@ -629,7 +614,6 @@ mod tests {
             ("top".into(), "top".into())
         );
         assert_eq!(l.visible(&HashSet::new()), vec![("top".to_string(), Idle)]);
-        // A row with nothing under it isn't folded, whatever was kept.
         let w = World::of(&[("solo", Idle)]).collapse(&["solo"]);
         assert!(!w.listing().group(Idle)[0].collapsed);
     }
@@ -659,7 +643,6 @@ mod tests {
             );
         }
         w.hidden = ["p_hidden".to_string()].into();
-        // c is in a hidden project, but nested under p; d isn't, but q is hidden.
         assert_eq!(w.tree(), ["p", "  c"].map(String::from));
     }
 
@@ -667,7 +650,6 @@ mod tests {
     fn waiting_on_a_hand_off_an_idle_thread_is_still_at_work() {
         let mut w = World::of(&[("p", Idle), ("q", Unread)]);
         w.waiting = ["p".to_string(), "q".to_string()].into();
-        // Unread stays unread: it has something to read.
         assert_eq!(
             w.shown(),
             vec![(Unread, ids(&["q"])), (Working, ids(&["p"]))]
@@ -683,8 +665,6 @@ mod tests {
             ("again", Working),
             ("gone", Archived),
         ]);
-        // Opened unread, now read: under Unread. Its turn just ended (read or not): under Working.
-        // At work again, or archived: a hold doesn't keep it.
         w.held = [
             ("read", Unread),
             ("done", Working),
@@ -718,7 +698,6 @@ mod tests {
             (s.turn_started_ms, s.last_activity_ms) = match s.thread.id.as_str() {
                 "w-old" => (Some(100), 900),
                 "w-new" => (Some(300), 300),
-                // No turn start (a held row): when it was last active.
                 "w-none" => (None, 200),
                 "i1" => (None, 10),
                 _ => (None, 20),
@@ -742,7 +721,6 @@ mod tests {
         assert_eq!(w.shown(), vec![(Idle, ids(&["b", "none"]))]);
         w.hidden = [crate::app::NO_PROJECT.to_string()].into();
         assert_eq!(w.shown(), vec![(Idle, ids(&["a", "b"]))]);
-        // Hidden, it still has a group.
         assert_eq!(w.listing().shown_group("none"), Some(Idle));
     }
 
@@ -764,8 +742,6 @@ mod tests {
             l.visible(&[Archived, Idle].into()),
             vec![("u".to_string(), Unread), ("w".to_string(), Working)]
         );
-        // Nested rows are walked through in place, under their top row's group; folded ones
-        // aren't.
         let w = World::of(&[("w", Working), ("i", Idle), ("c", Unread), ("d", Idle)])
             .made_in_order(&["w", "i", "c", "d"])
             .handed("c", "i")
@@ -809,14 +785,11 @@ mod tests {
                 .find(|r| r.summary.thread.id == id)
                 .map(|r| r.twin)
         };
-        // Under different groups, still twins.
         assert_eq!(
             (twin(Working, "claude"), twin(Idle, "codex")),
             (Some(true), Some(true))
         );
-        // A nested row is a row of its own: it makes one, and is one.
         assert_eq!(twin(Idle, "child"), Some(true));
-        // One the filter hides still counts (its row is there with the filter off).
         assert_eq!(twin(Idle, "other"), Some(true));
     }
 
@@ -827,7 +800,6 @@ mod tests {
         w.hidden = ["p_x".to_string()].into();
         let groups = w.listing().groups();
         assert_eq!(groups.len(), 3);
-        // c shows in p's group, nested under it.
         assert_eq!(
             (groups["p"], groups["c"], groups["x"]),
             (Idle, Idle, Unread)

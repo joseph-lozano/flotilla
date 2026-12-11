@@ -227,7 +227,6 @@ impl ClientState {
         self.tidy();
         match old {
             None => Replaced::Nothing,
-            // Over its socket now: no token was kept in place of the old one.
             Some(old) if old.id != id || client.is_empty() => Replaced::Forget(old),
             Some(old) if old.client != client => Replaced::Revoke(old),
             Some(_) => Replaced::Nothing,
@@ -290,7 +289,6 @@ mod tests {
             }),
             Replaced::Nothing
         );
-        // The same server again: in place, the old client revoked with the new token.
         let old = d.pair(SavedServer {
             id: "srv_a".into(),
             url: "https://box.tail1.ts.net".into(),
@@ -341,7 +339,6 @@ mod tests {
         d.for_server_mut(THIS_MAC).last_project = Some("p_mac".into());
         d.for_server_mut("srv_box")
             .keep_unsent("t9", "on the box", &[]);
-        // Nothing of one is seen from another.
         assert!(
             d.for_server("srv_box").hidden_projects.is_empty()
                 && d.for_server("srv_box").last_project.is_none()
@@ -368,7 +365,6 @@ mod tests {
         d.for_server_mut(THIS_MAC).last_project = Some("p_mac".into());
         assert_eq!(d.pair(box_.clone()), Replaced::Nothing);
         d.for_server_mut("srv_box").last_project = Some("p_box".into());
-        // Back to This Mac: the box stays paired, not in use.
         d.on_server = false;
         assert_eq!((d.current_server(), d.paired.as_ref()), (None, Some(&box_)));
         assert_eq!(d.pair(work.clone()), Replaced::Forget(box_.clone()));
@@ -457,7 +453,6 @@ mod tests {
             d.by_server.keys().map(String::as_str).collect::<Vec<_>>(),
             vec!["srv_b", THIS_MAC]
         );
-        // Written again as one: read again, nothing more is forgotten.
         let written = std::fs::read_to_string(&path).unwrap();
         assert!(
             !written.contains("srv_a") && !written.contains("\"servers\""),
@@ -468,7 +463,6 @@ mod tests {
             d
         );
 
-        // This Mac in use: the one paired last stays, not in use.
         std::fs::write(&path, old(None)).unwrap();
         let d = ClientState::load_with(&path, |s| forgot.borrow_mut().push(s.id));
         assert_eq!(

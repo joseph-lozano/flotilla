@@ -97,8 +97,6 @@ public actor FlotillaClient {
         (events, sink) = AsyncStream.makeStream(of: ClientEvent.self)
     }
 
-    // MARK: The app's side
-
     public func start() {
         guard case .idle = run else { return }
         run = .running
@@ -136,7 +134,6 @@ public actor FlotillaClient {
                 let g = conn.generation
                 let socket = conn.socket
                 let within = timing.aliveWithin
-                // A socket from before the phone slept may be dead without knowing it.
                 let check = Task {
                     let pong = Task { await self.ping(g, socket) }
                     try? await Task.sleep(for: within)
@@ -175,7 +172,6 @@ public actor FlotillaClient {
     public func request(_ request: Request) async -> Result<Reply, ServerError> {
         switch run {
         case .stopped: return .failure(ServerError("Disconnected from the server"))
-        // No answer will come until it's paired again.
         case .unpaired: return .failure(ServerError(TransportError.unauthorized.description))
         default: break
         }
@@ -192,8 +188,6 @@ public actor FlotillaClient {
         for up in core.app(msg) { write(up) }
     }
 
-    // MARK: The connection
-
     private func connect() {
         guard case .running = run, conn == nil, pendingGeneration == nil else { return }
         generation += 1
@@ -201,8 +195,6 @@ public actor FlotillaClient {
         var request = URLRequest(url: url)
         request.setValue(String(protocolVersion), forHTTPHeaderField: protocolHeader)
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        // The client's own pings and the welcome's deadline say when it's gone; this only
-        // bounds a stall in the system's stack.
         request.timeoutInterval = 120
         let transport = self.transport
         Task {
@@ -213,7 +205,6 @@ public actor FlotillaClient {
                 self.ended(g, error)
             }
         }
-        // Opening: a second connect waits for this one.
         pendingGeneration = g
     }
 
@@ -277,7 +268,6 @@ public actor FlotillaClient {
         case .unreadable(let v, let why):
             log.notice("can't read the \(v.description, privacy: .public) view this server sends: \(why, privacy: .public)")
         case .refuse(let msg, let event):
-            // The server won't take this client: say why once, close, and keep trying slowly.
             if let event { deliver(event) }
             ended(g, .failed(msg))
         case .fail(let why):
@@ -337,11 +327,8 @@ public actor FlotillaClient {
         }
     }
 
-    // MARK: Writing
-
     private func write(_ up: Up) {
         guard conn != nil else {
-            // Gone meanwhile: it waits for the next connection.
             core.lost(unsent: [up])
             return
         }
@@ -368,8 +355,6 @@ public actor FlotillaClient {
         }
         if conn?.generation == g { conn!.writing = false }
     }
-
-    // MARK: Ending
 
     private func ended(_ g: Int, _ error: TransportError) {
         guard g == generation else { return }
@@ -402,12 +387,9 @@ public actor FlotillaClient {
         if let c = conn {
             for t in c.tasks { t.cancel() }
             c.socket.close()
-            // The one being written may have gone: a request stays in flight (the next
-            // welcome's `seen` says whether it arrived), and a subscribe is in the next hello.
             core.lost(unsent: c.writing ? Array(c.queue.dropFirst()) : c.queue)
             conn = nil
         }
-        // Not the current generation any more: a late callback is ignored.
         generation += 1
         if let reason, core.refused == nil, !isStopped { sink.yield(.connection(.offline(reason))) }
     }

@@ -1,6 +1,3 @@
-// captions.swift <captions.tsv> <outdir> <width> <height>
-// Renders each caption (lines of "start\ttext"; the last line is the end time) as a dark
-// strip PNG, and writes caps.txt, an ffmpeg concat list holding each strip for its duration.
 import AppKit
 
 let args = CommandLine.arguments
@@ -12,7 +9,6 @@ let rows = tsv.split(separator: "\n", omittingEmptySubsequences: true).map { lin
     return (Double(parts[0]) ?? 0, parts.count > 1 ? String(parts[1]) : "")
 }
 var list = ""
-// The recording may start before the first caption: lead with an empty strip.
 var entries = rows
 if let first = entries.first, first.0 > 0.0001 { entries.insert((0, ""), at: 0) }
 for i in 0..<(entries.count - 1) {

@@ -343,7 +343,6 @@ mod tests {
         assert!(p.starts_with("This project's setup fails on `main` at 3f2a1c9 (\"Break the build\"): npm run build exited 1.\n\n"));
         assert!(p.contains("```text\n> build\nsrc/a.ts(3): error TS2304\n```"));
         assert!(!p.contains("hi\n"));
-        // An update run skips the from-scratch-only script.
         assert!(p.contains("in order: `npm run build`, `.agents/setup`."));
         assert!(p.contains("Prove the fix"));
         assert!(!p.contains("pull request"));

@@ -79,7 +79,6 @@ extension RelayKeychainUsers {
             let made = await RelayLink.ensure(server: server, token: "aa11", env: "sandbox", topic: topic)
             #expect(made.settled && made.registration != nil)
             #expect(stored.current == made.registration)
-            // A new token while it's down again: the last registration stays, not settled.
             StubRelay.answer = { _ in nil }
             let moved = await RelayLink.ensure(server: server, token: "bb22", env: "sandbox", topic: topic)
             #expect(!moved.settled && moved.registration == made.registration)
@@ -94,7 +93,6 @@ extension RelayKeychainUsers {
             let moved = await RelayLink.ensure(server: server, token: "cc33", env: "production", topic: topic)
             #expect(moved.settled && moved.registration?.handle == first.handle && moved.registration?.token == "cc33" && moved.registration?.env == "production")
             #expect(stored.current == moved.registration)
-            // The relay lost it.
             up(404)
             let again = await RelayLink.ensure(server: server, token: "dd44", env: "production", topic: topic)
             #expect(again.settled && again.registration?.handle != first.handle && again.registration?.key != first.key)
@@ -120,19 +118,16 @@ extension RelayKeychainUsers {
             let server = "srv_\(UUID().uuidString.prefix(8))"
             up()
             let made = await RelayLink.ensure(server: server, token: "aa11", env: "sandbox", topic: topic).registration!
-            // A refresh (a new token) held back by the relay; Forget meanwhile.
             up(204, after: 0.5)
             let pending = Task { await RelayLink.ensure(server: server, token: "ee55", env: "sandbox", topic: topic) }
             try await Task.sleep(for: .milliseconds(100))
             StubRelay.answer = { _ in nil }
             RelayLink.leave(server: server)
-            // Before anything else runs: no key, and the handle is a leftover.
             #expect(stored.current == nil && stored.keys.isEmpty)
             #expect(stored.leftovers.map(\.handle) == [made.handle])
             let late = await pending.value
             #expect(late.registration == nil && !late.settled)
             #expect(stored.current == nil, "the late refresh didn't restore it")
-            // A register under way when Forget came: its handle goes too.
             StubRelay.answer = { path in path == "/v1/register" ? { var r = StubRelay.registered(); r.2 = 0.5; return r }() : nil }
             let registering = Task { await RelayLink.ensure(server: server, token: "ff66", env: "sandbox", topic: topic) }
             try await Task.sleep(for: .milliseconds(100))
@@ -159,14 +154,11 @@ extension RelayKeychainUsers {
             let server = "srv_\(UUID().uuidString.prefix(8))"
             up()
             let made = await RelayLink.ensure(server: server, token: "aa11", env: "sandbox", topic: topic).registration!
-            // The refresh's write refused: what was kept stays, and it's not settled.
             RelayKeychain.failing = (nil, errSecIO)
             let refused = await RelayLink.ensure(server: server, token: "bb22", env: "sandbox", topic: topic)
             #expect(refused == .init(registration: made, settled: false))
             RelayKeychain.failing = (nil, nil)
             #expect(stored.current == made)
-            // Reads fail: what's kept is unknown, not none (push.register waits), and Forget,
-            // ensure and sweep change nothing (the next launch reconciles).
             #expect(RelayLink.kept(for: server) == (made, true))
             RelayKeychain.failing = (errSecInteractionNotAllowed, nil)
             #expect(RelayLink.kept(for: server) == (nil, false))

@@ -104,22 +104,17 @@ mod tests {
         drafts.keep("t2".into(), d("  "));
         assert_eq!(drafts.take("t2"), None, "whitespace isn't a draft");
 
-        // To a server with a thread of the same id (made from this Mac's database): nothing
-        // of This Mac's shows there.
         drafts.switch("srv_box");
         assert_eq!((drafts.take("t1"), drafts.take_new_thread()), (None, None));
         drafts.keep("t1".into(), d("for the box"));
 
-        // Back: This Mac's are all there, and the box's wait for it.
         drafts.switch("this-mac");
         assert_eq!(drafts.take("t1"), d("half a thought"));
         assert_eq!(drafts.take_new_thread(), d("a new task"));
         drafts.switch("srv_box");
         assert_eq!(drafts.take("t1"), d("for the box"));
-        // Taken is gone; switching to where it is already changes nothing.
         drafts.switch("srv_box");
         assert_eq!(drafts.take("t1"), None);
-        // Cleared in the composer: forgotten.
         drafts.keep("t3".into(), d("x"));
         drafts.keep("t3".into(), None);
         assert_eq!(drafts.take("t3"), None);
@@ -134,17 +129,14 @@ mod tests {
         drafts.keep("t1".into(), d("on this Mac"));
         drafts.switch("srv_a");
         drafts.keep("t1".into(), d("on A"));
-        // A replaced by B while A is shown.
         drafts.keep_only(&["this-mac".into(), "srv_b".into()]);
         drafts.switch("srv_b");
         drafts.keep("t1".into(), d("on B"));
-        // A paired again, in B's place.
         drafts.keep_only(&["this-mac".into(), "srv_a".into()]);
         drafts.switch("srv_a");
         assert_eq!(drafts.take("t1"), None, "A's old draft is gone");
         drafts.switch("srv_b");
         assert_eq!(drafts.take("t1"), None, "so is B's");
-        // Forgotten while This Mac is shown: This Mac's stay.
         drafts.switch("this-mac");
         drafts.keep_only(&["this-mac".into()]);
         assert_eq!(drafts.take("t1"), d("on this Mac"));

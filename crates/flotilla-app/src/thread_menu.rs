@@ -115,7 +115,6 @@ pub fn commands(s: &ThreadSummary) -> Vec<Option<ThreadCommand>> {
         out.push(None);
     }
     out.push(Some(CopyThreadId));
-    // Not once the VM is gone.
     if s.thread.sandbox_id.is_some() && !expired {
         out.push(Some(CopyVmId));
     }

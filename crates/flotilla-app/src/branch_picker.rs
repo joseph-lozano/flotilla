@@ -165,7 +165,6 @@ impl SearchableListItem for BranchChoice {
             (None, true) => Some("another thread is on it".into()),
             (d, false) => d,
         };
-        // The name keeps its room; the details give way.
         h_flex()
             .gap_2()
             .min_w_0()
@@ -190,7 +189,6 @@ impl SearchableListItem for BranchChoice {
         if q.is_empty() {
             return true;
         }
-        // `#12` or a PR's URL picks that pull request alone.
         if let Some(number) = parse_pr_ref(q, &self.owner, &self.repo) {
             return matches!((&self.kind, number), (Kind::Pr(pr), Ok(n)) if pr.number == n);
         }
@@ -211,7 +209,6 @@ impl SearchableListItem for BranchChoice {
 
 #[cfg(test)]
 mod tests {
-    // Not `super::*`: GPUI's glob brings its own `test` macro.
     use super::{BranchChoices, OnBranch, OpenPr, Project, SearchableListItem, on_branch, rows};
 
     fn project() -> Project {
@@ -266,7 +263,6 @@ mod tests {
         assert_eq!(found("SPI"), ["spike"]);
         assert!(rows.iter().find(|r| r.value == "spike").unwrap().in_use);
         assert!(rows.iter().find(|r| r.value == "#4").unwrap().disabled());
-        // A PR's branch merges into its base; a plain branch into the default branch.
         assert_eq!(
             on_branch(&p, Some(&lists), "fix-login"),
             Some(OnBranch {

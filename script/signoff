@@ -1,34 +1,4 @@
 #!/bin/bash
-# The pull request checks, run here instead of on GitHub: the checks the CI workflows run on
-# main, each signed off on its own with `gh signoff <check>`
-# (https://github.com/basecamp/gh-signoff), as the commit status signoff/<check>. The signoff
-# ruleset requires them for a pull request to merge:
-#
-#   gh signoff install rustfmt clippy clippy-snapshot tests docs
-#
-# A check that passes is marked green, one that fails red, saying so. A check for paths the
-# branch doesn't change is marked green without running, as CI's path filters would skip it.
-# Every check runs, even after one fails, and the script fails if any did.
-#
-# Run it after every push to a pull request's branch. The checks decide how it exits: 1 if any
-# failed, 0 if they all passed. Posting the statuses is on top: when they can't be posted (the
-# tree has changes, HEAD isn't pushed, or you can't write statuses to the repo, as from a fork),
-# the checks still run and report here, with a warning that GitHub wasn't told.
-#
-# A pull request from a fork: the contributor runs it to see the results; a maintainer checks
-# the pull request out (`gh pr checkout <number>`), reads the diff, and runs it to sign off.
-#
-#   script/signoff              # the checks for what the branch changes since main, then sign off
-#   script/signoff --all        # every check, whatever changed
-#   script/signoff --no-signoff # the checks alone: nothing is posted, nothing need be pushed
-#
-# The checks, by the paths the branch changes (the same paths as the workflows'):
-#   rustfmt, clippy, clippy-snapshot, tests (ci.yml): cargo fmt --check, clippy without and
-#                             with the snapshot feature, cargo test
-#   docs (docs.yml):          script/docs-md --check
-#   swift (flotillakit.yml):  swift test, on a Mac only. It isn't required: off a Mac it's
-#                             skipped with a warning and nothing is posted, and flotillakit.yml
-#                             runs it on main after the merge.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -48,7 +18,6 @@ while (( $# )); do
 done
 warn() { echo "script/signoff: warning: $*" >&2; }
 
-# Why nothing is posted, when it isn't. A failed post is a warning, not a failed run.
 not_posted=
 (( post )) || not_posted="--no-signoff"
 no_post() {
@@ -64,7 +33,6 @@ if [[ -z $not_posted ]] && ! gh signoff --help > /dev/null 2>&1; then
   echo "==> Installing gh-signoff"
   gh extension install basecamp/gh-signoff || no_post "gh-signoff couldn't be installed"
 fi
-# gh signoff <args>: post, or say why it couldn't. After one fails, the rest aren't tried.
 post_status() {
   [[ -z $not_posted ]] || return 0
   local out
@@ -76,13 +44,10 @@ post_status() {
   printf '%s\n' "$out"
 }
 
-# What the branch changes since it left main: the upstream remote's main in a fork's clone,
-# else origin's. If main can't be fetched, the last fetched copy will do, or every check runs.
 remote=origin
 git remote get-url upstream > /dev/null 2>&1 && remote=upstream
 git fetch -q "$remote" main 2> /dev/null || warn "couldn't fetch $remote's main; using the last fetched copy"
 if base=$(git merge-base "$remote/main" HEAD 2> /dev/null); then
-  # The work tree too, and new files.
   changed=$(git diff --name-only "$base"; git ls-files --others --exclude-standard)
 else
   warn "no $remote/main to compare with: running every check"
@@ -98,7 +63,6 @@ touches() {
 }
 
 steps=() unaffected=() skipped=()
-# Keep these in step with the paths in .github/workflows.
 if touches '^crates/' '^mobile/fixtures/' '^relay/test/vectors\.json$' '^m0-samples/' \
   '^Cargo\.(toml|lock)$' '^rustfmt\.toml$' '^\.github/workflows/ci\.yml$' '^script/signoff$'; then
   steps+=(rustfmt clippy clippy-snapshot tests)
@@ -109,6 +73,11 @@ if touches '^www/' '^script/docs-md$' '^\.github/workflows/docs\.yml$' '^script/
   steps+=(docs)
 else
   unaffected+=(docs)
+fi
+if touches '.'; then
+  steps+=(comments)
+else
+  unaffected+=(comments)
 fi
 if touches '^ios/FlotillaKit/' '^mobile/fixtures/' '^relay/test/vectors\.json$' \
   '^\.github/workflows/flotillakit\.yml$'; then
@@ -126,11 +95,11 @@ run() {
     clippy-snapshot) cargo clippy --workspace --all-targets --locked --features flotilla-app/snapshot -- -D warnings ;;
     tests) cargo test --workspace --locked --no-fail-fast ;;
     docs) script/docs-md --check ;;
+    comments) script/lint-comments ;;
     swift) (cd ios/FlotillaKit && swift test) ;;
   esac
 }
 
-# ${a[@]+"${a[@]}"}: an empty array is an error under set -u in the Mac's bash 3.2.
 if (( ${#unaffected[@]} )); then
   echo "==> Nothing to check for ${unaffected[*]}: the branch doesn't change their paths"
   post_status ${unaffected[@]+"${unaffected[@]}"}

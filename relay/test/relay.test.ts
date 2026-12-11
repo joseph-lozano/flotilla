@@ -1,4 +1,3 @@
-// The relay's endpoints, against the fake APNs (test/fake-apns.mjs), in the Workers runtime.
 import { SELF, createScheduledController, env } from "cloudflare:test";
 import { describe, expect, it, beforeEach } from "vitest";
 import { HANDLES_PER_TOKEN, MAX_CIPHERTEXT, UNUSED_SECS, addressKey, handler as worker, sweep } from "../src/relay";
@@ -139,24 +138,20 @@ describe("register", () => {
   it("never drops a phone's live handle for another registration", async () => {
     const token = "c3".repeat(32);
     const victim = await register(token);
-    // Someone who knows the token registers it again and again, from addresses of their own.
     for (let i = 1; i < HANDLES_PER_TOKEN; i++) await register(token);
     const refused = await post("/v1/register", { token, topic: TOPIC, env: "sandbox" }, address());
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ code: "too_many" });
-    // The phone's own handle still works.
     expect((await post("/v1/push", { ...victim, ciphertext: CIPHERTEXT })).status).toBe(204);
     expect(await row(victim.handle)).not.toBeNull();
     const count = async (t: string) =>
       (await env.DB.prepare("SELECT count(*) AS n FROM handles WHERE token = ?1").bind(t).first<{ n: number }>())!.n;
     expect(await count(token)).toBe(HANDLES_PER_TOKEN);
-    // Nor by moving another handle onto it: refused, and that handle stays where it was.
     const other = await register("c4".repeat(32));
     const moved = await post("/v1/refresh", { ...other, token, env: "sandbox" }, address());
     expect(moved.status).toBe(409);
     expect(await row(other.handle)).toMatchObject({ token: "c4".repeat(32) });
     expect(await count(token)).toBe(HANDLES_PER_TOKEN);
-    // A handle past its 90 days unused (which the sweep would drop) makes room.
     const old = (await env.DB.prepare("SELECT handle FROM handles WHERE token = ?1 AND handle != ?2 LIMIT 1")
       .bind(token, victim.handle)
       .first<{ handle: string }>())!.handle;
@@ -173,7 +168,6 @@ describe("register", () => {
     const token = "c6".repeat(32);
     const mine = await register(token);
     for (let i = 1; i < HANDLES_PER_TOKEN; i++) await register(token);
-    // Unused past its 90 days but not swept yet: its own refresh keeps it.
     await env.DB.prepare("UPDATE handles SET used_at = 1000 WHERE handle = ?1").bind(mine.handle).run();
     expect((await post("/v1/refresh", { ...mine, token, env: "production" }, address())).status).toBe(204);
     expect(await row(mine.handle)).toMatchObject({ token, sandbox: 0 });
@@ -200,7 +194,6 @@ describe("push", () => {
     expect(sent.body).toBe(
       `{"aps":{"alert":{"title":"Flotilla","body":"New activity"},"mutable-content":1,"sound":"default"},"e":"${CIPHERTEXT}"}`,
     );
-    // A production phone goes to production APNs; no collapse id, no header.
     const prod = await register("d4".repeat(32), { env: "production" });
     expect((await post("/v1/push", { ...prod, ciphertext: CIPHERTEXT })).status).toBe(204);
     const [p] = await apnsLog();
@@ -244,8 +237,6 @@ describe("push", () => {
       expect((await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT })).status).toBe(404);
     }
     expect((await apnsLog()).length).toBe(2);
-    // The phone refreshed onto a new token while APNs was refusing the old one: the handle
-    // stays, on its new token, and the server isn't told it's gone.
     const raced = await register("dead".padEnd(64, "2"));
     await apnsAnswers({ status: 410, reason: "Unregistered", delay: 400 });
     const pushing = post("/v1/push", { ...raced, ciphertext: CIPHERTEXT });
@@ -266,17 +257,14 @@ describe("push", () => {
     expect(stale.jwt).toBe(first.jwt);
     expect(fresh.jwt).not.toBe(first.jwt);
     expect(fresh.jwtValid).toBe(true);
-    // The new one is shared through D1: another instance (its memory forgotten) takes it.
     forgetCachedToken();
     await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT });
     const [shared] = await apnsLog();
     expect(shared.jwt).toBe(fresh.jwt);
-    // Refused twice: the server hears it, and the handle stays.
     await apnsAnswers({ status: 403, reason: "InvalidProviderToken" });
     await apnsAnswers({ status: 403, reason: "InvalidProviderToken" });
     expect((await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT })).status).toBe(502);
     expect(await row(handle)).not.toBeNull();
-    // APNs' other refusals: the reason, and the handle stays.
     await apnsAnswers({ status: 400, reason: "PayloadTooLarge" });
     const r = await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT });
     expect(r.status).toBe(502);
@@ -342,12 +330,10 @@ describe("the provider token", () => {
   it("is the first published when instances race, at the start and at a rollover", async () => {
     await clear();
     const t = Math.floor(Date.now() / 1000);
-    // Two instances made a token each from what they saw (nothing yet).
     const [a, b] = [await jwt(env, t), await jwt(env, t)];
     expect(a).not.toBe(b);
     expect((await publish(env, a, t, null)).token).toBe(a);
     expect((await publish(env, b, t, null)).token).toBe(a);
-    // Both saw `a` grow old: the first replacement stands, the second takes it.
     const [c, d] = [await jwt(env, t + 2400), await jwt(env, t + 2400)];
     expect((await publish(env, c, t + 2400, a)).token).toBe(c);
     expect((await publish(env, d, t + 2400, a)).token).toBe(c);
@@ -358,14 +344,11 @@ describe("the provider token", () => {
     await clear();
     const t = Math.floor(Date.now() / 1000);
     const old = await providerToken(env, t);
-    // Another instance replaced it meanwhile.
     const newer = await jwt(env, t + 1);
     expect((await publish(env, newer, t + 1, old)).token).toBe(newer);
     forgetCachedToken();
-    // This instance's push with `old` was refused: it takes the newer one, makes nothing.
     expect(await providerToken(env, t + 2, old)).toBe(newer);
     expect((await stored()).token).toBe(newer);
-    // The newer one refused too: now it's replaced.
     const fresh = await providerToken(env, t + 3, newer);
     expect(fresh).not.toBe(newer);
     expect((await stored()).token).toBe(fresh);
@@ -380,7 +363,6 @@ describe("the provider token", () => {
     const [refused, again] = await apnsLog();
     expect(again.jwt).toBe((await stored()).token);
     expect(refused.jwt).toBe(again.jwt);
-    // Twice running: the server hears 429 and tries later.
     await apnsAnswers({ status: 429, reason: "TooManyProviderTokenUpdates" });
     await apnsAnswers({ status: 429, reason: "TooManyProviderTokenUpdates" });
     const r = await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT });
@@ -479,11 +461,9 @@ describe("refresh and unregister", () => {
   it("notes a handle's last use at most hourly", async () => {
     const { handle, secret } = await register("e8".repeat(32));
     const t = Math.floor(Date.now() / 1000);
-    // Used half an hour ago: a push leaves it.
     await env.DB.prepare("UPDATE handles SET used_at = ?2 WHERE handle = ?1").bind(handle, t - 1800).run();
     expect((await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT })).status).toBe(204);
     expect(await row(handle)).toMatchObject({ used_at: t - 1800 });
-    // An hour or more: a push notes it.
     await env.DB.prepare("UPDATE handles SET used_at = ?2 WHERE handle = ?1").bind(handle, t - 3600).run();
     expect((await post("/v1/push", { handle, secret, ciphertext: CIPHERTEXT })).status).toBe(204);
     expect(Number((await row(handle))!.used_at)).toBeGreaterThanOrEqual(t);
@@ -534,7 +514,6 @@ describe("the self-test", () => {
   });
 
   it("passes only on APNs' own JSON answer", async () => {
-    // No key: APNs refuses the dummy provider token, which it can only say over HTTP/2.
     const dummy = await selftest("?dummy");
     expect(dummy.status).toBe(200);
     expect(await dummy.json()).toMatchObject({
@@ -546,11 +525,9 @@ describe("the self-test", () => {
     });
     const [sent] = await apnsLog();
     expect(sent).toMatchObject({ env: "sandbox", token: "0".repeat(64), jwt: DUMMY_JWT, jwtValid: false });
-    // The relay's key: past the provider token, to the made-up device token.
     expect(await (await selftest()).json()).toMatchObject({ ok: true, reason: "BadDeviceToken", key: "accepted" });
     expect(await (await selftest("?env=production")).json()).toMatchObject({ ok: true, key: "accepted" });
     expect((await apnsLog()).map((s) => s.env)).toEqual(["sandbox", "production"]);
-    // Anything else in the way (an HTTP/1.1 refusal, a proxy's page) fails.
     await apnsAnswers({ status: 502, raw: "<html>Bad gateway</html>" });
     const failed = await selftest("?dummy");
     expect(failed.status).toBe(502);

@@ -72,7 +72,6 @@ struct ScheduleSheet: View {
 
     /// The timing chosen, as the server takes it.
     private var when: ScheduleTiming {
-        // A one-off's time as set (to the ms), until the picker changes it.
         if !repeats, case .once(let at)? = draft.when, calendar.isDate(once, equalTo: Self.date(at), toGranularity: .minute) { return .once(atMs: at) }
         guard repeats else { return .once(atMs: Self.ms(calendar.date(bySetting: .second, value: 0, of: once) ?? once)) }
         let at = Self.minutes(time, calendar: calendar)
@@ -90,7 +89,6 @@ struct ScheduleSheet: View {
         let w = when
         if case .weekly(let d, _) = w, d.isEmpty { return ("Pick a day.", true) }
         if case .cron(let e) = w { return e.isEmpty ? nil : (Schedules.describe(w, locale: .current), false) }
-        // An edit that keeps its one-off's time (waiting on its thread past it) isn't refused.
         let kept = draft.editing != nil && draft.when == w
         if case .once(let at) = w, at <= now - 60_000, !kept { return ("That time has passed.", true) }
         let first: Int64? = switch w {
@@ -236,8 +234,6 @@ struct ScheduleSheet: View {
         switch draft.when {
         case nil: break
         case .once(let at)?: once = Self.date(at)
-        // Every N hours, set before runs had to be a day apart: daily at its first run's time,
-        // for an edit to make it so.
         case .hours(_, let f)?:
             (repeats, kind, time) = (true, .daily, atTime(Self.minutes(Self.date(f), calendar: calendar)))
         case .daily(let at)?: (repeats, kind, time) = (true, .daily, atTime(at))
@@ -251,7 +247,6 @@ struct ScheduleSheet: View {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let w = when
         let specs = zip(ids, draft.targets).map { id, target in ScheduleSpec(id: id, prompt: text, target: target, when: w, zone: draft.zone) }
-        // The keyboard down, so a refusal under the form shows.
         typing = false
         typingCron = false
         saving = true

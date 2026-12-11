@@ -58,16 +58,10 @@ pub fn render(
     }
     let width = app.sidebar_width_for(f32::from(window.viewport_size().width));
     let now = flotilla_model::util::now_ms();
-    // Unread and Idle scroll at the top (Unread only when there's something unread). Working
-    // and Archived sit at the bottom, always shown with a count; collapsed, they're just their
-    // headers. Expired threads can't run again, so they live with the archived ones.
-    // Headers and rows are the lists' own children, so a row can be scrolled into view.
     let listing = app.listing();
     let open_row = app.selected().map(|s| listing.row_for(s));
     let mut shown: [Vec<AnyElement>; 2] = [vec![], vec![]];
     let mut open_at = None;
-    // Before the first list comes (the server not reached yet), no groups: their counts would
-    // say there's nothing.
     let loaded = app.engine.is_some();
     for (list, group, label) in [
         (0, Activity::Unread, "Unread"),
@@ -76,7 +70,6 @@ pub fn render(
         (1, Activity::Archived, "Archived"),
     ] {
         let rows = listing.group(group);
-        // Unread and Idle only when they have rows; Working and Archived always, with a count.
         if (list == 0 && rows.is_empty()) || (list == 1 && !loaded) {
             continue;
         }
@@ -101,7 +94,6 @@ pub fn render(
         }
         shown[list].extend(children);
     }
-    // A thread just opened: its row in view.
     if std::mem::take(&mut app.reveal)
         && let Some((list, i)) = open_at
     {
@@ -139,7 +131,6 @@ pub fn render(
                 .truncate()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                // Never reached yet this time: it isn't reconnecting.
                 .child(if loaded {
                     "Reconnecting…"
                 } else {
@@ -175,8 +166,6 @@ pub fn render(
         .flex_none()
         .h_full()
         .bg(theme.sidebar)
-        // Rows held where they were (opened unread, a turn ended) go where they belong once
-        // the pointer leaves, not under it.
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
             this.sidebar_hovered = *hovered;
             if !*hovered {
@@ -194,7 +183,6 @@ pub fn render(
                 .pt(px(12.))
                 .pb(px(6.))
                 .child(
-                    // At the narrowest, the tags give way to New.
                     h_flex()
                         .gap_1()
                         .min_w_0()
@@ -209,7 +197,6 @@ pub fn render(
                         )
                         .child(div().font_semibold().child("Threads"))
                         .child(tag("Alpha", &theme))
-                        // Beside the release app, which window is which (not in a demo recording).
                         .when(flotilla_model::flavor::is_dev() && !demo(), |row| {
                             row.child(tag("Dev", &theme))
                         }),
@@ -266,9 +253,6 @@ pub fn render(
                         )
                 }))
                 .child(div().flex_1())
-                // The undo notice needs the room while it lasts; offline, the counts are stale.
-                // Squeezed, they give way rather than Settings. A narrow sidebar whose agent
-                // readout shows its share keeps one of boat's counts.
                 .children(
                     (app.undo.is_none() && !offline)
                         .then(|| crate::meter::readout(app, width, &theme, cx))
@@ -283,7 +267,6 @@ pub fn render(
                         .flatten()
                         .map(|u| div().min_w_0().overflow_hidden().child(u)),
                 )
-                // Scheduled prompts, once there are any.
                 .when(!app.schedules.is_empty(), |el| {
                     let n = app.schedules.len();
                     el.child(
@@ -318,7 +301,6 @@ pub fn render(
                     ),
                 ),
         )
-        // The edge to drag: wider than it looks, and lit while you're on it.
         .child(
             div()
                 .id("sidebar-edge")
@@ -383,10 +365,7 @@ const FOOTER_PAD: f32 = 12.;
 fn counts_room(app: &FlotillaApp, width: f32, text: &impl Fn(&str) -> f32) -> f32 {
     let readout = crate::meter::readout_width(app, width, text);
     let clock = !app.schedules.is_empty();
-    // Status, spacer, the counts, Settings; the readout and the clock as they show.
     let children = 4 + usize::from(readout > 0.) + usize::from(clock);
-    // The status's spinner, while it syncs, has its place kept: the counts don't come and go
-    // with it. And a point to spare, for text measured a hair narrow.
     width
         - 2. * FOOTER_PAD
         - (children - 1) as f32 * FOOTER_GAP
@@ -419,7 +398,6 @@ fn usage(
         }
     };
     let mut stats: Vec<((i64, i64), &str)> = Vec::new();
-    // The plan's VM hours used, not those left: the count climbs to its limit, as the rest do.
     if let Some((left, of)) = u.vm_hours {
         stats.push(((of - left, of), "VM hours"));
     }
@@ -433,8 +411,6 @@ fn usage(
             stats.push(stat);
         }
     }
-    // How wide they lay out: the button's padding, each count's two runs of text with a gap
-    // between counts, "Can't start VMs", and the info icon after a gap.
     let blocked = "Can't start VMs";
     let after = |limit: i64, unit: &str, units: bool| {
         if units {
@@ -456,8 +432,6 @@ fn usage(
             + 12. * items.saturating_sub(1) as f32
             + if info { 8. + 12. } else { 0. }
     };
-    // What fits: both counts with the info icon, else the one closest to its limit (the later,
-    // starts, on a tie) with it, then without it, then its numbers alone (its unit on hover).
     let one = stats
         .iter()
         .enumerate()
@@ -668,8 +642,6 @@ fn vms_body(
             color
         }
     };
-    // A label, its count (in its tone when near or at the limit) and meter, and a line under
-    // them when there's more to say.
     let row = |label: &str,
                value: String,
                pair: Option<(i64, i64)>,
@@ -713,7 +685,6 @@ fn vms_body(
     .into_iter()
     .filter_map(|(w, l)| w.map(|w| (w, l)))
     .collect();
-    // When a full window frees up (until then) goes under the last of them.
     let now = flotilla_model::util::now_ms();
     let free = u
         .starts_free
@@ -743,7 +714,6 @@ fn vms_body(
         ));
     }
     if let Some((left, of)) = u.vm_hours {
-        // Used against the plan, as every row here is: the meter fills as they go.
         let used = (of - left, of);
         let renews = u
             .renews
@@ -759,7 +729,6 @@ fn vms_body(
         ));
     }
     if let Some(x) = &u.extra_starts {
-        // What's been used and spent this month shows whether they're on or off now.
         let spend = x
             .spend_cents
             .filter(|(spent, _)| x.on || *spent > 0 || x.cap_reached);
@@ -1201,7 +1170,6 @@ fn guides(r: &Listed, theme: &gpui_kit::component::Theme) -> Vec<Div> {
         if *goes_on {
             out.push(line().left(x(level)).top_0().bottom_0().w(px(1.)));
         } else if from_parent {
-            // The last under its parent: the line ends at its branch.
             out.push(line().left(x(level)).top_0().h(px(BRANCH_Y + 1.)).w(px(1.)));
         }
         if from_parent {
@@ -1260,7 +1228,6 @@ fn row(
         Some(start) => fmt::elapsed(start, now),
         None => fmt::ago(s.last_activity_ms, now),
     };
-    // The model as the catalog names it ("Haiku 5.5"), as the composer does.
     let model = app
         .catalog
         .as_ref()
@@ -1268,8 +1235,6 @@ fn row(
         .and_then(|p| p.models.iter().find(|m| m.id == t.model))
         .and_then(|m| m.label.clone())
         .unwrap_or_else(|| t.model.clone());
-    // Threads started from one prompt on several models share a title until theirs are
-    // written: those rows say which model on the title's line.
     let twin = r.twin.then(|| model.clone());
     let meta = [
         Some(model),
@@ -1285,11 +1250,7 @@ fn row(
         .as_ref()
         .and_then(|id| app.projects_cache.iter().find(|p| &p.id == id));
     let days = days_left(t);
-    // The VM: nothing while it's simply up or stopped (the header and hover card say which;
-    // a second square next to the checks' would read as one), an amber pip while it starts or
-    // stops, and words only when it needs you (a disk about to go, a start that failed).
     let (vm, vm_color, pip) = match t.state {
-        // Its start failed after the VM was made (boat refused the first prompt, say).
         _ if s.start_failed && t.state != ThreadState::Expired => {
             ("not started".to_string(), theme.danger, None)
         }
@@ -1307,12 +1268,7 @@ fn row(
         }
         ThreadState::Error => ("error".to_string(), theme.danger, None),
     };
-    // Handed its task by another thread, that one's title when the sidebar has it (only an
-    // archived row has one: see `Listed::parent`).
     let from = r.parent.map(|p| p.thread.title.clone());
-    // What the agent said last, or while it works, what it was asked.
-    // While it works, what it was last asked, and by whom: you, a thread it handed work to (its
-    // answer), or the thread that handed it its task.
     let preview = if working {
         s.last_prompt.as_ref().map(|p| {
             match (
@@ -1346,11 +1302,9 @@ fn row(
             }
         })
     } else {
-        // Plain text already (the store's preview line, or the summariser's).
         s.last_reply.clone()
     };
     let card = HoverCard::new(s, preview.clone(), &meta, project, days, now, from);
-    // A project thread's row shows its project (the branch and model are in the hover card).
     let meta = match project {
         Some(p) => p.repo.clone(),
         None => meta,
@@ -1380,7 +1334,6 @@ fn row(
         .when(!selected, |el| {
             el.hover(|el| el.bg(theme.sidebar_accent.opacity(0.5)))
         })
-        // Double-click renames (the first click has already opened the thread).
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             if event.click_count() >= 2 && !expired {
                 this.run_command(id.clone(), ThreadCommand::Rename, window, cx);
@@ -1402,13 +1355,10 @@ fn row(
             MouseButton::Right,
             cx.listener(move |this, _, _, _| this.card_suppressed = Some(menu_row.clone())),
         )
-        // Nor after a click: the card would cover the thread just opened.
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, _| this.card_suppressed = Some(clicked_row.clone())),
         )
-        // Only hovering another row lets this one's card show again: the context menu covers
-        // the row (its hover ends) while the card's delay is still running.
         .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
             if *hovered
                 && this
@@ -1420,7 +1370,6 @@ fn row(
             }
         }))
         .tooltip_show_delay(HOVER_CARD_DELAY)
-        // Unread: a dot in its own gutter, level with the title, so nothing else moves.
         .child(
             div()
                 .w(px(8.))
@@ -1431,8 +1380,6 @@ fn row(
                 .justify_center()
                 .when(unread, |el| el.child(crate::pixel::pip(theme.ring, 8.))),
         )
-        // Handed work to other threads: a chevron at the foot of the gutter folds their rows
-        // away, or shows them.
         .when(r.hand_offs > 0, |el| {
             el.child(
                 div()
@@ -1470,8 +1417,6 @@ fn row(
                 .child(
                     h_flex()
                         .gap_2()
-                        // Handed its task by another thread, and not nested under it (it's
-                        // archived, or that one's gone).
                         .when(r.handed && r.depth == 0, |el| {
                             el.child(
                                 Icon::new(IconName::CornerDownRight)
@@ -1488,8 +1433,6 @@ fn row(
                                 .when(expired, |el| el.text_color(theme.muted_foreground))
                                 .child(t.title.clone()),
                         )
-                        // How many threads it handed work to; folded away with one unread,
-                        // the unread mark beside it.
                         .when(r.hand_offs > 0, |el| {
                             el.child(
                                 h_flex()
@@ -1513,7 +1456,6 @@ fn row(
                                 .child(m)
                         }))
                         .child(
-                            // The time, or on hover an archive button in the same spot.
                             div()
                                 .relative()
                                 .min_w(px(TIME_COLUMN))
@@ -1566,10 +1508,6 @@ fn row(
                                 }),
                         ),
                 )
-                // Up to two lines, always two lines' room, so a preview growing or shrinking moves
-                // no row; unread at full strength. A nested row has none: it's two lines, its
-                // title and its model, so a thread's hand-offs take little room under it (the
-                // hover card has the preview).
                 .when(r.depth == 0, |el| {
                     el.child(
                         div()
@@ -1742,7 +1680,6 @@ impl HoverCard {
                     facts.push(("Branch", b.clone()));
                 }
                 if let Some((pr, _)) = &s.pr {
-                    // A merged or closed PR's checks are history.
                     let checks = match (pr.failing(), pr.pending(), pr.checks.len()) {
                         _ if pr.state != "OPEN" => String::new(),
                         (_, _, 0) => String::new(),
@@ -1813,7 +1750,6 @@ mod tests {
 
     #[test]
     fn meters_fill_in_whole_cells() {
-        // Any use shows; all ten only at the limit.
         assert_eq!(
             [
                 lit_cells((0, 12)),
@@ -1848,7 +1784,6 @@ mod tests {
             ("w1", Working),
         ]);
         assert_eq!(next_after_archive(&r, "me").as_deref(), Some("u1"));
-        // Archiving the first unread one: the next unread.
         assert_eq!(next_after_archive(&r, "u1").as_deref(), Some("u2"));
     }
 
@@ -1862,7 +1797,6 @@ mod tests {
             ("a1", Archived),
         ]);
         assert_eq!(next_after_archive(&r, "me").as_deref(), Some("w1"));
-        // The last before Archived: the one above it.
         let r = rows(&[
             ("i1", Idle),
             ("i2", Idle),
@@ -1871,10 +1805,8 @@ mod tests {
             ("a2", Archived),
         ]);
         assert_eq!(next_after_archive(&r, "me").as_deref(), Some("i2"));
-        // Only archived threads left: nothing (New thread opens).
         let r = rows(&[("me", Idle), ("a1", Archived)]);
         assert_eq!(next_after_archive(&r, "me"), None);
-        // The open thread isn't listed (its group folded): the first one shown.
         let r = rows(&[("i1", Idle), ("w1", Working)]);
         assert_eq!(next_after_archive(&r, "me").as_deref(), Some("i1"));
     }

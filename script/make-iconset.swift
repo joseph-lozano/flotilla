@@ -1,9 +1,3 @@
-// Turn a full-bleed 1024×1024 artwork PNG into a macOS .iconset: each size is the artwork
-// clipped to the rounded-rect icon body on Apple's grid (824/1024, centred), with a soft
-// shadow. Pixels inside are scaled nearest-neighbour so pixel art stays crisp; only the
-// rounded edge is anti-aliased.
-//
-//   swift script/make-iconset.swift <artwork.png> <out.iconset>
 import CoreGraphics
 import Foundation
 import ImageIO

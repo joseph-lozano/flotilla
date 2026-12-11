@@ -424,7 +424,6 @@ impl Tools {
         let Some(pattern) = s(args, "pattern") else {
             return fail("pattern is required");
         };
-        // Expanded by the shell, so only what a glob is made of.
         if pattern.is_empty()
             || !pattern
                 .chars()
@@ -696,7 +695,6 @@ pub fn parse_repo_claude_files(listing: &str) -> Vec<(String, Vec<u8>)> {
         let Some((path, b64)) = line.split_once('\t') else {
             continue;
         };
-        // Each piece of the path a plain name, as written (`Path` would quietly drop a `.`).
         let safe = REPO_CLAUDE_DIRS
             .iter()
             .any(|d| path.starts_with(&format!("{d}/")))

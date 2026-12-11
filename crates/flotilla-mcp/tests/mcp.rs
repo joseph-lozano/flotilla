@@ -161,8 +161,6 @@ fn start_with(name: &str, before: impl FnOnce(&Store)) -> World {
         machine_type: None,
     };
     store.insert_project(&project, &[]).unwrap();
-    // A long thread: 130 turns, so its oldest pages come over HTTP; turn 5 ran a command with
-    // output over the cap, cut on the wire.
     store
         .insert_thread(&thread(
             "aaaa1111-0000-4000-8000-000000000001",
@@ -191,7 +189,6 @@ fn start_with(name: &str, before: impl FnOnce(&Store)) -> World {
         );
     }
     store.mark_viewed(t1).unwrap();
-    // A thread whose agent waits on an answer.
     let t2 = "bbbb2222-0000-4000-8000-000000000002";
     store.insert_thread(&thread(t2, "Make a file")).unwrap();
     let at = flotilla_core::util::now_ms();
@@ -233,7 +230,6 @@ fn start_with(name: &str, before: impl FnOnce(&Store)) -> World {
     };
     flotilla_core::asks::store(&store, t2, &[asked]).unwrap();
     store.rebuild_messages(t2).unwrap();
-    // The assistant, paired as one.
     let now = flotilla_core::util::now_ms();
     let code = store
         .mint_code_as(
@@ -418,7 +414,6 @@ fn the_protocol_initializes_lists_its_tools_and_says_what_went_wrong() {
             .unwrap()
             .contains("wait_for_turn")
     );
-    // A version it doesn't speak: it answers with its newest.
     let other = rpc(&mcp, "initialize", json!({"protocolVersion": "2099-01-01"}));
     assert_eq!(
         other["result"]["protocolVersion"],
@@ -426,7 +421,6 @@ fn the_protocol_initializes_lists_its_tools_and_says_what_went_wrong() {
     );
     let older = rpc(&mcp, "initialize", json!({"protocolVersion": "2024-11-05"}));
     assert_eq!(older["result"]["protocolVersion"], "2024-11-05");
-    // Notifications and responses get no reply.
     assert_eq!(
         mcp.handle(
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -450,7 +444,6 @@ fn the_protocol_initializes_lists_its_tools_and_says_what_went_wrong() {
     for t in tools["result"]["tools"].as_array().unwrap() {
         assert!(t["annotations"]["readOnlyHint"].is_boolean(), "{t}");
     }
-    // Errors: JSON-RPC's codes.
     let code = |v: Value| v["error"]["code"].as_i64();
     assert_eq!(
         code(mcp.handle("{not json", &|_| {}).unwrap()),
@@ -482,7 +475,6 @@ fn the_protocol_initializes_lists_its_tools_and_says_what_went_wrong() {
         )),
         Some(-32602)
     );
-    // A tool that can't do what it's asked says why, as its result.
     let (why, failed) = tool(&mcp, "get_thread", json!({"thread": "zzzz9999"}));
     assert!(failed && why.contains("No thread"), "{why}");
     let (why, failed) = tool(&mcp, "get_thread", json!({}));
@@ -505,7 +497,6 @@ fn the_protocol_initializes_lists_its_tools_and_says_what_went_wrong() {
 fn every_tool_works_for_an_assistant() {
     let w = start("tools");
     let mcp = w.remote();
-    // Listing and searching.
     let list = ok(&mcp, "list_threads", json!({}));
     assert!(
         list.contains("aaaa1111  idle")
@@ -524,7 +515,6 @@ fn every_tool_works_for_an_assistant() {
         found.contains("aaaa1111") && found.contains("[seq"),
         "{found}"
     );
-    // Status, with the question waiting.
     let card = ok(&mcp, "get_thread", json!({"thread": "bbbb2222"}));
     assert!(
         card.contains("waiting on your answer")
@@ -533,8 +523,6 @@ fn every_tool_works_for_an_assistant() {
         "{card}"
     );
     assert!(card.contains("project: none"), "{card}");
-    // Reading: the newest first page, tool calls folded, then back a page over HTTP, then one
-    // message whole (its output fetched whole, then cut to what an assistant can take).
     let read = ok(
         &mcp,
         "read_thread",
@@ -582,7 +570,6 @@ fn every_tool_works_for_an_assistant() {
         "{}",
         whole.len()
     );
-    // What a thread can start with.
     let projects = ok(&mcp, "list_projects", json!({}));
     assert!(
         projects.contains("acme/web") && projects.contains("(no project): a blank VM (base)"),
@@ -605,13 +592,11 @@ fn every_tool_works_for_an_assistant() {
     );
     let model = s("claude-haiku-5-5");
     assert!(models.contains("  claude-haiku-5-5"), "{models}");
-    // Start a thread, wait for its turn, follow up and wait again.
     let started = ok(
         &mcp,
         "start_thread",
         json!({"prompt": "Write a haiku about VMs", "model": model}),
     );
-    // Several harnesses run it: claude-code, listed first of them.
     assert!(
         started.starts_with("Started thread ")
             && started.contains("on claude-code claude-haiku-5-5 (no project)"),
@@ -644,14 +629,12 @@ fn every_tool_works_for_an_assistant() {
         json!({"thread": id, "timeout_seconds": 30}),
     );
     assert!(reply.contains("Done: Now one about boats"), "{reply}");
-    // In a project.
     let started = ok(
         &mcp,
         "start_thread",
         json!({"prompt": "Fix the checks", "model": model, "project": "acme/web", "title": "Checks"}),
     );
     assert!(started.contains("(acme/web)"), "{started}");
-    // Answer the question.
     let answered = ok(
         &mcp,
         "answer_question",
@@ -667,7 +650,6 @@ fn every_tool_works_for_an_assistant() {
         reply.contains("Done: Which file name should I create?\nbeta.txt"),
         "{reply}"
     );
-    // Interrupt, preview, archive.
     assert!(ok(&mcp, "interrupt_turn", json!({"thread": "aaaa1111"})).starts_with("Interrupted"));
     let preview = ok(
         &mcp,
@@ -679,7 +661,6 @@ fn every_tool_works_for_an_assistant() {
         "{preview}"
     );
     assert!(ok(&mcp, "archive_thread", json!({"thread": id})).starts_with("Archived"));
-    // What the engine was asked: each in turn.
     let acts = w.acts.lock().unwrap();
     let kinds: Vec<&str> = acts
         .iter()
@@ -735,8 +716,6 @@ fn on_this_machines_socket_it_reads_without_marking_anything_read() {
     );
     assert!(started.starts_with("Started thread"), "{started}");
 }
-
-// Remote MCP: the server's own listener, over HTTP.
 
 /// An HTTP client that follows no redirects (an authorization's answer is one).
 fn web() -> reqwest::blocking::Client {
@@ -854,7 +833,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     let token = w.token.0.clone();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}});
 
-    // No token, a wrong one, a full client's: refused, the first two saying where to sign in.
     let r = post(&w, None, None, init.clone());
     assert_eq!(r.status(), 401);
     let challenge = r
@@ -895,7 +873,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
             .contains("flotilla pair --assistant --token")
     );
 
-    // An assistant's: a session, its tools, a call answered as JSON or as a stream.
     let s1 = session(&w, &token);
     let r = post(
         &w,
@@ -922,7 +899,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
         text.starts_with("event: message\ndata: {") && text.contains("waiting on your answer"),
         "{text}"
     );
-    // JSON alone, when that's all the client takes.
     let plain = web()
         .post(format!("{}/mcp", w.mcp))
         .bearer_auth(&token)
@@ -940,7 +916,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
             .contains("acme/web")
     );
 
-    // A thread started and followed over HTTP, as an assistant in someone's cloud would.
     let started = http_tool(
         &w,
         &token,
@@ -963,7 +938,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     );
     assert!(reply.contains("Done: Write a haiku about VMs"), "{reply}");
 
-    // It's an assistant to the server: its reading marks nothing read.
     let store = Store::open(&w.db).unwrap();
     store
         .mark_unread("aaaa1111-0000-4000-8000-000000000001")
@@ -987,7 +961,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
         .unwrap();
     assert_eq!(row.activity, flotilla_proto::Activity::Unread);
 
-    // Sessions: none said, one unknown, another client's: each refused as MCP says.
     let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list"});
     assert_eq!(post(&w, Some(&token), None, call.clone()).status(), 400);
     assert_eq!(
@@ -1001,7 +974,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     );
     let s2 = session(&w, &other);
     assert_ne!(s1, s2);
-    // What isn't MCP over HTTP.
     let bad_version = web()
         .post(format!("{}/mcp", w.mcp))
         .bearer_auth(&token)
@@ -1012,7 +984,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
         .send()
         .unwrap();
     assert_eq!(bad_version.status(), 400);
-    // No version said (as some clients send none on a reused session): taken as it is.
     let unversioned = web()
         .post(format!("{}/mcp", w.mcp))
         .bearer_auth(&token)
@@ -1051,7 +1022,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
         .send()
         .unwrap();
     assert_eq!(page.status(), 403);
-    // Too big: 413, or the connection closed on it before it was all sent.
     let huge = web()
         .post(format!("{}/mcp", w.mcp))
         .bearer_auth(&token)
@@ -1065,8 +1035,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
         "{huge:?}"
     );
 
-    // Bodies that never finish arriving hold no room in flight (more of them than it has): the
-    // listener still answers at once.
     let held: Vec<_> = (0..140)
         .map(|_| slow(&w, "192.0.2.10", "/mcp", 1000, Some(&token)))
         .collect();
@@ -1085,7 +1053,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     );
     drop(held);
 
-    // Ending a session; revoking a client ends its way in at once.
     let del = web()
         .delete(format!("{}/mcp", w.mcp))
         .bearer_auth(&other)
@@ -1099,7 +1066,6 @@ fn remote_mcp_speaks_streamable_http_to_assistants_only() {
     );
     assert!(store.revoke_client(&other_id).unwrap());
     assert_eq!(post(&w, Some(&other), None, init.clone()).status(), 401);
-    // The first client is still in.
     assert_eq!(post(&w, Some(&token), Some(&s1), call).status(), 200);
 }
 
@@ -1151,8 +1117,6 @@ fn one_address_holding_slow_bodies_leaves_room_for_everyone_else() {
     let w = start("slow");
     let (_, theirs) = client(&w, "Their assistant", Scope::Assistant);
     let (one, other) = ("203.0.113.7", "198.51.100.9");
-    // From one address, bodies that never finish arriving, more than there's room for in all: to
-    // nowhere, to MCP without a token and with one, and OAuth's forms.
     let nowhere: Vec<_> = (0..32)
         .map(|_| slow(&w, one, "/does-not-exist", 1 << 20, None))
         .collect();
@@ -1167,7 +1131,6 @@ fn one_address_holding_slow_bodies_leaves_room_for_everyone_else() {
         .collect();
     std::thread::sleep(std::time::Duration::from_millis(500));
 
-    // Another address still gets in: a session and a call, and a sign-in's registration and token.
     let token = w.token.0.clone();
     let mcp = |session: Option<&str>, msg: Value| {
         let mut r = web()
@@ -1224,9 +1187,6 @@ fn one_address_holding_slow_bodies_leaves_room_for_everyone_else() {
     );
     assert_eq!(exchanged.json::<Value>().unwrap()["error"], "invalid_grant");
 
-    // The first address: what goes nowhere, or to MCP without a token, refused without reading
-    // its body; past its own share of MCP bodies and of forms, refused at once (the rest still
-    // waiting on theirs); a form too big to be one, too.
     let mut held: Vec<_> = nowhere
         .into_iter()
         .chain(unsigned)
@@ -1261,7 +1221,6 @@ fn one_address_holding_slow_bodies_leaves_room_for_everyone_else() {
         503,
         "the first address, while it holds its share"
     );
-    // Its bodies gone, it's in again.
     drop(held);
     let again = (0..50).find_map(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1293,7 +1252,6 @@ fn param(url: &str, key: &str) -> Option<String> {
 #[test]
 fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     let w = start("oauth");
-    // Discovery, as a client finds it from the 401.
     let prm: Value = web()
         .get(format!(
             "{}/.well-known/oauth-protected-resource/mcp",
@@ -1317,7 +1275,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         meta["token_endpoint_auth_methods_supported"],
         json!(["none"])
     );
-    // Behind a proxy: the address the client used.
     let proxied: Value = web()
         .get(format!("{}/.well-known/oauth-protected-resource", w.mcp))
         .header("x-forwarded-host", "box.tail1234.ts.net:8443")
@@ -1328,7 +1285,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         .unwrap();
     assert_eq!(proxied["resource"], "https://box.tail1234.ts.net:8443/mcp");
 
-    // Registration: a redirect that can't take a code is refused; a good one gets an id.
     let reg = |redirects: Value| {
         web().post(format!("{}/register", w.mcp)).json(&json!({"client_name": "Grok", "redirect_uris": redirects, "token_endpoint_auth_method": "client_secret_post"})).send().unwrap()
     };
@@ -1360,7 +1316,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
             .collect()
     };
 
-    // The approval page names the client and where access goes; nowhere unregistered.
     let page = web()
         .get(format!("{}/authorize", w.mcp))
         .query(&authorize(callback, &[]))
@@ -1393,7 +1348,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         .unwrap();
     assert_eq!(elsewhere.status(), 400);
     assert!(elsewhere.headers().get("location").is_none());
-    // Without PKCE: told so, at its own address.
     let no_pkce = web()
         .get(format!("{}/authorize", w.mcp))
         .query(&[
@@ -1411,7 +1365,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
             .starts_with(&format!("{callback}?error=invalid_request"))
     );
 
-    // A wrong code, Deny, then a right one.
     let form = |extra: &[(&str, &str)]| {
         web()
             .post(format!("{}/authorize", w.mcp))
@@ -1431,7 +1384,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
             && param(&to, "state").as_deref() == Some("st 1"),
         "{to}"
     );
-    // A web page posting the form elsewhere: refused.
     let forged = web()
         .post(format!("{}/authorize", w.mcp))
         .header("origin", "https://evil.example")
@@ -1439,8 +1391,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         .send()
         .unwrap();
     assert_eq!(forged.status(), 403);
-    // The page's own form as an in-app browser posts it (Origin `null`): taken when the browser
-    // says it's from the same origin, refused when it says it's from another site or doesn't say.
     let null_from = |site: Option<&str>| {
         let mut r = web()
             .post(format!("{}/authorize", w.mcp))
@@ -1456,7 +1406,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     assert_eq!(null_from(Some("same-origin")), 302);
     assert_eq!(null_from(Some("cross-site")), 403);
     assert_eq!(null_from(None), 403);
-    // And the page asks the browser to send its origin with that form.
     assert_eq!(page_policy, "same-origin");
     let mint = || {
         let store = Store::open(&w.db).unwrap();
@@ -1505,7 +1454,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     };
     let before = clients().len();
 
-    // The wrong verifier: no token, and the client it made goes.
     let code = allow(&mint());
     assert_eq!(clients().len(), before + 1);
     let r = token_for(&code, "a-verifier-that-is-not-the-one-it-started-with-xyz");
@@ -1523,7 +1471,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         "the client a failed exchange made is revoked"
     );
 
-    // The right one: an assistant named for the client, whose token works for MCP.
     let code = allow(&mint());
     let r = token_for(&code, verifier);
     assert_eq!(r.status(), 200);
@@ -1542,9 +1489,7 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     );
     let s = session(&w, &access);
     assert!(http_tool(&w, &access, &s, "list_threads", json!({})).contains("Make a file"));
-    // A code works once.
     assert_eq!(token_for(&code, verifier).status(), 400);
-    // A refresh gives the token again while its client is paired.
     let refresh = |t: &str| {
         web()
             .post(format!("{}/token", w.mcp))
@@ -1562,8 +1507,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
         "invalid_grant"
     );
 
-    // A code given out and never swapped: its client goes as the server stops (its code goes
-    // with it). One whose client has its token stays.
     let pending = || {
         Store::open(&w.db)
             .unwrap()
@@ -1574,8 +1517,6 @@ fn oauth_signs_a_client_in_with_a_pairing_code_typed_by_a_person() {
     let grok = || clients().iter().filter(|d| d.name == "Grok").count();
     assert_eq!(token_for(&allow(&mint()), verifier).status(), 200);
     assert_eq!((grok(), pending()), (1, 0));
-    // Its note can't be cleared (the database refuses, injected here): no token goes, and the
-    // client stays noted, for the sweep to revoke.
     let db = Store::open(&w.db).unwrap();
     db.conn().execute_batch("CREATE TRIGGER keep_notes BEFORE DELETE ON kv WHEN old.key LIKE 'mcp:pending:%' BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
     let r = token_for(&allow(&mint()), verifier);
@@ -1689,7 +1630,6 @@ fn the_mcp_listener_serves_nothing_of_the_main_api() {
             assert_eq!(r.status(), 404, "{method} {path} with {token:?}");
         }
     }
-    // The main API is where it was, and still answers.
     assert_eq!(
         web()
             .get(format!("{}/v1/health", w.url))

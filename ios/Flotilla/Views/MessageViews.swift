@@ -225,7 +225,6 @@ struct ToolRow: View {
                 let copy = ThreadPlan.toolCopy(message)
                 Button(copy.label, systemImage: "doc.on.doc") { UIPasteboard.general.string = copy.text }
                 if !message.cut.isEmpty, let thread {
-                    // Cut on the wire: the whole of it, from the server.
                     Button("Copy output", systemImage: "doc.on.clipboard") {
                         Task {
                             if let text = await model.wholeText(message, in: thread) { UIPasteboard.general.string = text }
@@ -359,7 +358,6 @@ struct CutBar: View {
             .font(Typeface.meta)
             .accessibilityIdentifier("copyAll")
         }
-        // Clear of Jump to latest, which floats at the page's right edge.
         .padding(.trailing, JumpToLatest.room)
     }
 }
@@ -470,7 +468,6 @@ struct CardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: textSize.isAccessibilitySize ? .top : .center, spacing: 7) {
                         BotIcon()
-                        // Large text: the model and calls under the title, so neither is cut to a word.
                         let head = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 7))
                         head {
                             Text(card.title).font(Typeface.label.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(textSize.isAccessibilitySize ? 3 : 1)

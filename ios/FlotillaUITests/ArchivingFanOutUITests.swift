@@ -9,7 +9,6 @@ final class ArchivingFanOutUITests: FlotillaUITestCase {
         guard let note else { return launchToThreads(DevDB.median) }
         app.launchEnvironment["FLOTILLA_TEST_NOTE"] = note
         app.launch()
-        // Its notice comes in a few seconds and lasts five: straight to it.
         waitForList()
     }
 
@@ -48,7 +47,6 @@ final class ArchivingFanOutUITests: FlotillaUITestCase {
         XCTAssertEqual(onMerge.value as? String, "1", "on unless turned off")
         let idle = app.buttons["archiveIdleDays"]
         XCTAssertTrue(idle.waitForExistence(timeout: 5))
-        // Up to the section, clear of the setup checks.
         if !idle.isHittable { app.swipeUp() }
         sleep(1)
         shot("archiving-1-settings")
@@ -67,7 +65,6 @@ final class ArchivingFanOutUITests: FlotillaUITestCase {
     /// Two models chosen in the picker (Select), the chip naming both; offline, Start is refused.
     func test42ChooseTwoModels() {
         launch()
-        // Threads from this prompt already (a run before).
         let started = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'thread-' AND label CONTAINS 'Make the sidebar remember folded groups'"))
         let before = started.count
         app.buttons["newThread"].tap()
@@ -78,9 +75,7 @@ final class ArchivingFanOutUITests: FlotillaUITestCase {
         let playground = app.buttons["flotilla-playground"]
         XCTAssertTrue(playground.waitForExistence(timeout: 5))
         playground.tap()
-        // One model: a tap picks it.
         pickModel(search: "opus 5.5", id: "claude-code/opus-5-5")
-        // Then Select, for another beside it.
         app.buttons["modelChip"].tap()
         let select = app.buttons["selectModels"]
         XCTAssertTrue(select.waitForExistence(timeout: 5), "Select")
@@ -103,8 +98,6 @@ final class ArchivingFanOutUITests: FlotillaUITestCase {
         waitForExpectations(timeout: 5)
         sleep(1)
         shot("fan-out-3-chip")
-        // An offline server runs nothing: it refuses both at once, and New thread comes back
-        // with the prompt and both models, saying why (live, the first opens at once).
         app.buttons["startThread"].tap()
         let why = any("startProblem")
         XCTAssertTrue(why.waitForExistence(timeout: 15), "the refusal, back on New thread")
@@ -131,7 +124,6 @@ final class ArchivingFanOutUITests: FlotillaUITestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "Undo")
         XCTAssertTrue(app.staticTexts["Archived 1 thread"].exists)
         shot("archive-2-back-to-the-list-with-undo")
-        // Under Archived now, which is folded.
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: any("thread-\(DevDB.uname)"))
         waitForExpectations(timeout: 4)
         undo.tap()

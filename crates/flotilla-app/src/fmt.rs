@@ -167,7 +167,6 @@ mod tests {
         assert_eq!(bytes(12), "12 B");
         assert_eq!(bytes(348_160), "340 KB");
         assert_eq!(bytes(1_258_291), "1.2 MB");
-        // Under boat's 25 MB limit, as boat counts it.
         assert_eq!(bytes(26_000_000), "24 MB");
     }
 

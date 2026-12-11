@@ -350,8 +350,6 @@ pub fn make_public(
     let store = own.as_ref().unwrap_or(store);
     let _gate = changing(store)?;
     let _held = hold(&t.id);
-    // Forgotten meanwhile (`forgetting`; or a rebuild hasn't brought it back yet), or on
-    // another VM: a link made now would be kept for a thread that isn't here.
     match thread_now(store, &t.id) {
         None => {
             return Err(Error::Invalid(
@@ -365,8 +363,6 @@ pub fn make_public(
         }
         Some(_) => {}
     }
-    // One record a port: its link on a VM the thread has moved off, which may still serve it,
-    // is ended there first.
     if let Some(old) = get(store, &t.id, port).filter(|r| r.sandbox != sandbox)
         && !end(boat, store, None, old, now)?
     {
@@ -502,7 +498,6 @@ fn end(
     mut r: Record,
     now: i64,
 ) -> Result<bool> {
-    // The thread's VM now says nothing of another's.
     let t = t.filter(|t| !moved(&r, t));
     if t.is_some_and(|t| t.vm_gone()) {
         forget(store, &r)?;
@@ -518,12 +513,10 @@ fn end(
                 eprintln!("[public] {} port {} private", r.thread, r.port);
                 return Ok(true);
             }
-            // The VM is gone: nothing is public.
             Err(e) if t.is_none() && e.status() == Some(404) => {
                 forget(store, &r)?;
                 return Ok(true);
             }
-            // Stopped after all: as below.
             Err(e) if e.is("machine_not_running") => {}
             Err(e) => {
                 r.ended = false;
@@ -550,8 +543,6 @@ fn end(
 /// Archiving: every link of the thread goes private (as its VM wakes, if boat can't be told
 /// now: it's stopped right after). One boat fails on stays shown, ending, for the worker.
 pub fn end_all(boat: &BoatClient, store: &Store, t: &Thread) {
-    // Should this not get as far (a crash, a rebuild under way), the worker ends an archived
-    // thread's links all the same (`worth`).
     let own = current(store);
     let store = match &own {
         Ok(Some(s)) => s,
@@ -595,10 +586,8 @@ pub fn on_wake(boat: &BoatClient, store: &Store, t: &Thread, now: i64) {
         return;
     };
     let _held = hold(&t.id);
-    // The database in use's, or (a rebuild not synced yet) the caller's, read from boat as it woke.
     let t_now = thread_now(store, &t.id);
     let t = t_now.as_ref().unwrap_or(t);
-    // Woken for `.agents/archive`, say: an archived thread keeps nothing public.
     let archived = store.is_archived(&t.id).unwrap_or(false);
     for r in records(store, Some(&t.id)) {
         if r.ended || r.due(now) || archived || orphaned(&r, t) {
@@ -639,10 +628,8 @@ pub struct Swept {
 fn worth(r: &Record, t: Option<&Thread>, archived: bool, now: i64) -> bool {
     let retry = r.tried_ms.is_none_or(|at| now - at >= RETRY_MS);
     match t {
-        // Ended now on its own VM, and again a while after a failure.
         Some(t) if moved(r, t) => retry,
         Some(t) if t.vm_gone() => true,
-        // Ended while stopped: once it's up, or now and then while it's neither up nor stopped.
         Some(t) if r.ended => up(t) || (!stopped(t) && retry),
         Some(_) => r.due(now) || archived,
         None => (r.ended || r.due(now)) && retry,
@@ -740,9 +727,6 @@ impl Sweeper {
             next_ms,
             ..Default::default()
         };
-        // First come, first served across looks: neither a retry (back of the queue once its end
-        // finishes) nor threads that came due since pass one that has waited longer, so ends
-        // that keep failing, or new ones arriving, can't keep another link public.
         let mut work: Vec<(String, Due)> = work.into_iter().collect();
         {
             let mut queued = self.queued.lock().unwrap_or_else(|e| e.into_inner());
@@ -781,7 +765,6 @@ impl Sweeper {
                     if !d.changed.is_empty() {
                         told(d.changed);
                     }
-                    // Still due (it failed): back of the queue at the next look.
                     queued
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -833,7 +816,6 @@ fn sweep_thread(
     patience: Option<Duration>,
 ) -> Swept {
     let mut out = Swept::default();
-    // A rebuild since the connection opened: the next look, on the new database.
     let Ok(_gate) = changing(store) else {
         out.busy = true;
         return out;
@@ -849,7 +831,6 @@ fn sweep_thread(
         },
     };
     for &port in ports {
-        // As it is now, with the thread held: made public again, or private, since it was listed.
         let Some(r) = get(store, thread, port) else {
             continue;
         };
@@ -931,11 +912,9 @@ pub mod testing {
         std::thread::spawn(move || {
             for mut conn in listener.incoming().flatten() {
                 let held = held.clone();
-                // Each on its own thread, as boat answers calls side by side.
                 std::thread::spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
-                    // Headers, then the body by its length.
                     loop {
                         let n = conn.read(&mut chunk).unwrap_or(0);
                         if n == 0 {
@@ -1046,7 +1025,6 @@ pub mod testing {
             None
         } else {
             match b.ports.get(&key) {
-                // Hosting a private port again keeps its token; a public one gets a new one.
                 Some(Some(t)) => Some(*t),
                 _ => {
                     b.tokens += 1;
@@ -1146,10 +1124,8 @@ mod tests {
                 until_ms: Some(now + HOUR)
             }]
         );
-        // Preview… on it now opens the public link, and leaves it public.
         assert_eq!(host(&boat, &store, "t1", "bx_1", 3000).unwrap(), url);
         assert!(held.lock().unwrap().public("bx_1", 3000));
-        // Again, for longer: its time starts over, from when it first went public.
         make_public(&boat, &store, &t, 3000, PublicFor::Week, now + 5_000).unwrap();
         assert_eq!(
             shown(&store, &t)[0].until_ms,
@@ -1159,11 +1135,9 @@ mod tests {
         make_private(&boat, &store, &t, 3000).unwrap();
         assert!(!held.lock().unwrap().public("bx_1", 3000));
         assert!(shown(&store, &t).is_empty());
-        // A new token, kept for the services' links; Preview… opens with it.
         let newer = private_url(&store, "t1", "bx_1", 3000).unwrap();
         assert!(newer.ends_with("?_token=t2"), "{newer}");
         assert_eq!(host(&boat, &store, "t1", "bx_1", 3000).unwrap(), newer);
-        // Not public: nothing to do, and boat isn't asked.
         let calls = held.lock().unwrap().calls.len();
         make_private(&boat, &store, &t, 4100).unwrap();
         assert_eq!(held.lock().unwrap().calls.len(), calls);
@@ -1176,7 +1150,6 @@ mod tests {
         store.insert_thread(&t).unwrap();
         make_public(&boat, &store, &t, 3000, PublicFor::Hour, 0).unwrap();
         make_public(&boat, &store, &t, 4100, PublicFor::UntilStopped, 0).unwrap();
-        // Not yet: the next end is the hour's.
         let s = sweep(&boat, &store, HOUR - 1);
         assert_eq!(
             s,
@@ -1186,14 +1159,12 @@ mod tests {
             }
         );
         assert!(held.lock().unwrap().public("bx_1", 3000));
-        // The server restarts: what's kept is all it needs.
         drop(store);
         let store = Store::open(&db).unwrap();
         let s = sweep(&boat, &store, HOUR);
         assert_eq!(s.changed, BTreeSet::from(["t1".to_string()]));
         assert_eq!(s.next_ms, None);
         assert!(!held.lock().unwrap().public("bx_1", 3000));
-        // Until stopped: a year on, still public.
         let year = 365 * 24 * HOUR;
         assert_eq!(sweep(&boat, &store, year), Swept::default());
         assert!(held.lock().unwrap().public("bx_1", 4100));
@@ -1215,8 +1186,6 @@ mod tests {
         make_public(&boat, &store, &t, 4100, PublicFor::Day, 0).unwrap();
         held.lock().unwrap().stopped.insert("bx_1".into());
         let t = set_state(&store, "t1", ThreadState::Stopped);
-        // Its hour runs out while it's stopped: no longer shown, and boat (which can't be told)
-        // isn't asked.
         let calls = held.lock().unwrap().calls.len();
         let s = sweep(&boat, &store, HOUR);
         assert_eq!(s.changed, BTreeSet::from(["t1".to_string()]));
@@ -1225,9 +1194,7 @@ mod tests {
             shown(&store, &t).iter().map(|l| l.port).collect::<Vec<_>>(),
             [4100]
         );
-        // Looked at again while stopped: nothing more.
         assert_eq!(sweep(&boat, &store, HOUR + 1).changed, BTreeSet::new());
-        // It wakes: 3000 private, 4100 public again.
         held.lock().unwrap().stopped.clear();
         held.lock().unwrap().ports.clear();
         let t = set_state(&store, "t1", ThreadState::Idle);
@@ -1256,11 +1223,9 @@ mod tests {
         store.insert_thread(&t).unwrap();
         make_public(&boat, &store, &t, 3000, PublicFor::UntilStopped, 0).unwrap();
         held.lock().unwrap().stopped.insert("bx_1".into());
-        // The VM stopped, but Flotilla hasn't seen it yet: boat says so, and it ends at the wake.
         make_private(&boat, &store, &t, 3000).unwrap();
         assert!(shown(&store, &t).is_empty());
         assert!(records(&store, Some("t1"))[0].ended);
-        // Woken from boat's CLI: the next look ends it.
         held.lock().unwrap().stopped.clear();
         let s = sweep(&boat, &store, 1);
         assert!(s.changed.is_empty(), "it wasn't shown");
@@ -1286,7 +1251,6 @@ mod tests {
             BTreeSet::from(["t1".to_string()])
         );
         assert!(!held.lock().unwrap().public("bx_1", 3000));
-        // Making it private failed: it shows as ending (due now), and the next look ends it.
         held.lock().unwrap().failing = true;
         make_public(&boat, &store, &t, 3000, PublicFor::UntilStopped, 0).ok();
         held.lock().unwrap().failing = false;
@@ -1314,7 +1278,6 @@ mod tests {
         let t = thread("t1", "bx_1", ThreadState::Idle);
         store.insert_thread(&t).unwrap();
         host(&boat, &store, "t1", "bx_1", 4100).unwrap();
-        // boat made it public, but the answer was lost: put back.
         held.lock().unwrap().lose_public_answers = true;
         assert!(make_public(&boat, &store, &t, 4100, PublicFor::Hour, 0).is_err());
         assert!(!held.lock().unwrap().public("bx_1", 4100));
@@ -1324,7 +1287,6 @@ mod tests {
                 .unwrap()
                 .contains("_token=")
         );
-        // boat down: maybe public, so shown, ending, under the URL known for the port.
         held.lock().unwrap().lose_public_answers = false;
         held.lock().unwrap().failing = true;
         assert!(make_public(&boat, &store, &t, 4100, PublicFor::Week, 0).is_err());
@@ -1340,13 +1302,11 @@ mod tests {
         assert!(
             records(&store, Some("t1")).is_empty() && !held.lock().unwrap().public("bx_1", 4100)
         );
-        // Public already, and boat fails: it stays as it was.
         make_public(&boat, &store, &t, 4100, PublicFor::Hour, 0).unwrap();
         held.lock().unwrap().failing = true;
         assert!(make_public(&boat, &store, &t, 4100, PublicFor::Week, 0).is_err());
         assert_eq!(shown(&store, &t)[0].until_ms, Some(HOUR));
         held.lock().unwrap().failing = false;
-        // Nothing can be kept: boat isn't asked.
         let calls = held.lock().unwrap().calls.len();
         let read_only = Store::open_read_only(&db).unwrap();
         assert!(make_public(&boat, &read_only, &t, 3000, PublicFor::Hour, 0).is_err());
@@ -1385,7 +1345,6 @@ mod tests {
         );
         let s = sweep(&boat, &store, crate::util::now_ms());
         assert!(s.failed, "tried again at every look");
-        // The archive stops the VM: hidden, private as it wakes.
         held.lock().unwrap().failing = false;
         held.lock().unwrap().stopped.insert("bx_1".into());
         let t = set_state(&store, "t1", ThreadState::Stopped);
@@ -1418,7 +1377,6 @@ mod tests {
             "threads come back from boat later"
         );
         assert_eq!(records(&store, None).len(), 2);
-        // Not due: kept, with the next end known.
         assert_eq!(
             sweep(&boat, &store, HOUR - 1),
             Swept {
@@ -1427,7 +1385,6 @@ mod tests {
             }
         );
         assert_eq!(records(&store, None).len(), 2);
-        // Due: boat makes t1's private; t2's VM is gone.
         held.lock().unwrap().gone.insert("bx_2".into());
         sweep(&boat, &store, HOUR);
         assert!(!held.lock().unwrap().public("bx_1", 3000));
@@ -1456,7 +1413,6 @@ mod tests {
             "kept in the database in use"
         );
         assert!(records(&store, None).is_empty(), "not the one moved aside");
-        // It ends on time from there.
         sweep(&boat, &fresh, HOUR);
         assert!(records(&fresh, None).is_empty());
     }
@@ -1508,7 +1464,6 @@ mod tests {
         let fresh = Store::open(&db).unwrap();
         fresh.insert_thread(&t).unwrap();
         make_private(&boat, &fresh, &t, 3000).unwrap();
-        // The old connection still says public: nothing reopens it.
         assert!(
             host(&boat, &store, "t1", "bx_1", 3000)
                 .unwrap()
@@ -1541,7 +1496,6 @@ mod tests {
         make_public(&boat, &store, &t, 3000, PublicFor::UntilStopped, 0).unwrap();
         make_public(&boat, &store, &t, 4100, PublicFor::UntilStopped, 0).unwrap();
         store.set_archived("t1", true).unwrap();
-        // Woken for `.agents/archive` before the links were ended: 4100 isn't hosted public again.
         held.lock().unwrap().calls.clear();
         on_wake(&boat, &store, &t, 0);
         assert!(
@@ -1555,7 +1509,6 @@ mod tests {
             !held.lock().unwrap().public("bx_1", 4100)
                 && !held.lock().unwrap().public("bx_1", 3000)
         );
-        // And with no wake, the worker ends them.
         make_public(&boat, &store, &t, 5000, PublicFor::UntilStopped, 0).unwrap();
         assert!(sweep(&boat, &store, 1).changed.contains("t1"));
         assert!(!held.lock().unwrap().public("bx_1", 5000));
@@ -1573,7 +1526,6 @@ mod tests {
         let now = crate::util::now_ms();
         closing(&store, "t1", now).unwrap();
         store.set_archived("t1", true).unwrap();
-        // Cut off here: no end_all. Then a rebuild.
         Store::backup(&db).unwrap();
         let fresh = Store::open(&db).unwrap();
         assert!(
@@ -1588,7 +1540,6 @@ mod tests {
         sweep(&boat, &fresh, now);
         assert!(!held.lock().unwrap().public("bx_1", 3000));
         assert!(records(&fresh, None).is_empty());
-        // Unarchiving doesn't take it back; making it public again does.
         let t = thread("t2", "bx_2", ThreadState::Idle);
         fresh.insert_thread(&t).unwrap();
         make_public(&boat, &fresh, &t, 3000, PublicFor::UntilStopped, 0).unwrap();
@@ -1597,7 +1548,6 @@ mod tests {
         assert!(records(&fresh, Some("t2"))[0].due(now));
         make_public(&boat, &fresh, &t, 3000, PublicFor::UntilStopped, now).unwrap();
         assert_eq!(records(&fresh, Some("t2"))[0].until_ms, None);
-        // Preview of an archived thread's link hosts it private.
         fresh.set_archived("t2", true).unwrap();
         assert!(
             host(&boat, &fresh, "t2", "bx_2", 3000)
@@ -1627,7 +1577,6 @@ mod tests {
             "boat was asked, not skipped"
         );
         assert!(records(&fresh, None).iter().all(|r| r.port != 3000));
-        // A copy on another VM doesn't make the link in use an orphan.
         let mut elsewhere = t.clone();
         elsewhere.sandbox_id = Some("bx_9".into());
         end_all(&boat, &store, &elsewhere);
@@ -1691,7 +1640,6 @@ mod tests {
                 .unwrap();
         }
         let wal = std::path::PathBuf::from(format!("{}-wal", db.display()));
-        // Its WAL as a reader holding the checkpoint off would leave it: pages not in the file.
         let old_wal = std::fs::read(&wal).unwrap();
         assert!(
             old_wal.len() > 4096,
@@ -1702,7 +1650,6 @@ mod tests {
             !std::path::PathBuf::from(format!("{}-wal", rebuilt.display())).exists(),
             "the new one is one file"
         );
-        // Cut off: the journal written and the old main file moved, its WAL not yet.
         let bak = db.with_extension("db.bak");
         std::fs::write(
             format!("{}.rebuilt-old", db.display()),
@@ -1741,7 +1688,6 @@ mod tests {
         store.insert_thread(&t).unwrap();
         make_public(&boat, &store, &t, 3000, PublicFor::Week, 0).unwrap();
         drop(store);
-        // Whole beside it, then the old one moved aside, then the crash.
         let rebuilt = Store::prepare_rebuilt(&db).unwrap();
         std::fs::rename(&db, db.with_extension("db.bak")).unwrap();
         assert!(rebuilt.exists() && !db.exists());
@@ -1749,7 +1695,6 @@ mod tests {
         assert_eq!(records(&store, None).len(), 1, "carried over");
         assert!(!rebuilt.exists());
         drop(store);
-        // Cut off as the new one was made: a half-made one is never taken.
         std::fs::write(format!("{}.rebuilding", db.display()), b"half").unwrap();
         let store = Store::open(&db).unwrap();
         assert_eq!(records(&store, None).len(), 1);
@@ -1796,7 +1741,6 @@ mod tests {
             .insert("bx_due_a".into(), Duration::from_secs(2));
         let sweeper = Sweeper::new(boat.clone(), db.clone(), |_| {});
         let start = Instant::now();
-        // a is due: its end starts, and the look comes straight back.
         let s = sweeper.look(HOUR);
         assert!(
             start.elapsed() < Duration::from_millis(500),
@@ -1805,7 +1749,6 @@ mod tests {
         );
         assert_eq!(s.next_ms, Some(HOUR + 1_000), "b's end is the next");
         assert!(s.busy, "an end under way: look again soon");
-        // b's time comes while a's call is still out.
         let s = sweeper.look(HOUR + 1_000);
         assert!(s.busy && start.elapsed() < Duration::from_secs(1));
         assert!(sweeper.settle(Duration::from_secs(10)));
@@ -1919,7 +1862,6 @@ mod tests {
         let start = Instant::now();
         sweeper.look(HOUR);
         assert!(sweeper.under_way.0.lock().unwrap().len() <= SWEEP_AT_ONCE);
-        // The fast ones finish; the next look starts the rest, passing the slow one by.
         std::thread::sleep(Duration::from_millis(400));
         sweeper.look(HOUR);
         assert!(sweeper.settle(Duration::from_secs(10)));
@@ -1957,19 +1899,16 @@ mod tests {
         store.insert_thread(&t).unwrap();
         make_public(&boat, &store, &t, 3000, PublicFor::UntilStopped, 0).unwrap();
         make_public(&boat, &store, &t, 4100, PublicFor::UntilStopped, 0).unwrap();
-        // Stopping, still serving: made private by boat.
         let t = set_state(&store, "t1", ThreadState::Stopping);
         make_private(&boat, &store, &t, 3000).unwrap();
         assert!(!held.lock().unwrap().public("bx_1", 3000));
         assert!(records(&store, Some("t1")).iter().all(|r| r.port != 3000));
-        // Stopped: boat isn't asked; hidden, private as it wakes.
         held.lock().unwrap().stopped.insert("bx_1".into());
         let t = set_state(&store, "t1", ThreadState::Stopped);
         let calls = held.lock().unwrap().calls.len();
         make_private(&boat, &store, &t, 4100).unwrap();
         assert_eq!(held.lock().unwrap().calls.len(), calls);
         assert!(shown(&store, &t).is_empty());
-        // Starting: boat is asked now and then, and says it's stopped (still hidden).
         let t = set_state(&store, "t1", ThreadState::Starting);
         sweep(&boat, &store, crate::util::now_ms() + RETRY_MS);
         assert_eq!(held.lock().unwrap().calls.len(), calls + 1);
@@ -1989,8 +1928,6 @@ mod tests {
                 && !held.lock().unwrap().public("bx_1", 4100)
         );
         assert!(records(&store, Some("t1")).is_empty());
-        // A thread now on another VM (a fork, a rebuild): the old VM's link is ended there,
-        // then forgotten.
         make_public(&boat, &store, &t, 3000, PublicFor::Hour, 0).unwrap();
         let mut moved = t.clone();
         moved.sandbox_id = Some("bx_2".into());
@@ -2005,7 +1942,6 @@ mod tests {
             !held.lock().unwrap().public("bx_1", 3000),
             "the old VM is told"
         );
-        // The new VM gone says nothing of the old one's link.
         store.update_thread(&t).unwrap();
         make_public(&boat, &store, &t, 3000, PublicFor::Hour, 0).unwrap();
         store
@@ -2018,8 +1954,6 @@ mod tests {
         assert!(
             !held.lock().unwrap().public("bx_1", 3000) && records(&store, Some("t1")).is_empty()
         );
-        // Making the same port public on the new VM ends the old VM's link first, and is
-        // refused while that can't be done (the record kept).
         store.update_thread(&t).unwrap();
         make_public(&boat, &store, &t, 3000, PublicFor::Hour, 0).unwrap();
         store.update_thread(&moved).unwrap();
@@ -2048,8 +1982,6 @@ mod tests {
             ["bx_2"]
         );
         end_all(&boat, &store, &moved);
-        // Deleting or forgetting a thread forgets its private URLs; its links stay, due, till
-        // boat has them private (forgetting leaves the VM up), and none is made public since.
         let t2 = thread("t2", "bx_3", ThreadState::Idle);
         store.insert_thread(&t2).unwrap();
         make_public(&boat, &store, &t2, 3000, PublicFor::Hour, 0).unwrap();

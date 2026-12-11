@@ -383,7 +383,6 @@ impl FlotillaApp {
         let appearance = Appearance::parse(&client.appearance);
         apply_appearance(appearance, window, cx);
         let (to_ui, from_host) = smol::channel::unbounded::<ServerMsg>();
-        // Dev: FLOTILLA_SERVER (and FLOTILLA_TOKEN, a client's token) overrides it.
         let dev = std::env::var("FLOTILLA_SERVER")
             .ok()
             .filter(|t| !t.trim().is_empty());
@@ -395,7 +394,6 @@ impl FlotillaApp {
             }),
             None => client.current_server().cloned(),
         };
-        // This Mac's last server is still finishing its work: nothing yet (see `await_retired`).
         let waiting = dev.is_none() && server.is_none() && crate::backend::retiring();
         let backend = match (&dev, &server) {
             (Some(target), _) => Backend::server(
@@ -443,9 +441,6 @@ impl FlotillaApp {
             });
             cx.notify();
         });
-        // Any keystroke but ⌘Z (Ctrl+Z off a Mac) ends its claim on undoing an archive. An
-        // interceptor sees keys before their actions run, which key-down listeners don't when
-        // an action takes the key.
         let app = cx.weak_entity();
         let keys_sub = cx.intercept_keystrokes(move |event, _, cx| {
             let k = &event.keystroke;
@@ -467,15 +462,12 @@ impl FlotillaApp {
                 Theme::sync_system_appearance(Some(window), cx);
             }
         });
-        // What the computer allows, as it's told or asked: Settings says when it's refused.
         let permission_sub = cx.observe_global::<crate::notify::Notifier>(|this, cx| {
             if let Some(view) = this.settings_view.as_ref().and_then(|v| v.upgrade()) {
                 let p = crate::notify::permission(cx);
                 view.update(cx, |v, cx| v.set_notification_permission(p, cx));
             }
         });
-        // Back from elsewhere: the open thread's banner is read now, and what the Mac allows
-        // may have changed (in System Settings, say).
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 if let Some(id) = this.selected() {
@@ -494,12 +486,8 @@ impl FlotillaApp {
                 }
             }
         });
-        // Re-render once a second while anything is working, for the elapsed-time column, and
-        // every 30 s for the open thread's time left before its idle stop, and for the usage
-        // popover's read time; and once an agent limit's window has just reset, so it goes.
         let ticker = cx.spawn(async move |this, cx| {
             let mut ticks: u32 = 0;
-            // When the last tick ran: a reset since then is redrawn, however late this one is.
             let mut last = flotilla_model::util::now_ms();
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -526,8 +514,6 @@ impl FlotillaApp {
                 }
             }
         });
-        // Quitting stops This Mac's server here, not with the process: Tailscale stops
-        // forwarding to it and its socket goes.
         let quit_sub = cx.on_app_quit(|this, _| {
             this.backend = Backend::detached();
             crate::backend::wait_retired();
@@ -664,7 +650,6 @@ impl FlotillaApp {
         if waiting {
             app.await_retired(window, cx);
         }
-        // A server that doesn't answer for a while says so (see `unreached`).
         if app.server.is_some() {
             app.unreached_since = Some(std::time::Instant::now());
             let life = app.life;
@@ -771,7 +756,6 @@ impl FlotillaApp {
                     Some(Ok(opened)) => ClientsIn::Open(opened),
                     Some(Err(e)) => ClientsIn::Failed(e),
                 };
-                // Turned off or on again meanwhile.
                 let still = app
                     .client
                     .let_clients_in
@@ -817,7 +801,6 @@ impl FlotillaApp {
         if !on {
             self.clients_in = ClientsIn::Off;
         }
-        // A failure is tried again when it's asked for again.
         if matches!(self.clients_in, ClientsIn::Failed(_)) {
             self.access_done = None;
         }
@@ -919,8 +902,6 @@ impl FlotillaApp {
         if let Some(view) = self.thread_view().cloned() {
             self.keep_draft(&view, cx);
         }
-        // A start whose files are still going up hasn't been asked for: it goes back to New
-        // thread, as written.
         let asked = |id: &Option<String>| {
             self.pending
                 .values()
@@ -931,7 +912,6 @@ impl FlotillaApp {
             .as_ref()
             .filter(|r| !asked(&r.id))
             .map(|r| crate::drafts::Draft::of(r.prompt.clone(), r.attachments.clone()));
-        // So is one started in the background (⌘Enter), if nothing new is written.
         let behind = self
             .background
             .iter()
@@ -943,8 +923,6 @@ impl FlotillaApp {
                 .or(behind);
             self.drafts.keep_new_thread(draft);
         }
-        // So are messages whose files are still going up: back in their composers, as a failed
-        // send's are.
         for (_, up) in std::mem::take(&mut self.uploading) {
             self.client
                 .for_server_mut(&self.server_key)
@@ -1158,7 +1136,6 @@ impl FlotillaApp {
     /// How many rows the open thread's page has built (0 until its view arrives).
     #[cfg(feature = "snapshot")]
     pub(crate) fn snapshot_rows(&self, cx: &App) -> usize {
-        // Its own view, not the page shown from what was asked.
         self.open
             .as_ref()
             .filter(|o| o.detail.as_ref().is_some_and(|d| d.thread.is_some()))
@@ -1387,7 +1364,6 @@ impl FlotillaApp {
         let connect = self.connect_view.as_ref().and_then(|v| v.upgrade());
         let focused = |field: Option<FocusHandle>| field.is_some_and(|f| f.is_focused(window));
         match what {
-            // The open thread's title has this in it (a banner's click opened it, say).
             w if w.starts_with("selected:") => {
                 let needle = &w["selected:".len()..];
                 self.selected().is_some_and(|id| {
@@ -1400,10 +1376,8 @@ impl FlotillaApp {
             "no-dialog" => !window.has_active_dialog(cx),
             "focus:connect-link" => focused(connect.map(|v| v.read(cx).link.focus_handle(cx))),
             "focus:connect-code" => focused(connect.map(|v| v.read(cx).code.focus_handle(cx))),
-            // The field the last form opened with.
             "focus:form" => focused(crate::form::FIRST.with(|f| f.borrow().clone())),
             "focus:key" => focused(Some(self.key_input.focus_handle(cx))),
-            // The refusal offers a server here, or the one the database moved to.
             "offer:socket" => matches!(
                 self.backend.instead(),
                 Some(flotilla_server::Instead::Socket(_))
@@ -1412,7 +1386,6 @@ impl FlotillaApp {
                 self.backend.instead(),
                 Some(flotilla_server::Instead::Moved(_))
             ),
-            // A form's request went out with what was typed (offline, it's refused at once).
             s if s.starts_with("asked:") => {
                 let want = &s["asked:".len()..];
                 self.asked.iter().any(|r| match r {
@@ -1440,7 +1413,6 @@ impl FlotillaApp {
                     _ => false,
                 })
             }
-            // Which forms are still open (their views live only while their dialogs do).
             "settings-open" => self
                 .settings_view
                 .as_ref()
@@ -1449,7 +1421,6 @@ impl FlotillaApp {
                 .settings_view
                 .as_ref()
                 .is_some_and(|v| v.upgrade().is_some()),
-            // The open Settings shows idle VMs stopping after `n` minutes.
             s if s.starts_with("settings-idle:") => {
                 let shown = self
                     .settings_view
@@ -1473,7 +1444,6 @@ impl FlotillaApp {
                 .is_some_and(|v| v.branch_prefix == s["prefix:".len()..]),
             "moved" => crate::backend::moved(&self.db),
             "not-moved" => !crate::backend::moved(&self.db),
-            // The ⌘K palette: open, its field focused, rows shown and messages found.
             "palette" => crate::palette::is_open(self),
             "no-palette" => !crate::palette::is_open(self),
             "focus:palette" => self
@@ -1481,7 +1451,6 @@ impl FlotillaApp {
                 .as_ref()
                 .and_then(|p| p.upgrade())
                 .is_some_and(|p| p.read(cx).snapshot_focused(window, cx)),
-            // What the palette highlights: nothing, or a row whose pick (as debugged) has this in it.
             "palette-highlight:none" => self
                 .palette
                 .as_ref()
@@ -1507,13 +1476,11 @@ impl FlotillaApp {
             "focus:composer" => self
                 .thread_view()
                 .is_some_and(|v| v.read(cx).composer_state(window, cx).2),
-            // The open thread's composer holds exactly this (`composer:` for empty).
             s if s.starts_with("composer:") => {
                 let got = self.snapshot_composer(window, cx).map(|(text, ..)| text);
                 eprintln!("[script] composer: {got:?}");
                 got.as_deref() == Some(&s["composer:".len()..])
             }
-            // How many toasts show that weren't there at `step:toasts-mark`.
             s if s.starts_with("new-toasts:") => {
                 let got = window
                     .notifications(cx)
@@ -1523,7 +1490,6 @@ impl FlotillaApp {
                 eprintln!("[script] new toasts: {got}");
                 s["new-toasts:".len()..].parse() == Ok(got)
             }
-            // No thread's composer has text kept for it (a send that failed, waiting there).
             "no-unsent" => {
                 let kept: Vec<String> = self
                     .client
@@ -1535,22 +1501,17 @@ impl FlotillaApp {
                 eprintln!("[script] unsent kept for: {kept:?}");
                 kept.is_empty()
             }
-            // What you asked of the open thread still shows over its row (until it's answered).
             "expecting" => self
                 .selected()
                 .is_some_and(|id| self.expected.contains_key(id)),
             "not-expecting" => !self
                 .selected()
                 .is_some_and(|id| self.expected.contains_key(id)),
-            // How many views came for threads or projects not open here (subscriptions that
-            // should have gone).
             s if s.starts_with("strays:") => {
                 eprintln!("[script] strays: {}", self.strays);
                 s["strays:".len()..].parse() == Ok(self.strays)
             }
-            // The server can't be reached: the window says so.
             "unreached" => self.unreached().is_some(),
-            // `row:<title words>=<group>`: the group that thread's row shows under (`none`: no row).
             w if w.starts_with("row:") => {
                 let Some((needle, want)) = w["row:".len()..].split_once('=') else {
                     return false;
@@ -1571,7 +1532,6 @@ impl FlotillaApp {
                 eprintln!("[script] row {needle}: {got}");
                 got == want
             }
-            // `selected-row:<title words>`: that thread's row is the one marked open.
             w if w.starts_with("selected-row:") => {
                 let needle = &w["selected-row:".len()..];
                 self.selected()
@@ -1594,10 +1554,8 @@ impl FlotillaApp {
             .iter()
             .find(|s| self.selected() == Some(s.thread.id.as_str()));
         let pr = open.and_then(|s| s.pr.as_ref()).map(|(pr, _)| pr);
-        // The first project's latest setup run, as Settings lists it.
         let run = || self.settings.as_ref()?.projects.first()?.last_run.clone();
         match what {
-            // The palette has found this many messages.
             s if s.starts_with("palette-hits:") => {
                 let want: usize = s["palette-hits:".len()..].parse().unwrap_or(1);
                 self.palette
@@ -1605,14 +1563,12 @@ impl FlotillaApp {
                     .and_then(|p| p.upgrade())
                     .is_some_and(|p| p.read(cx).snapshot_state().1 >= want)
             }
-            // The open thread went to this message: its row at the top, marked.
             s if s.starts_with("jumped:") => {
                 let seq: i64 = s["jumped:".len()..].parse().unwrap_or(-1);
                 self.thread_view()
                     .is_some_and(|v| v.read(cx).snapshot_jumped(seq, cx))
             }
             "idle" => open.is_some_and(|s| matches!(s.activity, Activity::Idle | Activity::Unread)),
-            // The open thread's agent asked a question that waits on you.
             "asked" => self
                 .open
                 .as_ref()
@@ -1639,20 +1595,17 @@ impl FlotillaApp {
                 .as_ref()
                 .and_then(|v| v.upgrade())
                 .is_some_and(|v| v.read(cx).snapshot_loaded()),
-            // The connection to the engine's host, and pairing.
             "online" => matches!(self.connection, Some(flotilla_proto::Connection::Online)),
             "refused" => matches!(
                 self.connection,
                 Some(flotilla_proto::Connection::Refused { .. })
             ),
             "threads" => !self.summaries.is_empty(),
-            // What the Dock's badge counts: some thread is unread, or none is.
             "unread" => crate::notify::unread(&self.summaries) > 0,
             "all-read" => crate::notify::unread(&self.summaries) == 0,
             "clients" => self.clients.is_some(),
             "agent-usage" => self.agent_usage.is_some(),
             "clients-open" => matches!(self.clients_in, ClientsIn::Open(_)),
-            // The setup checks came; a skill is listed.
             "doctor" => self.settings.as_ref().is_some_and(|s| s.doctor.is_some()),
             "skill" => self.settings.as_ref().is_some_and(|s| !s.skills.is_empty()),
             "connect-error" => self
@@ -1660,13 +1613,10 @@ impl FlotillaApp {
                 .as_ref()
                 .and_then(|v| v.upgrade())
                 .is_some_and(|v| v.read(cx).error().is_some()),
-            // A file the script's driver writes when it's done its part (a revoke, a new code).
             f if f.starts_with("file:") => std::path::Path::new(&f["file:".len()..]).exists(),
             "subagents" => self
                 .thread_view()
                 .is_some_and(|v| v.read(cx).snapshot_pinned() > 0),
-            // A child's answer (`woken`, or a second: `woken-again`) reached the open thread,
-            // and the turn it started is over.
             "woken" | "woken-again" => {
                 let answers = self
                     .open
@@ -1707,13 +1657,11 @@ impl FlotillaApp {
                 .map(|s| s.thread.id.clone())
         };
         match step {
-            // Hide the app (⌘H), so its window isn't focused: alerts become banners; and back.
             "hide" => cx.hide(),
             "show" => {
                 cx.activate(true);
                 window.activate_window();
             }
-            // What a finished delete leaves behind: the open thread's rows are gone.
             "deleted" => {
                 if let Some(sel) = self.selected().map(String::from) {
                     self.ask(Request::Forget(sel));
@@ -1736,7 +1684,6 @@ impl FlotillaApp {
                     self.select(id, window, cx);
                 }
             }
-            // Settings' branch prefix, typed and saved.
             s if s.starts_with("prefix:") => {
                 if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
                     view.update(cx, |v, cx| {
@@ -1744,7 +1691,6 @@ impl FlotillaApp {
                     });
                 }
             }
-            // The open thread's menu: Mark as unread, Archive, Unarchive, Stop VM.
             "unread" | "archive" | "unarchive" | "stop-vm" => {
                 let cmd = match step {
                     "unread" => ThreadCommand::MarkUnread,
@@ -1761,7 +1707,6 @@ impl FlotillaApp {
                     v.update(cx, |v, cx| v.expand_last_tool(cx));
                 }
             }
-            // The newest tool output that went out cut: opened and scrolled to, then shown whole.
             "expand-cut" => {
                 if let Some(v) = self.thread_view() {
                     v.update(cx, |v, cx| v.snapshot_expand_cut(cx));
@@ -1777,7 +1722,6 @@ impl FlotillaApp {
                     v.update(cx, |v, cx| v.snapshot_show_all(cx));
                 }
             }
-            // Print the row at the top of the thread's list, and how far into it.
             "top" => {
                 if let Some(v) = self.thread_view() {
                     eprintln!("[script] top: {}", v.read(cx).snapshot_top(cx));
@@ -1798,8 +1742,6 @@ impl FlotillaApp {
                     self.select(id, window, cx);
                 }
             }
-            // Show a thread's row in another state, as if its turn started or ended:
-            // `sim:<title words>|working|<prompt>`, `sim:<title words>|idle|<reply>` (or unread).
             s if s.starts_with("sim:") => {
                 let mut parts = s["sim:".len()..].splitn(3, '|');
                 let (needle, state, text) = (
@@ -1832,7 +1774,6 @@ impl FlotillaApp {
                     page.update(cx, |p, cx| p.type_prompt("Add exponential backoff to the webhook sender in src/webhooks.rs, at most 5 tries, and add a test for it.", window, cx));
                 }
             }
-            // Attach the files in FLOTILLA_SNAPSHOT_ATTACH (`:`-separated) to New thread.
             "new-thread-attached" => {
                 let paths: Vec<std::path::PathBuf> = std::env::var_os("FLOTILLA_SNAPSHOT_ATTACH")
                     .map(|v| std::env::split_paths(&v).collect())
@@ -1845,7 +1786,6 @@ impl FlotillaApp {
                 window.close_all_dialogs(cx);
                 self.open_settings(window, cx);
             }
-            // As Settings → Add skill → Choose a folder… does: packed here, uploaded, kept there.
             s if s.starts_with("add-skill:") => {
                 if let Some(skill) =
                     flotilla_model::skills::read(std::path::Path::new(&s["add-skill:".len()..]))
@@ -1853,7 +1793,6 @@ impl FlotillaApp {
                     self.add_skills(vec![skill], window, cx);
                 }
             }
-            // Idle VMs stop after `n` minutes, as another client (or the CLI) would set it.
             s if s.starts_with("set-idle:") => {
                 if let Ok(m) = s["set-idle:".len()..].parse() {
                     self.ask(Request::Set(Setting::IdleMinutes(m)));
@@ -1862,9 +1801,6 @@ impl FlotillaApp {
             "run-doctor" => {
                 self.ask(Request::RunDoctor);
             }
-            // The checks as a server's would be (offline has only the database's), with agents
-            // unable to run for want of a Claude token (`doctor-sample:no-token`), or ready with
-            // one kept (`doctor-sample:kept`).
             s if s.starts_with("doctor-sample:") => {
                 use flotilla_proto::{CheckOf, Diagnosis, Health};
                 let kept = &s["doctor-sample:".len()..] == "kept";
@@ -1933,7 +1869,6 @@ impl FlotillaApp {
                 }
                 cx.notify();
             }
-            // Type into This Mac's Claude token field: Settings', if it's open.
             s if s.starts_with("token-type:") => {
                 let text = &s["token-type:".len()..];
                 let field = self
@@ -1952,7 +1887,6 @@ impl FlotillaApp {
             "check-github" => {
                 self.ask(Request::CheckGitHub);
             }
-            // This Mac with no boat key, as the engine would say: Connect to boat.
             "no-key" => {
                 let why = flotilla_core::Error::NoApiKey(
                     "run `flotilla setup`, or set BOAT_API_KEY".into(),
@@ -1960,7 +1894,6 @@ impl FlotillaApp {
                 self.engine = Some(EngineState::Stopped(why.to_string()));
                 cx.notify();
             }
-            // The server out of reach, or back, as the connection would say.
             "server-down" | "server-up" => {
                 let c = if step == "server-down" {
                     flotilla_proto::Connection::Offline {
@@ -1971,8 +1904,6 @@ impl FlotillaApp {
                 };
                 self.on_msg(ServerMsg::Connection(c), window, cx);
             }
-            // The server won't have this Mac (revoked, say), as the connection would say; then
-            // `server-up` is it taking this Mac after all.
             "refuse" => self.on_msg(
                 ServerMsg::Connection(flotilla_proto::Connection::Refused {
                     reason: "This client was removed".into(),
@@ -1980,7 +1911,6 @@ impl FlotillaApp {
                 window,
                 cx,
             ),
-            // What `flotilla forget` does to a thread: its rows gone, on the server.
             s if s.starts_with("forget:") => {
                 if let Some(id) = self
                     .summaries
@@ -1991,8 +1921,6 @@ impl FlotillaApp {
                     self.ask(Request::Forget(id));
                 }
             }
-            // An action the engine started itself ended (see `snapshot_engine_done`):
-            // `engine-done:<what>`, on the open thread, or `engine-done:<what>|<title words>`.
             s if s.starts_with("engine-done:") => {
                 let rest = &s["engine-done:".len()..];
                 let (what, needle) = rest
@@ -2000,7 +1928,6 @@ impl FlotillaApp {
                     .map_or((rest, None), |(w, n)| (w, Some(n)));
                 self.snapshot_engine_done(what, needle, window, cx);
             }
-            // Toasts from here on are counted (`expect:new-toasts:`).
             "toasts-mark" => {
                 self.toasts_mark = window
                     .notifications(cx)
@@ -2008,7 +1935,6 @@ impl FlotillaApp {
                     .map(|n| n.entity_id())
                     .collect()
             }
-            // A project's setup script saved (from any client): `set-scripts:<repo words>|<command>`.
             s if s.starts_with("set-scripts:") => {
                 let (name, command) = s["set-scripts:".len()..]
                     .split_once('|')
@@ -2024,7 +1950,6 @@ impl FlotillaApp {
                     });
                 }
             }
-            // gh found but not signed in, or signed in to `login`, as the engine would say.
             s if s == "gh-signed-out" || s.starts_with("gh-signed-in:") => {
                 let status = match s.strip_prefix("gh-signed-in:") {
                     Some(login) => GhStatus::SignedIn {
@@ -2041,9 +1966,6 @@ impl FlotillaApp {
                     view.update(cx, |v, cx| v.set_gh(status, cx));
                 }
             }
-            // The counts beside Settings, as boat might report them: comfortable, then near
-            // the limits (the last minute's starts used up, the 24 hours' and the plan's VM
-            // hours nearly, extra starts on).
             "usage" | "usage-tight" => {
                 let tight = step == "usage-tight";
                 let now = flotilla_model::util::now_ms();
@@ -2075,10 +1997,6 @@ impl FlotillaApp {
                 self.push_sizes(cx);
                 cx.notify();
             }
-            // The agent accounts' weekly limits, as they might read: ChatGPT's late in its
-            // week and well under (paced since its reset, with no reading from a day back);
-            // Claude's two days in: its weekly one as hard in the last day as before (the two
-            // paces close: the sooner alone), its Fable one eased off (both shown).
             "limits" => {
                 let now = flotilla_model::util::now_ms();
                 let (hour, day) = (3_600_000, 86_400_000);
@@ -2144,21 +2062,18 @@ impl FlotillaApp {
                 self.sync_agent_usage();
                 cx.notify();
             }
-            // The agent limits beside the counts: the popover on its Agents tab.
             "limits-open" => {
                 self.limits_open = true;
                 self.usage_tab = crate::meter::UsageTab::Agents;
                 self.sync_agent_usage();
                 cx.notify();
             }
-            // boat's counts' popover, on its Agents tab.
             "agents-open" => {
                 self.usage_open = true;
                 self.usage_tab = crate::meter::UsageTab::Agents;
                 self.sync_agent_usage();
                 cx.notify();
             }
-            // Pick a model for its trend (`agent-model:<model>`), or none (`agent-model:`).
             s if s.starts_with("agent-model:") => {
                 let name = &s["agent-model:".len()..];
                 self.agent_model = self
@@ -2169,7 +2084,6 @@ impl FlotillaApp {
                 cx.notify();
             }
             "close-dialogs" => window.close_all_dialogs(cx),
-            // Send later from the open thread's composer, and from New thread; Scheduled.
             "later" => {
                 if let Some(view) = self.thread_view().cloned() {
                     let (thread, text) = view.read(cx).snapshot_later(cx);
@@ -2196,7 +2110,6 @@ impl FlotillaApp {
                 }
             }
             "scheduled" => self.open_scheduled(None, window, cx),
-            // The form's own controls: Repeat, a kind, a cron, a day, Save.
             s if s.starts_with("later-") => {
                 if let Some(editor) = self.schedule_editor.as_ref().and_then(|f| f.view.upgrade()) {
                     editor.update(cx, |e, cx| {
@@ -2204,7 +2117,6 @@ impl FlotillaApp {
                     });
                 }
             }
-            // What the server says when a run couldn't happen.
             s if s.starts_with("schedule-failed:") => {
                 let why = s["schedule-failed:".len()..].to_string();
                 let first = self.schedules.first().map(|s| {
@@ -2227,8 +2139,6 @@ impl FlotillaApp {
                     );
                 }
             }
-            // The forms: Rename and Link a pull request on the open thread (else the first),
-            // and the open thread's Preview → Open a port.
             "rename" | "link-pr" => {
                 if let Some(id) = self
                     .selected()
@@ -2257,14 +2167,11 @@ impl FlotillaApp {
                     v.update(cx, |v, cx| v.snapshot_focus_prefix(window, cx));
                 }
             }
-            // The refusal's offer: the server here, or the one This Mac's database moved to.
             "take-offer" => self.take_offer(window, cx),
-            // "Connect to a server…" with a link or address, its code, and Connect.
             s if s.starts_with("connect:") => {
                 self.open_connect(Some(s["connect:".len()..].to_string()), window, cx)
             }
             "connect" => self.open_connect(None, window, cx),
-            // The same, with the link read from a file now (one made after the script began).
             s if s.starts_with("connect-file:") => {
                 let link = std::fs::read_to_string(&s["connect-file:".len()..]).unwrap_or_default();
                 self.open_connect(Some(link.trim().to_string()), window, cx);
@@ -2282,7 +2189,6 @@ impl FlotillaApp {
                     v.update(cx, |v, cx| v.submit(window, cx));
                 }
             }
-            // As if macOS opened a `flotilla://` link.
             s if s.starts_with("open-url:") => {
                 self.open_link(s["open-url:".len()..].to_string(), window, cx)
             }
@@ -2300,20 +2206,16 @@ impl FlotillaApp {
                 }
             }
             "use-this-mac" => self.use_this_mac(window, cx),
-            // Settings' Use, and Forget, on the server this Mac is paired with.
             "use-server" => self.use_paired(window, cx),
             "forget-server" => self.forget_paired(window, cx),
-            // Settings' switches on This Mac: let other clients connect (over Tailscale), or not.
             "clients-in" | "clients-in-tailscale" | "clients-out" => {
                 self.let_clients_in(step != "clients-out", step == "clients-in-tailscale", cx)
             }
-            // Add project's list: a cached one, then the same fetched again.
             "seed-repos" | "refresh-repos" => {
                 if let Some(v) = self.add_project.as_ref().and_then(|v| v.upgrade()) {
                     v.update(cx, |v, cx| v.snapshot_repos(step == "refresh-repos", cx));
                 }
             }
-            // Stop or restart one of the open thread's services, as the menu does.
             s if s.starts_with("service-stop:") || s.starts_with("service-restart:") => {
                 if let Some(thread) = self.selected().map(String::from) {
                     let cmd = match s.split_once(':') {
@@ -2330,7 +2232,6 @@ impl FlotillaApp {
                     self.ask(Request::Services(cmd));
                 }
             }
-            // Make public… for a port of the open thread.
             s if s.starts_with("make-public:") => {
                 if let (Some(view), Ok(port)) =
                     (self.thread_view(), s["make-public:".len()..].parse::<u16>())
@@ -2338,7 +2239,6 @@ impl FlotillaApp {
                     view.update(cx, |v, cx| v.snapshot_make_public(port, window, cx));
                 }
             }
-            // The open thread's Preview menu of services, or one service's output.
             s if s == "services-menu" || s.starts_with("service-output:") => {
                 let logs = s.strip_prefix("service-output:").map(str::to_string);
                 if let Some(view) = self.thread_view() {
@@ -2350,7 +2250,6 @@ impl FlotillaApp {
                     self.send_message(id, s["send:".len()..].to_string(), Vec::new(), window, cx);
                 }
             }
-            // Add a file to whichever composer shows, as the paperclip or a drop would.
             s if s.starts_with("attach:") => {
                 let path = PathBuf::from(&s["attach:".len()..]);
                 if let Some(view) = self.thread_view() {
@@ -2359,7 +2258,6 @@ impl FlotillaApp {
                     page.update(cx, |p, cx| p.add_files(&[path], cx));
                 }
             }
-            // Put text in the open thread's composer, as typing would, and send it.
             s if s.starts_with("compose:") => {
                 if let Some(view) = self.thread_view() {
                     view.update(cx, |v, cx| {
@@ -2381,7 +2279,6 @@ impl FlotillaApp {
                     });
                 }
             }
-            // The PR row's Fix / Resolve / Address review, on the open thread.
             "pr-fix" | "pr-resolve" => {
                 let open = self
                     .summaries
@@ -2396,7 +2293,6 @@ impl FlotillaApp {
                     } else {
                         flotilla_model::fix::conflicts(pr)
                     };
-                    // As the button does: a thread whose VM is gone sends it to a new thread.
                     if s.thread.vm_gone() {
                         self.new_thread_on_branch(&s.thread.id, Some(prompt));
                     } else {
@@ -2409,7 +2305,6 @@ impl FlotillaApp {
                     self.ask(Request::ReviewPrompt(id));
                 }
             }
-            // "Fix in a new thread" on a project's latest setup run.
             s if s.starts_with("fix-setup:") => {
                 let name = &s["fix-setup:".len()..];
                 let run = self
@@ -2439,8 +2334,6 @@ impl FlotillaApp {
                     self.open_project(p.id, window, cx);
                 }
             }
-            // New thread: pick a project, then a branch (`#N`, a name, or empty for new).
-            // New thread's agent: `agent:claude-code/claude-haiku-5-5/low` (no effort: the model's own).
             s if s.starts_with("agent:") => {
                 let mut parts = s["agent:".len()..].split('/');
                 let (provider, model) = (
@@ -2457,7 +2350,6 @@ impl FlotillaApp {
                     page.update(cx, |p, cx| p.snapshot_agent(settings, window, cx));
                 }
             }
-            // New thread: ⇧-click another model, `agent-also:codex/gpt-5.1-codex-mini`.
             s if s.starts_with("agent-also:") => {
                 let mut parts = s["agent-also:".len()..].split('/');
                 let (provider, model) = (
@@ -2468,16 +2360,12 @@ impl FlotillaApp {
                     page.update(cx, |p, cx| p.snapshot_also(&provider, &model, window, cx));
                 }
             }
-            // ⌘Enter on New thread: start in the background and stay.
             "new-thread-stay" => {
                 if let Some(page) = &self.new_thread {
                     page.update(cx, |p, cx| p.start(true, window, cx));
                 }
             }
-            // ⌘⇧S.
             "archive-next" => self.archive_and_next(window, cx),
-            // What the server says when a thread's pull request merges and it archives the
-            // thread for it (`merged-archived:<title>`; the rule itself is the engine's).
             s if s.starts_with("merged-archived:") => {
                 let needle = s["merged-archived:".len()..].to_lowercase();
                 if let Some(t) = self
@@ -2503,7 +2391,6 @@ impl FlotillaApp {
                     });
                 }
             }
-            // What the server says when it archives threads that sat idle: the two longest idle.
             "idle-archived" => {
                 let mut idle: Vec<&ThreadSummary> = self
                     .summaries
@@ -2538,20 +2425,17 @@ impl FlotillaApp {
                     page.update(cx, |p, cx| p.snapshot_branch(&pick, window, cx));
                 }
             }
-            // Remove a project as Settings' Remove does, without the confirmation.
             s if s.starts_with("remove-project:") => {
                 let name = &s["remove-project:".len()..];
                 if let Some(p) = self.projects().into_iter().find(|p| p.repo.contains(name)) {
                     self.ask(Request::RemoveProject(p.id));
                 }
             }
-            // The open thread's "New thread on this branch".
             "on-branch" => {
                 if let Some(id) = self.selected().map(String::from) {
                     self.run_command(id, ThreadCommand::NewThreadOnBranch, window, cx);
                 }
             }
-            // Filter Add project's repo list (it may still be loading).
             s if s.starts_with("search-repos:") => {
                 let q = s["search-repos:".len()..].to_string();
                 if let Some(v) = self.add_project.as_ref().and_then(|v| v.upgrade()) {
@@ -2594,7 +2478,6 @@ impl FlotillaApp {
                 Request::Rename { title, .. } => e.title = Some(title.clone()),
                 Request::KeepRunning { on, .. } => e.keep_running = Some(*on),
                 Request::Stop(_) => e.state = Some(ThreadState::Stopping),
-                // Only a VM that may be up is stopped by archiving.
                 Request::Archive(_)
                     if !matches!(
                         state,
@@ -2636,7 +2519,6 @@ impl FlotillaApp {
         cx: &mut Context<Self>,
     ) {
         let Some(first) = threads.first() else { return };
-        // They'll finish while you're elsewhere: the moment to ask whether that may be said.
         crate::notify::moment(cx, self.client.notifications_on());
         self.client.for_server_mut(&self.server_key).last_project =
             Some(first.project_id.clone().unwrap_or_default());
@@ -2659,11 +2541,8 @@ impl FlotillaApp {
                 self.ask(Request::NewThread(Box::new(req)));
             }
         } else {
-            // The files go up once for all of them; the threads show from what was asked
-            // meanwhile.
             let up = self.backend.uploader();
             let task = cx.background_spawn(async move {
-                // The harness can slow uploads down, as a far server would be.
                 #[cfg(feature = "snapshot")]
                 if let Some(ms) = std::env::var("FLOTILLA_SNAPSHOT_SLOW_UPLOAD")
                     .ok()
@@ -2677,8 +2556,6 @@ impl FlotillaApp {
             cx.spawn_in(window, async move |this, cx| {
                 let uploaded = task.await;
                 let _ = this.update_in(cx, |app, window, cx| {
-                    // Uploaded to a server this Mac has since switched from: the prompt was
-                    // kept in its New thread (see `keep_drafts`).
                     if app.life != life {
                         return;
                     }
@@ -2739,8 +2616,6 @@ impl FlotillaApp {
             self.refresh_thread_view(cx);
             return;
         }
-        // The files go up first (to the server, or this Mac's own store); it shows as sending
-        // meanwhile.
         let up = self.backend.uploader();
         let pending = files.clone();
         let task =
@@ -2775,7 +2650,6 @@ impl FlotillaApp {
                             local,
                         });
                     }
-                    // As a failed send: the text and files go back in the composer.
                     Err(e) => app.on_answer(
                         Request::Send {
                             thread,
@@ -2825,11 +2699,9 @@ impl FlotillaApp {
             ServerMsg::Progress { note, .. } => self.on_note(note, window, cx),
             ServerMsg::Connection(c) => {
                 match &c {
-                    // Nothing it showed stays.
                     flotilla_proto::Connection::Refused { .. } if !self.forgot => {
                         self.forget_views(window, cx)
                     }
-                    // It takes this Mac after all: everything again, from the start.
                     flotilla_proto::Connection::Online if self.forgot => {
                         self.forgot = false;
                         self.subscribe_all();
@@ -2839,7 +2711,6 @@ impl FlotillaApp {
                 if matches!(c, flotilla_proto::Connection::Online) && self.server.is_some() {
                     self.note_moved(cx);
                 }
-                // A Refresh waits for the connection: no spinner meanwhile.
                 if !matches!(c, flotilla_proto::Connection::Online) {
                     self.usage_refreshing = false;
                     self.agents_refreshing = false;
@@ -2925,7 +2796,6 @@ impl FlotillaApp {
     fn on_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         match view {
             View::Sidebar(s) => {
-                // The first-run screen's key field, ready to paste into.
                 if matches!(s.engine, EngineState::Stopped(_))
                     && !matches!(self.engine, Some(EngineState::Stopped(_)))
                     && !window.has_active_dialog(cx)
@@ -2958,13 +2828,11 @@ impl FlotillaApp {
             View::Thread(d) => match self.open.as_mut().filter(|o| o.id == d.id) {
                 Some(open) => {
                     open.history.view(&d);
-                    // Opened at a search hit: every page down to its message is wanted.
                     if let Some(seq) = open.jump.take() {
                         open.history.reach(seq);
                     }
                     open.detail = Some(*d);
                     self.refresh_thread_view(cx);
-                    // A page held that changed is fetched again.
                     self.fetch_older(cx);
                 }
                 None => self.stray(),
@@ -3025,23 +2893,19 @@ impl FlotillaApp {
 
     /// A new sidebar view: the rows, the filter, a thread just started, the open thread gone.
     fn on_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A removed project drops out of the filter.
         let before = self.hidden_projects.len();
         let ids: HashSet<&str> = self.projects_cache.iter().map(|p| p.id.as_str()).collect();
         self.hidden_projects
             .retain(|k| k == NO_PROJECT || ids.contains(k.as_str()));
-        // With no projects the filter has no control, so nothing may stay hidden by it.
         if self.projects_cache.is_empty() {
             self.hidden_projects.clear();
         }
-        // Rows folded for threads that are gone go with them.
         let folded = self.collapsed_hand_offs.len();
         self.collapsed_hand_offs
             .retain(|id| self.rows.iter().any(|s| &s.thread.id == id));
         if self.hidden_projects.len() != before || self.collapsed_hand_offs.len() != folded {
             self.save_client();
         }
-        // Failed sends kept for threads that are gone go with them.
         let unsent = &self.client.for_server(&self.server_key).unsent;
         let gone: Vec<String> = unsent
             .keys()
@@ -3057,7 +2921,6 @@ impl FlotillaApp {
             }
             self.save_client();
         }
-        // A thread asked for from the page is written: the page is free for the next one.
         if self
             .starting
             .as_ref()
@@ -3069,7 +2932,6 @@ impl FlotillaApp {
                 page.update(cx, |p, cx| p.handed_off(window, cx));
             }
         }
-        // Threads started in the background that the sidebar lists now.
         self.background.retain(|r| {
             !r.id
                 .as_ref()
@@ -3147,7 +3009,6 @@ impl FlotillaApp {
     /// Show the rows with what's expected over them, and the open thread with its row.
     fn show_rows(&mut self, cx: &mut Context<Self>) {
         self.summaries = self.rows.clone();
-        // A thread just asked for, until the sidebar lists it.
         for req in self.starting.iter().chain(&self.background) {
             if !self
                 .rows
@@ -3166,8 +3027,6 @@ impl FlotillaApp {
                 e.apply_row(s);
             }
         }
-        // A hold is for a row read or done with, until the pointer leaves: one archived,
-        // deleted or at work again goes, so an Undo or a later finish doesn't bring it back.
         let summaries = &self.summaries;
         self.held.retain(|id, _| {
             summaries.iter().any(|s| {
@@ -3176,7 +3035,6 @@ impl FlotillaApp {
         });
         self.hold_open_row();
         self.note_arrivals();
-        // A thread Undo reopened is out of Archived (or gone): its row, where it landed.
         if let Some(id) = self.reveal_after_undo.clone() {
             match self
                 .summaries
@@ -3199,7 +3057,6 @@ impl FlotillaApp {
             && self.engine.is_some()
             && !self.summaries.iter().any(|s| s.thread.id == sel)
         {
-            // Deleted here, on another client, or from the CLI.
             self.close_thread(cx);
         }
         self.refresh_thread_view(cx);
@@ -3212,8 +3069,6 @@ impl FlotillaApp {
         let Some(open) = &self.open else { return };
         let (view, sel) = (open.view.clone(), &open.id);
         let summary = self.summaries.iter().find(|s| &s.thread.id == sel).cloned();
-        // A thread just asked for: its page from what was asked, until its own view comes.
-        // The older pages held are its own view's, never that page's.
         let asked = self
             .starting
             .as_ref()
@@ -3232,14 +3087,12 @@ impl FlotillaApp {
             }
             (None, None) => return,
         };
-        // Messages sent that its view doesn't show yet.
         for p in &d.sent {
             self.shown_sends.insert(p.id.clone());
         }
         let working = summary
             .as_ref()
             .is_some_and(|s| s.activity == Activity::Working);
-        // The older pages held, then the view's newest messages.
         let mut messages = if paged {
             open.history.messages()
         } else {
@@ -3251,7 +3104,6 @@ impl FlotillaApp {
             (false, false)
         };
         let mut sent = d.sent.clone();
-        // Another client's files have that client's paths: nothing to open here.
         for p in &mut sent {
             for f in &mut p.attachments {
                 if !self.mine(f) {
@@ -3300,7 +3152,6 @@ impl FlotillaApp {
             e.apply(t);
         }
         let catalog = self.catalog.as_ref();
-        // The model as the catalog names it ("Haiku 5.5").
         let model_label = thread
             .as_ref()
             .and_then(|t| model_label(catalog, &t.provider, &t.model));
@@ -3327,7 +3178,7 @@ impl FlotillaApp {
             v.set_older(older.0, older.1, cx);
             v.set_start_error(d.start_error);
             v.set_project(project, d.stages);
-            v.set_hooks(d.resume, d.archive);
+            v.set_hooks(d.resume, d.archive, d.setup);
             v.set_services(d.services);
             v.set_public(d.public);
             v.set_setup_failure(d.setup_failure);
@@ -3366,7 +3217,6 @@ impl FlotillaApp {
                 open.history.reach(seq);
                 self.fetch_older(cx);
             }
-            // Open, its view not here yet.
             Some(open) if open.id == thread => open.jump = Some(seq),
             _ => self.open_jumping(thread, self.sidebar_hovered, Some(seq), window, cx),
         }
@@ -3381,7 +3231,6 @@ impl FlotillaApp {
         let Some(open) = self.open.as_mut().filter(|o| o.detail.is_some()) else {
             return;
         };
-        // Which open this is: one closed since, or opened again, has its own pages.
         let (thread, me) = (open.id.clone(), open.view.entity_id());
         let pages = open
             .history
@@ -3390,7 +3239,6 @@ impl FlotillaApp {
         for page in pages {
             let (reader, id, life) = (self.backend.reader(), thread.clone(), self.life);
             let task = cx.background_spawn(async move {
-                // The harness can slow pages down, as a far server would be.
                 #[cfg(feature = "snapshot")]
                 if let Some(ms) = std::env::var("FLOTILLA_SNAPSHOT_SLOW_HISTORY")
                     .ok()
@@ -3417,20 +3265,15 @@ impl FlotillaApp {
                         Ok(p) => {
                             open.history.page(p);
                             app.fetch_older(cx);
-                            // Shown once what's in flight is in: a jump far back fetches dozens
-                            // of pages, and the rows are built once, not once a page.
                             if idle(app) {
                                 app.refresh_thread_view(cx);
                             }
                         }
                         Err(e) => {
-                            // Pages that came while this was out show now.
                             if idle(app) {
                                 app.refresh_thread_view(cx);
                             }
                             eprintln!("[history] couldn't read page {page} of {id}: {e}");
-                            // Asked for again in a while, not at once (offline, the server
-                            // rebuilding): until then it still counts as asked.
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(Self::HISTORY_RETRY).await;
                                 let _ = this.update(cx, |app, cx| {
@@ -3450,7 +3293,6 @@ impl FlotillaApp {
             })
             .detach();
         }
-        // "Loading earlier messages…" shows at once.
         if let Some(open) = &self.open {
             let older = (open.history.more_above(), open.history.loading());
             open.view
@@ -3538,7 +3380,6 @@ impl FlotillaApp {
                 }
                 u.at = now;
                 u.owns_cmd_z |= by_you;
-                // The first of them that was open (⇧⌘S twice: where you started).
                 u.open = u.open.take().or(open);
             }
             _ => {
@@ -3581,15 +3422,12 @@ impl FlotillaApp {
             return;
         }
         let len = order.len() as isize;
-        // A thread listed inside another (handed its task by it) is where that one's row is.
         let at = self.selected().map(|s| self.listing().row_for(s));
         let next = match at.and_then(|s| order.iter().position(|id| *id == s)) {
             Some(i) => (i as isize + by).rem_euclid(len),
             None if by > 0 => 0,
             None => len - 1,
         };
-        // Stepping through the list reads threads without moving them, as hovering it does,
-        // so the next step goes where the list showed.
         self.open(order[next as usize].clone(), true, window, cx);
     }
 
@@ -3599,7 +3437,6 @@ impl FlotillaApp {
         let Some(id) = self.selected().map(String::from) else {
             return;
         };
-        // The threads it handed work to go with it: none of them is next.
         let tree = self.hand_offs_under(&id);
         let mut rows: Vec<(String, Activity)> = crate::sidebar::visible_rows(self);
         rows.retain(|(r, _)| !tree.contains(r));
@@ -3612,7 +3449,6 @@ impl FlotillaApp {
             if archivable {
                 this.archive(id.clone(), cx);
             }
-            // Archiving is a move you asked for: rows held in place go where they belong.
             this.held.clear();
             match next.clone() {
                 Some(next) => this.open(next, false, window, cx),
@@ -3686,9 +3522,6 @@ impl FlotillaApp {
                 format!("{n} threads it handed work to are still working. Archiving it stops them too; Unarchive brings them all back."),
             ),
         };
-        // The dialog gives focus back to what had it once it's gone, after its exit: by then
-        // the thread or page opened next has it. So nothing has it while the dialog is up, and a
-        // dialog cancelled gives it back here.
         let had_focus = window.focused(cx);
         window.blur(cx);
         let this = cx.weak_entity();
@@ -3743,8 +3576,6 @@ impl FlotillaApp {
             self.ask(Request::Unarchive(id.clone()));
         }
         if let Some(id) = u.open {
-            // Coming back out of Archived: Archived needn't open for it, and its row is
-            // revealed where it lands, once the sidebar has it back.
             let folded = self.collapsed.clone();
             let back = u.ids.contains(&id);
             self.select(id.clone(), window, cx);
@@ -3763,7 +3594,6 @@ impl FlotillaApp {
     /// Dev: the harness's rows in another state (`step:sim:`).
     #[cfg(feature = "snapshot")]
     fn apply_sim(&mut self) {
-        // A turn's state only: an archived row stays archived.
         for s in self
             .summaries
             .iter_mut()
@@ -3869,7 +3699,6 @@ impl FlotillaApp {
     ) {
         let again = self.selected() == Some(id.as_str());
         self.reveal_after_undo = None;
-        // Rows settle first, so what's revealed is where the row will be.
         if !hold && !self.held.is_empty() {
             self.held.clear();
             self.note_arrivals();
@@ -3884,8 +3713,6 @@ impl FlotillaApp {
             self.held.insert(id.clone(), Activity::Unread);
         }
         self.reveal_row(&id);
-        // Opened (the open thread clicked again isn't): search ranks by how often and recently,
-        // and remembers what it was picked for.
         if !again {
             let query = self.open_query.take();
             self.ask(Request::Opened {
@@ -3895,7 +3722,6 @@ impl FlotillaApp {
         }
         if again {
             crate::notify::read(cx, &self.server_key, &id);
-            // Clicking the open thread after "Mark as unread" reads it.
             if self
                 .open
                 .as_mut()
@@ -3972,7 +3798,6 @@ impl FlotillaApp {
                     this.open_schedule_editor(seed, Later::Thread(thread.clone()), window, cx);
                 }
                 ThreadViewEvent::Scheduled(id) => this.open_scheduled(Some(id.clone()), window, cx),
-                // A message boat never got: gone either way; Send again sends its text afresh.
                 ThreadViewEvent::Retry { thread, id } => {
                     let Some(sent) = this
                         .open
@@ -3985,14 +3810,11 @@ impl FlotillaApp {
                         return;
                     };
                     let mut files = sent.attachments;
-                    // Sent again from here, they'd count as this Mac's: only its own keep a path.
                     for f in &mut files {
                         if !this.mine(f) {
                             f.path = PathBuf::new();
                         }
                     }
-                    // In its place, not beside it: the failed one (and why) goes, as Send again
-                    // lets go of a message boat never got. The new one fails or not on its own.
                     this.ask(Request::DiscardUnsent {
                         thread: thread.clone(),
                         id: id.clone(),
@@ -4013,7 +3835,6 @@ impl FlotillaApp {
                         .and_then(|d| d.sent.iter().find(|s| s.id == *id))
                         .map(|s| s.attachments.clone())
                         .unwrap_or_default();
-                    // Sent again from here, they'd count as this Mac's: only its own keep a path.
                     for f in &mut files {
                         if !this.mine(f) {
                             f.path = PathBuf::new();
@@ -4030,9 +3851,6 @@ impl FlotillaApp {
             },
         );
         self._subscriptions.push(sub);
-        // What's on screen is subscribed to, so the engine side reads it as things arrive and
-        // polls it every second. The thread open before is let go of, but its page stays until
-        // this one's is ready.
         let previous = self.open.take().map(|old| self.let_go(old, cx));
         self.backend.send(ClientMsg::Sub {
             view: ViewKey::Thread(id.clone()),
@@ -4041,7 +3859,6 @@ impl FlotillaApp {
             view: ViewKey::Mentions(id.clone()),
         });
         crate::notify::read(cx, &self.server_key, &id);
-        // Back to a thread you'd scrolled up in (not to a search hit): where you were.
         let jump = jump.or_else(|| {
             let seq = *self.places.get(&id)?;
             view.update(cx, |v, cx| v.return_to(seq, cx));
@@ -4071,12 +3888,9 @@ impl FlotillaApp {
             });
         })
         .detach();
-        // What you were writing when you last left it.
         if let Some(draft) = self.drafts.take(&id) {
             view.update(cx, |v, cx| v.put_draft(draft, window, cx));
         }
-        // A message whose send failed after you'd moved on: back in this composer with its
-        // files, and only then let go of.
         if let Some(kept) = self
             .client
             .for_server(&self.server_key)
@@ -4093,14 +3907,12 @@ impl FlotillaApp {
                 .remove(&id);
             self.save_client();
         }
-        // A thread just asked for shows at once, from what was asked.
         self.refresh_thread_view(cx);
         cx.notify();
     }
 
     fn on_note(&mut self, note: Note, window: &mut Window, cx: &mut Context<Self>) {
         match note {
-            // A scheduled prompt that didn't run: said here (a banner when away, by the alert).
             Note::ScheduleFailed {
                 schedule,
                 prompt,
@@ -4130,7 +3942,6 @@ impl FlotillaApp {
                     });
                 window.push_notification(note, cx);
             }
-            // Something the engine started itself (a delegate's start, a message to a thread).
             Note::Done { request, result } => self.on_engine_done(&request, &result),
             Note::Summaries(result) => {
                 let state = match result {
@@ -4140,7 +3951,6 @@ impl FlotillaApp {
                 self.set_summary_state(state, cx);
             }
             Note::TurnFinished(id) => self.thread_toast(id, "Thread finished", window, cx),
-            // In place of its "Thread finished".
             Note::Asked(id) => self.thread_toast(id, "Thread asks", window, cx),
             Note::GitHub(status) => {
                 self.gh_status = status.clone();
@@ -4169,8 +3979,6 @@ impl FlotillaApp {
                 recovered,
                 fixable,
             } => self.on_setup_done(project, name, ok, error, recovered, fixable, window, cx),
-            // Messages still sending when Flotilla quit that boat never got: marked "not sent"
-            // where they were, with Send again and Discard.
             Note::Unsent(threads) => {
                 for thread in threads {
                     let title = self
@@ -4196,7 +4004,6 @@ impl FlotillaApp {
                     window.push_notification(note, cx);
                 }
             }
-            // Archived for it (Settings → Archiving): the same notice says so, with Undo.
             Note::PrMerged {
                 thread,
                 number,
@@ -4238,7 +4045,6 @@ impl FlotillaApp {
                     .autohide(true);
                 window.push_notification(note, cx);
             }
-            // As an archive of yours shows: the sidebar's "Archived N threads · Undo".
             Note::IdleArchived(threads) => {
                 for id in threads {
                     self.note_archived(id, false, cx);
@@ -4323,8 +4129,6 @@ impl FlotillaApp {
                 .autohide(true)
         } else {
             let app = cx.weak_entity();
-            // A script failed, so a code change can fix it: offer that (the project's page
-            // has the log). Otherwise (boat trouble, say) the page is the place to look.
             Notification::error(error.unwrap_or_else(|| "setup failed".into()))
                 .id1::<SetupNote>(id)
                 .title(format!("Setup failed: {name}"))
@@ -4394,7 +4198,6 @@ impl FlotillaApp {
                         let _ = note.update(cx, |n, cx| n.dismiss(window, cx));
                     })
             })
-            // An action normally keeps a toast up; this one can go by itself, as in T3 Code.
             .autohide(true);
         window.push_notification(note, cx);
     }
@@ -4422,17 +4225,12 @@ impl FlotillaApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // An answer to an agent's question that went: its draft goes (one that didn't comes
-        // back, below).
         if let (Request::Answer { ask, .. }, Ok(_)) = (&req, &result)
             && req.thread() == self.selected()
             && let Some(view) = self.thread_view()
         {
             view.update(cx, |v, cx| v.answer_sent(ask, cx));
         }
-        // Send later's form waits for the server to keep every one it saved (one per model):
-        // closed once it has, or it says why not (those kept stay kept; saved again, they're
-        // the same ones).
         if let Request::PutSchedule(spec) = &req
             && let Some(form) = self.schedule_editor.as_mut()
             && form.waiting.get(&spec.id) == Some(spec.as_ref())
@@ -4495,7 +4293,6 @@ impl FlotillaApp {
             self.project_done(&req, result, window, cx);
             return;
         }
-        // What the palette asked for: it says if it failed.
         if let Request::Search { query, .. } = &req {
             if let Some(palette) = self.palette.as_ref().and_then(|p| p.upgrade()) {
                 let hits = result.map(|r| match r {
@@ -4506,8 +4303,6 @@ impl FlotillaApp {
             }
             return;
         }
-        // The repo list or suggestions the server refused outright (no engine, say) come
-        // here, not as notes: Add project says so, rather than waiting on them for good.
         if let Err(e) = &result
             && let Some(view) = self.add_project.as_ref().and_then(|v| v.upgrade())
         {
@@ -4531,7 +4326,6 @@ impl FlotillaApp {
         {
             view.update(cx, |v, cx| v.skill_failed(&skill.name, cx));
         }
-        // A key or token that wasn't saved starts no new checks.
         if matches!(req, Request::SetBoatKey(_) | Request::SetClaudeToken(_)) && result.is_err() {
             self.setup_checking = None;
         }
@@ -4548,7 +4342,6 @@ impl FlotillaApp {
                 view.update(cx, |v, cx| v.doctor_done(cx));
             }
         }
-        // The popover says why a Refresh failed.
         if matches!(req, Request::ReadUsage) {
             self.usage_refreshing = false;
             self.usage_error = result.as_ref().err().cloned();
@@ -4564,8 +4357,6 @@ impl FlotillaApp {
             .and_then(|id| self.rows.iter().find(|s| s.thread.id == id))
             .cloned();
         match result {
-            // Started in the background and refused before the thread was written: say so, and
-            // put the prompt back on the page.
             Err(e)
                 if matches!(req, Request::NewThread(_))
                     && row.is_none()
@@ -4589,8 +4380,6 @@ impl FlotillaApp {
                     }
                 }
             }
-            // Refused before the thread was written: back to the page, which has the draft and
-            // says why.
             Err(e)
                 if matches!(req, Request::NewThread(_))
                     && row.is_none()
@@ -4602,14 +4391,8 @@ impl FlotillaApp {
                     page.update(cx, |p, cx| p.failed(e, cx));
                 }
             }
-            // A failed start keeps the thread open: it says why, with Try again and Discard,
-            // and keeps the first prompt unsent (no VM, its repo not prepared, or boat refused
-            // the prompt). Otherwise the prompt goes back in the composer. The page's draft
-            // lives on in the thread either way.
             Err(e) if matches!(req, Request::NewThread(_) | Request::Retry(_)) => {
                 let unprepared = row.as_ref().is_some_and(|s| s.start_failed);
-                // The thread says why itself; elsewhere, say which thread didn't start, and on
-                // which model (one prompt started on several gives them one title).
                 if let Some(s) = row
                     .as_ref()
                     .filter(|s| unprepared && self.selected() != Some(s.thread.id.as_str()))
@@ -4652,7 +4435,6 @@ impl FlotillaApp {
                     && req.thread() == self.selected()
                 {
                     match &req {
-                        // Something new is in the composer: the text waits for it to be empty.
                         Request::Send {
                             thread,
                             text,
@@ -4679,7 +4461,6 @@ impl FlotillaApp {
                     ..
                 } = &req
                 {
-                    // You've moved on: the text and files wait for that thread's composer.
                     self.client
                         .for_server_mut(&self.server_key)
                         .keep_unsent(thread, text, files);
@@ -4698,7 +4479,6 @@ impl FlotillaApp {
                         Notification::error(e).title("Couldn't save the key"),
                         cx,
                     ),
-                    // Background reads and settings were never reported one by one.
                     r if quiet(r) => eprintln!("[flotilla] couldn't {}: {e}", r.verb()),
                     _ => window.push_notification(
                         Notification::error(e).title(format!("Couldn't {}", req.verb())),
@@ -4706,7 +4486,6 @@ impl FlotillaApp {
                     ),
                 }
             }
-            // Started from the page by the engine's own path, which writes the thread later.
             Ok(Reply::Created(id)) if matches!(req, Request::NewThread(_)) => {
                 self.background
                     .retain(|r| r.id.as_deref() != Some(id.as_str()));
@@ -4717,7 +4496,6 @@ impl FlotillaApp {
                     }
                 }
             }
-            // Made public: the link to share, copied.
             Ok(Reply::Url(url)) if matches!(req, Request::MakePublic { .. }) => {
                 if let Request::MakePublic { port, for_, .. } = &req {
                     cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
@@ -4730,7 +4508,6 @@ impl FlotillaApp {
                 }
             }
             Ok(Reply::Url(url)) => cx.open_url(&url),
-            // Over Settings: the code, its link and a QR code, for the other client.
             Ok(Reply::Code(code)) => {
                 let body = cx.new(|_| crate::pairing::AddClientView::new(code));
                 window.open_dialog(cx, move |dialog, _, _| {
@@ -4847,7 +4624,6 @@ impl FlotillaApp {
                 .on_ok(move |_, window, cx| {
                     let _ = this.update(cx, |app, cx| {
                         let Request::Delete(id) = &req else { return };
-                        // Deleting the open thread leaves it for New thread.
                         let open = app.selected() == Some(id.as_str());
                         app.perform(req.clone(), cx);
                         if open {
@@ -4907,7 +4683,6 @@ impl FlotillaApp {
 
     /// Start dragging the sidebar's edge.
     pub fn start_sidebar_drag(&mut self, x: f32, window_width: f32) {
-        // From the width shown, which a narrow window may hold below the one chosen.
         let shown = self.sidebar_width_for(window_width);
         self.sidebar_width = shown;
         self.sidebar_drag = Some((x, shown));
@@ -4969,8 +4744,6 @@ impl FlotillaApp {
                 self.ask(Request::MarkViewed(id));
             }
             ThreadCommand::Archive => {
-                // Archiving the open thread (or one it's archived with) leaves it for New
-                // thread (Undo opens it again).
                 let open = self
                     .selected()
                     .is_some_and(|s| s == id || self.hand_offs_under(&id).iter().any(|c| c == s));
@@ -5233,7 +5006,6 @@ impl FlotillaApp {
     ) -> Option<Entity<NewThreadPage>> {
         if self.new_thread.is_none() {
             let catalog = self.catalog.clone()?;
-            // Your defaults come with the settings.
             self.settings.as_ref()?;
             if !matches!(
                 self.engine,
@@ -5254,7 +5026,6 @@ impl FlotillaApp {
             });
             let sizes = self.sizes_unavailable();
             page.update(cx, |p, cx| p.set_sizes_unavailable(sizes, cx));
-            // What was written here before a switch to another server.
             if let Some(draft) = self.drafts.take_new_thread() {
                 page.update(cx, |p, cx| p.put_draft(draft, window, cx));
             }
@@ -5305,12 +5076,9 @@ impl FlotillaApp {
                 },
             );
             self._subscriptions.push(sub);
-            // The page can open with a project picked (the last one used), before any
-            // project change asks for its branches.
             if let Some(project) = page.read(cx).project_id() {
                 self.ask(Request::ListBranches(project));
             }
-            // On launch it's what shows: typing goes straight into it.
             if self.open.is_none() {
                 page.update(cx, |p, cx| p.focus_prompt(window, cx));
             }
@@ -5518,7 +5286,6 @@ impl FlotillaApp {
                     });
                 }
                 crate::palette::PaletteEvent::Picked(pick, query) => {
-                    // Closed first: focus goes back where it was, then to wherever the pick goes.
                     window.close_dialog(cx);
                     this.palette = None;
                     this.open_query = query.clone();
@@ -5562,8 +5329,6 @@ impl FlotillaApp {
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Before the server's settings have come (it can't be reached, say): what's kept on
-        // this client, which is what's needed to use another server or This Mac.
         let init = SettingsInit {
             settings: self.settings.clone(),
             catalog: self.catalog.clone(),
@@ -5613,7 +5378,6 @@ impl FlotillaApp {
                     crate::notify::moment(cx, *on);
                 }
                 SettingsEvent::SummaryModel(model) => {
-                    // Setting a model tests it.
                     this.ask(Request::Set(Setting::SummaryModel(model.clone())));
                     this.set_summary_state(
                         if model.is_empty() {
@@ -5624,11 +5388,9 @@ impl FlotillaApp {
                         cx,
                     );
                 }
-                // From each thread's next prompt.
                 SettingsEvent::Instructions(text) => {
                     this.ask(Request::SetInstructions(text.clone()));
                 }
-                // Packed and uploaded here, then kept on the engine's side.
                 SettingsEvent::AddSkills(skills) => this.add_skills(skills.clone(), window, cx),
                 SettingsEvent::RemoveSkill(name) => {
                     this.ask(Request::RemoveSkill(name.clone()));
@@ -5637,7 +5399,6 @@ impl FlotillaApp {
                     this.ask(Request::RunDoctor);
                     this.ask(Request::CheckGitHub);
                 }
-                // Applies from each thread's next turn, resume or start.
                 SettingsEvent::IdleMinutes(m) => {
                     this.ask(Request::Set(Setting::IdleMinutes(*m)));
                 }
@@ -5647,7 +5408,6 @@ impl FlotillaApp {
                 SettingsEvent::ArchiveIdleDays(days) => {
                     this.ask(Request::Set(Setting::ArchiveIdleDays(*days)));
                 }
-                // Applies to branches named from now on; existing ones keep their names.
                 SettingsEvent::BranchPrefix(prefix) => {
                     this.ask(Request::Set(Setting::BranchPrefix(prefix.clone())));
                 }
@@ -5679,7 +5439,6 @@ impl FlotillaApp {
             },
         );
         self._subscriptions.push(sub);
-        // Enter in a field saves that field (its own handler), and never closes Settings.
         crate::form::open(
             window,
             cx,
@@ -5720,7 +5479,6 @@ impl FlotillaApp {
         self.schedules
             .iter()
             .map(|s| {
-                // A new thread's: the one its last run started, while it's there.
                 let thread = s
                     .target
                     .thread()
@@ -5857,7 +5615,6 @@ impl FlotillaApp {
                 EditorEvent::Cancel => {
                     this.schedule_editor = None;
                     window.close_dialog(cx);
-                    // An edit goes back to the list it came from.
                     if let Some(id) = back.clone() {
                         this.open_scheduled(Some(id), window, cx);
                     }
@@ -5875,7 +5632,6 @@ impl FlotillaApp {
             },
             move |dialog, _, _| dialog.title(title).width(px(560.)).child(view.clone()),
         );
-        // The prompt, ready to change (a textarea: the form focuses one-line fields).
         first.update(cx, |p, cx| p.focus(window, cx));
     }
 
@@ -5903,7 +5659,6 @@ impl FlotillaApp {
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
-                // Uploaded to a server this Mac has since switched from.
                 if app.life != life {
                     return;
                 }
@@ -5989,7 +5744,6 @@ impl FlotillaApp {
             view.update(cx, |v, cx| v.refresh(project, p.runs, p.github_error, cx));
             return;
         }
-        // Opened once already and closed since: let it go.
         if self.project_view.is_some() {
             self.close_project();
             return;
@@ -6037,7 +5791,6 @@ impl FlotillaApp {
             },
         );
         self._subscriptions.push(sub);
-        // Not a form to start typing in: Enter in a script saves the scripts.
         let enter = view.downgrade();
         crate::form::open(
             window,
@@ -6098,9 +5851,6 @@ impl FlotillaApp {
             },
         );
         self._subscriptions.push(sub);
-        // The signed-in account's last list at once; a fresh one replaces it when it's in.
-        // Not signed in, the dialog says how first (and loads once it is); not known yet,
-        // gh is asked.
         if signed_in {
             self.ask(Request::CachedRepos);
             self.ask(Request::ListRepos);
@@ -6159,7 +5909,6 @@ impl FlotillaApp {
                 if self.add_project.take().and_then(|v| v.upgrade()).is_some() {
                     window.close_dialog(cx);
                 }
-                // (The engine sets it up straight away, so the first thread starts ready.)
                 if let Reply::Created(id) = reply
                     && std::mem::take(&mut self.pick_added)
                 {
@@ -6191,7 +5940,6 @@ impl FlotillaApp {
                 cx,
             ),
         }
-        // The views it changed came first: New thread has the project in its list by now.
         if let (Some(id), Some(page)) = (pick, &self.new_thread) {
             page.update(cx, |p, cx| p.pick_project(id, window, cx));
         }
@@ -6330,7 +6078,6 @@ impl FlotillaApp {
         let theme = cx.theme();
         if let Some(flotilla_proto::Connection::Refused { reason }) = self.connection.clone() {
             let (reason, choices) = match (&self.server, self.backend.instead().cloned()) {
-                // On a server: pair again, or go back to this Mac.
                 (Some(_), _) => (
                     reason,
                     Some(
@@ -6354,7 +6101,6 @@ impl FlotillaApp {
                             ),
                     ),
                 ),
-                // This Mac: a server here has its database. Same user, same machine: no pairing.
                 (None, Some(flotilla_server::Instead::Socket(_))) => (
                     format!(
                         "Flotilla is already running on {} as a server.",
@@ -6372,7 +6118,6 @@ impl FlotillaApp {
                         ),
                     ),
                 ),
-                // This Mac's database moved to a server: use that one.
                 (None, Some(flotilla_server::Instead::Moved(moved))) => {
                     let saved = self.client.paired.as_ref().filter(|s| s.id == moved.server);
                     let place = saved
@@ -6416,7 +6161,6 @@ impl FlotillaApp {
                 .as_ref()
                 .map(|s| s.name().to_string())
                 .unwrap_or_default();
-            // "Can't reach <address>: <why> (os error 61)": the address is in the line above.
             let why = error
                 .split_once(": ")
                 .filter(|(head, _)| head.starts_with("Can't reach"))
@@ -6468,8 +6212,6 @@ impl FlotillaApp {
                 )
                 .into_any_element();
         }
-        // This Mac without a key that works: paste one. A server's is set there, which its setup
-        // says, in New thread's place.
         if let Some(EngineState::Stopped(err)) = self.engine.clone()
             && !(self.server.is_some() && self.setup_stops_threads())
         {
@@ -6505,14 +6247,11 @@ impl FlotillaApp {
                             cx.listener(|this, _, window, cx| this.save_key(window, cx)),
                         )),
                 )
-                // The command that makes a key with every permission Flotilla uses.
                 .child(crate::docs::link(
                     "boat-key-docs",
                     "How to make a key",
                     crate::docs::BOAT_KEY,
                 ))
-                // Only a real failure: a key that's simply missing is what this screen is for,
-                // and its message ("run `flotilla setup`…") is a server's.
                 .when(!err.starts_with("no boat API key"), |el| {
                     el.child(
                         div()
@@ -6535,7 +6274,6 @@ impl FlotillaApp {
         }
         if let Some(open) = &self.open {
             let view = &open.view;
-            // Opened a moment ago: what was showing stays until its view comes.
             if open.awaiting.is_some() {
                 match open.previous.clone() {
                     Some(previous) => return previous.into_any_element(),
@@ -6558,7 +6296,6 @@ impl FlotillaApp {
         }
         match self.new_thread_page(window, cx) {
             Some(page) => page.into_any_element(),
-            // Before the model catalog first loads.
             None => v_flex()
                 .size_full()
                 .items_center()
@@ -6640,9 +6377,6 @@ impl Render for FlotillaApp {
                     this.undo_archive(window, cx);
                 }
             }))
-            // Right after an archive ⌘Z undoes it, even from a text field, until another key
-            // is pressed or the notice goes (as in T3 Code); then a field's own undo is back.
-            // Other keys release it in the interceptor set up in `new`.
             .capture_action(cx.listener(
                 |this, _: &gpui_kit::component::input::Undo, window, cx| {
                     if this.undo_owns_cmd_z() {
@@ -6653,8 +6387,6 @@ impl Render for FlotillaApp {
             ))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(|this, _: &crate::ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            // Dragging the sidebar's edge (started on the handle; followed here, so the pointer
-            // can run ahead of the edge).
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 let Some((from, width)) = this.sidebar_drag else {
                     return;
@@ -6847,6 +6579,7 @@ fn placeholder_detail(req: &flotilla_proto::NewThread) -> ThreadDetail {
         project: None,
         resume: None,
         archive: None,
+        setup: None,
         setup_failure: None,
         services: None,
         public: vec![],
@@ -7053,7 +6786,6 @@ mod tests {
             ),
             ("Two", Activity::Working, Some(1_000))
         );
-        // Archived, it stays archived.
         let mut archived = row(ThreadState::Idle, Activity::Archived);
         stop.apply_row(&mut archived);
         assert_eq!(archived.activity, Activity::Archived);

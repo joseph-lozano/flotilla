@@ -82,7 +82,6 @@ public struct LimitWindow: Sendable, Hashable {
 
     /// When it resets, in ms since the epoch.
     public var resetsMs: Int64? {
-        // The server writes them to the second, in UTC.
         guard let s = resetsAt, let d = try? Date(s, strategy: .iso8601) else { return nil }
         return Int64(d.timeIntervalSince1970 * 1000)
     }

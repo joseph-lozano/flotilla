@@ -1,16 +1,4 @@
 #!/bin/zsh
-# Build target/release/Flotilla.app: the release binary, an Info.plist (which registers the
-# flotilla:// scheme, for pairing links), and an icon made from a full-bleed 1024×1024 PNG
-# (default design/icons/AppIcon.png). Signed ad hoc.
-#
-# --dev builds target/debug/Flotilla Dev.app from a debug build instead, to run beside the
-# release app: its own database, key, VMs and environments, its own icon
-# (design/icons/AppIcon-dev.png), and flotilla-dev:// links.
-#
-# --universal builds for Apple silicon and Intel Macs both (the rustup targets
-# aarch64-apple-darwin and x86_64-apple-darwin), as one binary. Releases are built this way.
-#
-#   script/bundle-macos [--dev] [--universal] [artwork.png]
 set -euo pipefail
 root=${0:A:h:h}
 dev=0 universal=0

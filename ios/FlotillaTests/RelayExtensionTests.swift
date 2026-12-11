@@ -85,7 +85,6 @@ extension RelayKeychainUsers {
         #expect(shown.body == "Finished. PR #42 is open and its 12 checks pass.")
         #expect(shown.threadIdentifier == "t1")
         #expect(!shown.sealed)
-        // What a tap reads (`AppModel.about`).
         #expect(shown.flotilla == ["server": "srv_3f5c1a7e92d4", "kind": "turn_finished", "thread": "t1"])
     }
 
@@ -96,7 +95,6 @@ extension RelayKeychainUsers {
             #expect(shown.title == "Flotilla" && shown.body == "New activity")
             #expect(shown.flotilla == nil && shown.sealed)
         }
-        // Sealed more than a day ago (a replay): neutral too.
         let replayed = await deliver(note(sealed: PushNote.maxAge + 60), key: v.key)
         #expect(replayed.title == "Flotilla" && replayed.body == "New activity" && replayed.flotilla == nil)
         let garbled = await deliver("not a ciphertext", key: v.key)

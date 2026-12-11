@@ -428,9 +428,7 @@ pub(crate) enum OnOff {
 }
 
 fn main() -> ExitCode {
-    // Debug builds work on Flotilla Dev's database, VMs and environments, as the app does.
     flotilla_core::flavor::init(cfg!(debug_assertions));
-    // gh and claude are wherever PATH says (the app, opened from the Dock, looks further).
     flotilla_core::tools::path_only(true);
     let cli = Cli::parse();
     let paths = match Paths::resolve(cli.data_dir, cli.db, cli.secrets_dir) {
@@ -476,7 +474,6 @@ fn main() -> ExitCode {
             }
             Command::Engine(cmd) => cmd,
         };
-    // Another server, as this machine's assistant there.
     if let Some(server) = &cli.server {
         return finish(
             assistant::door_for(&paths, server)
@@ -484,7 +481,6 @@ fn main() -> ExitCode {
         );
     }
     let db = &paths.db;
-    // A server (or the app's own) has the database: go through it.
     let holder = flotilla_core::lock::holder(db);
     if let Some(address) = holder.as_ref().and_then(|h| h.address.clone()) {
         return match remote::run(cmd, &address) {
@@ -495,7 +491,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Something without a socket has it: only reading is safe.
     let lock = match holder {
         Some(h) if !matches!(cmd, Cmd::Threads | Cmd::Show { .. } | Cmd::Search { .. }) => {
             eprintln!(
@@ -517,14 +512,12 @@ fn main() -> ExitCode {
             }
         },
     };
-    // Moved to another Flotilla (`flotilla import`): that one runs its threads now.
     if let Some(moved) = flotilla_core::owner::moved(db)
         && !matches!(cmd, Cmd::Threads | Cmd::Show { .. } | Cmd::Search { .. })
     {
         eprintln!("error: {}", moved.reason());
         return ExitCode::FAILURE;
     }
-    // Beside another process, `threads`, `show` and `search` read without changing anything.
     let open: fn(&Path) -> flotilla_core::Result<Store> = if lock.is_some() {
         Store::open
     } else {
@@ -763,7 +756,6 @@ impl Paths {
             .filter(|d| !d.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let secrets_given = secrets_dir.is_some();
-        // Kept in files beside the database where there's no Keychain.
         let secrets =
             secrets_dir.or_else(|| (!cfg!(target_os = "macos")).then(|| dir.join("secrets")));
         Ok(Paths {
@@ -860,7 +852,6 @@ fn hit_line(h: &flotilla_proto::SearchHit) -> String {
         HitKind::Tool => "tool",
     };
     match h.seq {
-        // A title's line is the title.
         None => format!("{thread}  {kind:<14} {}", h.snippet),
         Some(seq) => {
             let from = h
@@ -919,7 +910,6 @@ fn remote_mcp_listen(
         return Ok(kept);
     };
     let url = url.as_deref().map(remote_mcp::check_url).transpose()?;
-    // Given now: kept, as `--tailscale-serve` is (a Funnel it was published with stays so).
     let s = Settings {
         port,
         host,
@@ -957,7 +947,6 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
     let socket = match a.socket {
         Some(s) => s,
         None => {
-            // Only its owner may enter the socket's directory.
             let run = paths.dir.join("run");
             if let Err(e) = private_dir(&run) {
                 eprintln!("error: {}: {e}", run.display());
@@ -966,7 +955,6 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
             run.join("server.sock")
         }
     };
-    // A demo resets its database: never the app's, nor one named by accident.
     if a.demo && paths.given == Given::Default {
         eprintln!("error: --demo needs a data directory of its own: give --data-dir");
         return ExitCode::FAILURE;
@@ -978,9 +966,6 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
     } else {
         flotilla_engine::host::Mode::Engine
     };
-    // `--tailscale-serve` is kept (as `flotilla setup --tailscale-serve` keeps it), so the setup
-    // checks know to look, and the next start does it too.
-    // A demo publishes nothing of its own accord: not what a database it resets kept.
     let tailscale = a.tailscale
         || !a.demo
             && Store::open(db)
@@ -1057,13 +1042,11 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
         } else {
             local_url(addr)
         };
-        // A proxy in front: clients reach it there.
         let url = a
             .url
             .clone()
             .map(|u| u.trim_end_matches('/').to_string())
             .unwrap_or(url);
-        // Pairing links give this out: kept, so `flotilla pair` knows it too.
         let store = Store::open(db).map_err(|e| e.to_string())?;
         store
             .kv_set(flotilla_engine::host::SERVER_URL_KEY, &url)
@@ -1071,8 +1054,6 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
         println!("Flotilla is serving {}", db.display());
         println!("  Clients: {url}");
         println!("  This Mac's user: unix:{}", socket.display());
-        // Published with Funnel once it holds the database and listens: a second `serve` that
-        // can't start never touches the first one's.
         if let Some(at) = server
             .mcp()
             .filter(|_| mcp.as_ref().is_some_and(|m| m.funnel))
@@ -1094,7 +1075,6 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
         }
         let now = flotilla_core::util::now_ms();
         if a.demo {
-            // For the reviewer's notes: it's no secret, so it's said wherever this goes.
             let code = flotilla_engine::demo::code(&store).ok_or("the demo has no code")?;
             println!();
             println!(
@@ -1105,8 +1085,6 @@ fn serve(paths: &Paths, a: Serving) -> ExitCode {
             println!("  {}", flotilla_proto::pair::link(scheme, &url, &code));
         } else if store.clients(now).map_err(|e| e.to_string())?.is_empty() {
             println!();
-            // A code goes only to a terminal: a service's log (the journal, `docker logs`)
-            // keeps what it's given, and anyone who can read it could pair.
             if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
                 let code = store
                     .mint_code(flotilla_core::clients::CODE_TTL, "server", now)
@@ -1183,7 +1161,6 @@ pub(crate) fn print_pairing(db: &Path, url: &str, code: &flotilla_core::clients:
         time_left(code.expires_ms - now)
     );
     if url.contains("://127.0.0.1") || url.contains("://[::1]") || url.contains("://localhost") {
-        // The app lets clients in from its Settings; a server is told on its command line.
         let how = match flotilla_core::lock::holder(db) {
             Some(h) if h.kind == "app" => "turn on Over Tailscale in the app's Settings → Clients",
             _ => "--tailscale-serve",
@@ -1269,10 +1246,6 @@ fn import(source: &Path, paths: &Paths, replace: bool) -> std::result::Result<()
     {
         return Err("That's the database being imported into".into());
     }
-    // A Flotilla still running on the source (the app, on this machine) would keep writing it,
-    // and keep running its threads beside this server. Held until the source says it moved,
-    // so none starts on it meanwhile. A copy somewhere only readable can't be locked, and
-    // nothing runs on it.
     let source_lock =
         match flotilla_core::lock::Lock::take(source, &flotilla_core::lock::Holder::new("cli")) {
             Ok(lock) => Some(lock),
@@ -1305,8 +1278,6 @@ fn import(source: &Path, paths: &Paths, replace: bool) -> std::result::Result<()
             }
             e => e.to_string(),
         })?;
-    // The threads' agents' conversations are in the folder beside it: without it, every one of
-    // them would start over. Copied too (`scp -r … server-agents`), or the import waits.
     let agents_dir = flotilla_core::server_agents::dir_beside(source);
     let missing = flotilla_core::server_agents::import::missing(source).unwrap_or_default();
     if !missing.is_empty() && !agents_dir.is_dir() {
@@ -1319,7 +1290,6 @@ fn import(source: &Path, paths: &Paths, replace: bool) -> std::result::Result<()
     }
     let moved_before = flotilla_core::owner::moved(source);
     let got = Store::import(source, db, replace).map_err(|e| e.to_string())?;
-    // Skills and attachments waiting to be sent are files beside the database.
     let from = flotilla_core::blobs::Blobs::beside(source);
     let (blobs, skipped) = flotilla_core::blobs::Blobs::beside(db).copy_from(&from);
     let agents = flotilla_core::server_agents::import::import(source, db);
@@ -1374,8 +1344,6 @@ fn import(source: &Path, paths: &Paths, replace: bool) -> std::result::Result<()
             before.place()
         );
     }
-    // The source says so, and no engine starts on it again. One on another machine learns it
-    // when its app connects here.
     if source_lock.is_some()
         && flotilla_core::owner::mark_moved(
             source,
@@ -1460,7 +1428,6 @@ fn pair(
         .mint_code_as(ttl, "cli", scope, now)
         .map_err(|e| e.to_string())?;
     if assistant {
-        // An assistant pairs with the code, not the link.
         println!(
             "Assistant pairing code: {}  (expires {})",
             flotilla_core::clients::display_code(&code.code),
@@ -1522,7 +1489,6 @@ fn clients(paths: &Paths, cmd: ClientsCmd) -> std::result::Result<(), String> {
     let db = &paths.db;
     match cmd {
         ClientsCmd::List => {
-            // A running server knows which are connected.
             let connected = match flotilla_core::lock::holder(db).and_then(|h| h.address) {
                 Some(address) => remote::connected_clients(&address).ok(),
                 None => None,
@@ -1560,7 +1526,6 @@ fn clients(paths: &Paths, cmd: ClientsCmd) -> std::result::Result<(), String> {
             Ok(())
         }
         ClientsCmd::Revoke { id } => {
-            // A rebuild waits for this, so it can't carry the client into its new database.
             let _held = flotilla_core::clients::hold(db).map_err(|e| e.to_string())?;
             match Store::open(db)
                 .and_then(|s| s.revoke_client(&id))
@@ -1796,7 +1761,6 @@ fn run(cmd: Cmd, paths: &Paths, open: fn(&Path) -> Result<Store>) -> Result<()> 
             let t = core.stop(&t.id, !no_wait)?;
             println!("{}", thread_line(&t));
         }
-        // They run where the engine runs: a server (or the app) running here.
         Cmd::Schedule(schedule::ScheduleCmd::List) => {
             let store = Store::open(db)?;
             let all = store.schedules()?;
@@ -1885,7 +1849,6 @@ fn run(cmd: Cmd, paths: &Paths, open: fn(&Path) -> Result<Store>) -> Result<()> 
                             ("failed", _, Some(e)) => format!("failed: {e}"),
                             (st, _, _) => st.to_string(),
                         };
-                        // The preview URL carries boat's sign-in token: show its origin only.
                         let url = r
                             .preview
                             .as_deref()
@@ -1971,7 +1934,6 @@ fn run(cmd: Cmd, paths: &Paths, open: fn(&Path) -> Result<Store>) -> Result<()> 
             for t in &threads {
                 println!("{}", thread_line(t));
             }
-            // Their VMs are gone: the conversations stay in their folders, the threads in the .bak.
             let server = core.server_agents();
             let left = server
                 .by_thread()
@@ -2149,7 +2111,6 @@ mod tests {
             (on.port, on.url.as_deref(), on.funnel),
             (8799, Some("https://mcp.example.com"), false)
         );
-        // Kept: the next start opens it too.
         assert_eq!(remote_mcp_listen(&db, None).unwrap(), Some(on));
         assert!(remote_mcp_listen(&db, Some((8799, None, Some("ftp://x".into())))).is_err());
         flotilla_core::remote_mcp::save(&Store::open(&db).unwrap(), None).unwrap();
@@ -2221,8 +2182,6 @@ mod tests {
                 "{args:?}"
             );
         }
-        // The database and the data directory are one place: naming both is refused, wherever
-        // each goes.
         for args in [
             &[
                 "flotilla",
@@ -2255,7 +2214,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("{args:?} was taken"));
             assert!(e.contains("not both"), "{args:?}: {e}");
         }
-        // With no words, search says how to use it.
         let e = Cli::try_parse_from(["flotilla", "search"]).err().unwrap();
         assert_eq!(e.kind(), clap::error::ErrorKind::MissingRequiredArgument);
         assert!(e.to_string().contains("Usage: flotilla search"), "{e}");
@@ -2289,8 +2247,6 @@ mod tests {
         assert_eq!(d.secrets, beside("/srv/fl"));
         assert_eq!(d.flag(), " --data-dir /srv/fl");
 
-        // A path with a space, or a quote, is one word to the shell; one that starts with a
-        // dash isn't taken for an option; secrets given elsewhere are named too.
         let d = p(Some("/srv/Flotilla Dev/it's"), None, None);
         assert_eq!(
             d.command("pair"),
@@ -2327,7 +2283,6 @@ mod tests {
         assert_eq!(d.secrets, beside("/tmp/demo"));
         assert_eq!(d.flag(), " --db /tmp/demo/demo.db");
 
-        // A bare file name is in this folder.
         let d = p(None, Some("demo.db"), Some("/run/keys"));
         assert_eq!(
             (d.dir.as_path(), d.secrets),

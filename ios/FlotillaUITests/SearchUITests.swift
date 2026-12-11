@@ -69,7 +69,6 @@ final class SearchUITests: FlotillaUITestCase {
         XCTAssertTrue(onScreen(prompt), "it stays on screen as the pages around it settle")
         note("3 s later: turn 12's prompt at y \(prompt.frame.minY)")
         shot("54-opened-at-the-hit-after")
-        // The turn's reply follows it.
         XCTAssertTrue(showing("Turn 12 done.").exists)
     }
 

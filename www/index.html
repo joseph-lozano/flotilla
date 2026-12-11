@@ -159,8 +159,6 @@ a {
   padding-inline: var(--gutter);
 }
 
-/* Header */
-
 .site-header {
   display: flex;
   align-items: center;
@@ -217,8 +215,6 @@ a {
   .site-nav .nav-github { margin-left: 4px; padding-inline: 11px; }
   .site-nav .nav-github .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-
-/* Buttons */
 
 .button {
   display: inline-flex;
@@ -287,8 +283,6 @@ a {
 
 .play-link:active .play { transform: scale(0.94); }
 
-/* Hero */
-
 .hero { padding-top: 48px; }
 
 .hero h1 {
@@ -319,8 +313,6 @@ a {
   color: var(--muted);
   font-size: 15px;
 }
-
-/* Setup prompts, under the hero's buttons: copy in one click, or show the text */
 
 .agent-setup {
   display: flex;
@@ -372,8 +364,6 @@ a {
   .pick button, .pick-show svg { transition: none; }
 }
 
-/* The fleet chart */
-
 .fleet {
   margin-top: 48px;
   color: var(--text);
@@ -410,7 +400,6 @@ a {
 .chart .pip-stop { fill: var(--stop); }
 .chart .water { fill: var(--lavender); opacity: 0.55; }
 
-/* Packets travel in whole cells. Each flow has its own window in a 10 s loop. */
 .fleet.live .packet { animation: 10s infinite both; animation-play-state: paused; }
 .fleet.live.on .packet { animation-play-state: running; }
 .fleet.live .pk-send { animation-name: pk-send; }
@@ -438,7 +427,6 @@ a {
   73%, 100% { stroke-dashoffset: calc(var(--len, 200) * -1px); }
 }
 
-/* Sails: working ones ride the water a cell up and down; the sleeping one hoists when a message arrives. */
 .fleet.live .boat { animation: bob 2.4s steps(1, end) infinite; animation-play-state: paused; }
 .fleet.live.on .boat { animation-play-state: running; }
 .fleet.live .boat.b2 { animation-delay: -0.8s; }
@@ -467,8 +455,6 @@ a {
 }
 @keyframes wake-on { 0%, 30.9% { opacity: 0; } 31%, 86.9% { opacity: 1; } 87%, 100% { opacity: 0; } }
 @keyframes wake-off { 0%, 30.9% { opacity: 1; } 31%, 86.9% { opacity: 0; } 87%, 100% { opacity: 1; } }
-
-/* Video */
 
 .watch { margin-top: 72px; }
 
@@ -592,8 +578,6 @@ a {
 .chapters button[aria-current="true"] { background: var(--selection); color: var(--text); }
 .chapters button[aria-current="true"] .pip { background: var(--ring); }
 
-/* Sections */
-
 .section { margin-top: 136px; }
 
 .section h2 {
@@ -624,8 +608,6 @@ a {
 
 .head-center { text-align: center; }
 .head-center .lede { margin-inline: auto; }
-
-/* Mac window */
 
 .mac {
   position: relative;
@@ -674,11 +656,8 @@ a {
   .mac .bar span { color: #A898AE; }
 }
 
-/* Hold to merge, live inside the screenshot */
-
 .prbar {
   --u: calc(100cqw / 1180);
-  /* Sampled from the app's own Day and Night captures it sits on. */
   --pb-bg: #F4EFF6;
   --pb-border: #E7DEEB;
   --pb-text: #311E36;
@@ -788,7 +767,6 @@ a {
 .hold:focus-visible { outline-offset: 2px; }
 .no-js .hold { cursor: default; }
 
-/* Under the window on narrow screens: the bar as it is on the iPhone. */
 @container (max-width: 760px) {
   .prbar {
     --u: 1px;
@@ -824,13 +802,10 @@ a {
   .prbar.merged .hold { background: var(--selection); color: var(--link); }
 }
 
-/* Very narrow: the button gets its own row so the title can be read. */
 @container (max-width: 420px) {
   .prbar .title { flex-basis: calc(100% - 48px); }
   .hold { order: 4; width: 100%; }
 }
-
-/* Hand-offs */
 
 .handoff svg { width: 100%; height: auto; }
 .handoff .tall { display: none; }
@@ -869,8 +844,6 @@ a {
 @keyframes shown { 0% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes send-out { from { stroke-dashoffset: 6; } to { stroke-dashoffset: calc(var(--len) * -1); } }
 @keyframes send-back { from { stroke-dashoffset: calc(var(--len) * -1); } to { stroke-dashoffset: 6; } }
-
-/* Server */
 
 .commands {
   border-radius: 12px;
@@ -954,8 +927,6 @@ a {
   background: var(--ring);
 }
 
-/* iPhone */
-
 .phones {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 290px));
@@ -1012,8 +983,6 @@ a {
   color: var(--muted);
   font-size: 15px;
 }
-
-/* Get it */
 
 .twin {
   display: grid;
@@ -1095,8 +1064,6 @@ a {
 
 .lede code { font-size: 0.88em; padding: 1px 5px; border-radius: 4px; background: var(--surface); }
 
-/* Thanks */
-
 .thanks {
   max-width: 720px;
   margin-inline: auto;
@@ -1108,8 +1075,6 @@ a {
 .thanks h2 { font-size: 22px; letter-spacing: -0.015em; }
 .thanks p { margin-top: 12px; color: var(--text-2); }
 .thanks .signature { color: var(--muted); }
-
-/* End card */
 
 .endcard {
   margin-top: 136px;
@@ -1170,8 +1135,6 @@ a {
 
 .site-footer a { color: #D4C7D9; text-decoration-color: rgb(212 199 217 / 0.4); }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
-
-/* Responsive */
 
 @media (max-width: 960px) {
   .split, .split.flip { grid-template-columns: minmax(0, 1fr); gap: 40px; }
@@ -1832,7 +1795,6 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
     if (!el || !("IntersectionObserver" in window)) return;
     new IntersectionObserver((entries, io) => entries.forEach(e => fn(e, io)), opts).observe(el);
   };
-  // A packet is a 6-unit dash; give each path its length so it moves in 6-unit cells.
   const measure = root => root.querySelectorAll(".packet, .handoff .route").forEach(p => {
     let len = 0;
     try { len = p.getTotalLength(); } catch {}
@@ -1842,13 +1804,11 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
     p.style.setProperty("--n", Math.max(1, Math.round(len / 6)));
   });
 
-  // Berth names must fit their 100-unit berths whatever the system font is.
   const fit = () => document.querySelectorAll(".t-berth").forEach(t => {
     try { if (t.getComputedTextLength() > 80) { t.setAttribute("textLength", "80"); t.setAttribute("lengthAdjust", "spacingAndGlyphs"); } } catch {}
   });
   (document.fonts?.ready || Promise.resolve()).then(fit);
 
-  // The fleet: loops while on screen.
   const fleet = document.getElementById("fleet");
   const startFleet = () => {
     if (reduce.matches) { fleet.classList.remove("live", "on"); return; }
@@ -1860,7 +1820,6 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
   matchMedia("(max-width: 720px)").addEventListener?.("change", () => measure(fleet));
   seen(fleet, e => fleet.classList.toggle("on", e.isIntersecting), { threshold: 0.15 });
 
-  // The hand-off plays once, when it's in view.
   const handoff = document.getElementById("handoff");
   if (!reduce.matches && "IntersectionObserver" in window) {
     measure(handoff);
@@ -1868,14 +1827,12 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
     seen(handoff, (e, io) => { if (e.isIntersecting) { handoff.classList.add("run"); io.disconnect(); } }, { threshold: 0.5 });
   }
 
-  // The end card's sails hoist once.
   const end = document.getElementById("end");
   if (!reduce.matches && "IntersectionObserver" in window) {
     end.classList.add("armed");
     seen(end, (e, io) => { if (e.isIntersecting) { end.classList.add("run"); io.disconnect(); } }, { threshold: 0.35 });
   }
 
-  // Video: our own play button over the poster, the browser's controls once it plays.
   const video = document.getElementById("tour");
   const posterPlay = document.querySelector(".poster-play");
   video.controls = false;
@@ -1911,14 +1868,12 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
     video.play().catch(() => {});
   });
 
-  // Hold to merge: 1.2 s, linear, in whole 4px cells; letting go drains it in 200ms.
   const bar = document.getElementById("prbar");
   const hold = document.getElementById("hold");
   const state = document.getElementById("pr-state");
   const live = document.getElementById("hold-live");
   const labels = hold.querySelectorAll(".txt");
   let raf = 0, t0 = 0, held = false, done = false, reset = 0;
-  // 4px cells: the app's own 4 points, scaled with the screenshot when the bar sits inside it.
   const cell = () => getComputedStyle(bar).position === "absolute"
     ? 4 * (bar.closest(".mac").getBoundingClientRect().width / 1180)
     : 4;
@@ -1986,7 +1941,6 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
   hold.addEventListener("blur", release);
   hold.addEventListener("click", e => e.preventDefault());
 
-  // Copy the build steps, and the setup prompts.
   document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
     const text = document.getElementById(b.dataset.copy).textContent;
     const label = b.querySelector("span");
@@ -1997,7 +1951,6 @@ When you're done, tell me the server's address (doctor's Tailscale line says it)
     b.reset = setTimeout(() => (label.textContent = b.dataset.label), 1600);
   }));
 
-  // Show one setup prompt at a time.
   const shows = [...document.querySelectorAll(".pick-show")];
   shows.forEach(b => b.addEventListener("click", () => {
     const open = b.getAttribute("aria-expanded") !== "true";

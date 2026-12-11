@@ -29,7 +29,6 @@ import Testing
         let at = ScheduleSheet.minutes(first, calendar: cal)
         #expect(at == 150)
         #expect(ScheduleSheet.minutes(ScheduleSheet.clockDate(at, calendar: cal), calendar: cal) == 150)
-        // As it was held before, on the day it was opened: on 8 March 2026 it didn't survive.
         let march8 = cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12))!
         #expect(cal.date(bySettingHour: 2, minute: 30, second: 0, of: march8).map { ScheduleSheet.minutes($0, calendar: cal) } != 150)
     }

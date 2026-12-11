@@ -158,7 +158,6 @@ impl Notifier {
         self.permission = p;
         match p {
             Permission::Allowed => std::mem::take(&mut self.held),
-            // Held for an alert that came before the word that it was never asked.
             Permission::NotAsked if !self.held.is_empty() => {
                 self.ask();
                 vec![]
@@ -353,7 +352,6 @@ mod mac {
     /// What's allowed now, without asking.
     pub fn status(tx: smol::channel::Sender<Permission>) {
         let done = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
-            // SAFETY: the center passes a valid settings object for the call.
             let status = unsafe { settings.as_ref() }.authorizationStatus();
             let p = match status {
                 UNAuthorizationStatus::NotDetermined => Permission::NotAsked,
@@ -409,7 +407,6 @@ mod launcher {
             .spawn(move || {
                 let mut bus: Option<zbus::Connection> = None;
                 while let Ok(mut count) = rx.recv() {
-                    // Only the latest matters.
                     while let Ok(newer) = rx.try_recv() {
                         count = newer;
                     }
@@ -463,11 +460,8 @@ mod tests {
 
     #[test]
     fn a_banner_only_when_the_window_isnt_focused() {
-        // Focused: the in-app toast says it, and the thread on screen needs nothing.
         assert!(!wanted(true, true));
-        // Away (another app, minimised, hidden): every alert, the open thread's too.
         assert!(wanted(true, false));
-        // Switched off in Settings: never.
         assert!(!wanted(false, false) && !wanted(false, true));
     }
 
@@ -475,12 +469,9 @@ mod tests {
     fn each_alert_once() {
         let mut n = Notifier::default();
         assert!(n.first_time("e1-1"));
-        // A reconnect's replay, or another window's copy of it.
         assert!(!n.first_time("e1-1"));
         assert!(n.first_time("e1-2"));
-        // The server's next run counts again from 1, under a new epoch.
         assert!(n.first_time("e2-1"));
-        // Only the last few hundred are kept.
         for i in 0..REMEMBER {
             n.first_time(&format!("x-{i}"));
         }
@@ -496,7 +487,6 @@ mod tests {
             target(&t),
             Some(("srv_3f5c1a7e92d4".into(), Target::Thread("t1".into())))
         );
-        // One per thread: an answer and then a finished turn replace each other.
         assert_eq!(
             tag(
                 "s",
@@ -504,7 +494,6 @@ mod tests {
             ),
             tag("s", &target_of(&a))
         );
-        // A setup's opens its project; a server's key may have anything in it.
         let setup = alert(AlertKind::SetupFailed, None, "p1");
         let key = "url:http://127.0.0.1:7777";
         assert_eq!(
@@ -562,8 +551,6 @@ mod tests {
             row("e", Activity::Archived),
         ];
         assert_eq!(unread(&rows), 2);
-        // A delegate nested under the thread that handed it work (b, under Idle) has its own
-        // row with its own mark, and counts as it does: one sidebar row each, unread or not.
         let parents: std::collections::HashMap<String, String> =
             [("d".to_string(), "b".to_string())].into();
         let none = Default::default();
@@ -582,7 +569,6 @@ mod tests {
             .filter(|r| r.summary.activity == Activity::Unread)
             .count();
         assert_eq!((marked, unread(&rows)), (2, 2));
-        // Folded away under b, it still counts: b's row says one under it is unread.
         let folded: std::collections::HashSet<String> = ["b".to_string()].into();
         let listing = crate::listing::Listing::build(crate::listing::Inputs {
             summaries: &rows,
@@ -595,7 +581,6 @@ mod tests {
         let b = &listing.group(Activity::Idle)[0];
         assert!(b.collapsed && b.folded_unread);
         assert_eq!(unread(&rows), 2);
-        // Read: it clears.
         rows.iter_mut().for_each(|r| r.activity = Activity::Idle);
         assert_eq!(unread(&rows), 0);
     }
@@ -614,7 +599,6 @@ mod tests {
         let tags = |v: Vec<SystemNotification>| {
             v.into_iter().map(|n| n.tag.to_string()).collect::<Vec<_>>()
         };
-        // Before the Mac has said: held; a newer one for the same thread replaces the older.
         let mut n = Notifier {
             permission: Permission::Unknown,
             ..Notifier::default()
@@ -625,13 +609,10 @@ mod tests {
                 && n.offer(banner("b")).is_none()
         );
         assert!(!n.asked);
-        // It was never asked: ask now, still holding them.
         assert!(n.allows(Permission::NotAsked).is_empty());
         assert!(n.asked);
-        // Allowed: they show, and later ones at once.
         assert_eq!(tags(n.allows(Permission::Allowed)), ["a", "b"]);
         assert!(n.offer(banner("c")).is_some());
-        // Never asked when the first comes: asked then; refused, they go, and so do later ones.
         let mut n = Notifier {
             permission: Permission::NotAsked,
             ..Notifier::default()
@@ -640,7 +621,6 @@ mod tests {
         assert!(n.asked);
         assert!(n.allows(Permission::Denied).is_empty());
         assert!(n.held.is_empty() && n.offer(banner("b")).is_none());
-        // One read while it waited isn't shown when the answer comes.
         let mut n = Notifier {
             permission: Permission::Unknown,
             ..Notifier::default()
@@ -650,7 +630,6 @@ mod tests {
         assert!(!n.read("a"));
         assert_eq!(tags(n.allows(Permission::Allowed)), ["b"]);
         assert!(n.read("b"));
-        // Only a few wait.
         let mut n = Notifier {
             permission: Permission::Unknown,
             ..Notifier::default()
@@ -660,7 +639,6 @@ mod tests {
         }
         assert_eq!(n.held.len(), HOLD);
         assert_eq!(n.held[0].tag.as_ref(), "12");
-        // Off a bundle (a Mac's `cargo run`): never.
         let mut n = Notifier {
             permission: Permission::Unavailable,
             ..Notifier::default()

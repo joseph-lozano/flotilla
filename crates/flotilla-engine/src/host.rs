@@ -738,7 +738,6 @@ impl State {
                 self.run_doctor();
                 self.start_push();
             }
-            // Only what needs no network: the database.
             Mode::Offline => self.run_doctor(),
             Mode::Demo => {
                 let tx = self.tx.clone();
@@ -756,8 +755,6 @@ impl State {
             .and_then(|s| s.client_marks().ok())
             .unwrap_or_default();
         while self.turn(&rx) {}
-        // No one reads what the engine says now. Dropping `self` stops it, and lets go of the
-        // database, before the lock (see `Drop for State`).
         drop(rx);
     }
 
@@ -875,8 +872,6 @@ impl State {
             if !self.take(first) {
                 return false;
             }
-            // A client that never lets the queue empty can't hold off the watcher (and a
-            // revoke written by the CLI with it).
             while self.watched.elapsed() < WATCH_EVERY
                 && let Ok(more) = rx.try_recv()
             {
@@ -993,7 +988,6 @@ impl State {
             eprintln!("[doctor] {line}");
         }
         self.doctor = Some(doctor);
-        // `flotilla setup` may have kept or replaced it meanwhile.
         if matches!(self.mode, Mode::Engine) {
             self.read_claude_token();
         }
@@ -1091,7 +1085,6 @@ impl State {
         }
         self.sessions
             .retain(|_, s| s.client.as_deref() != Some(client));
-        // No more notifications for it, queued ones included.
         if let Some(store) = &self.store {
             let _ = flotilla_core::push::unregister(store, client);
         }
@@ -1142,7 +1135,6 @@ impl State {
                 self.engine_error = Some(e.to_string());
             }
         }
-        // A new engine's first read answers anyone waiting; with none, nothing will.
         if self.engine.is_none() {
             let why = self
                 .engine_error
@@ -1368,7 +1360,6 @@ impl State {
                 Some(store) => {
                     let asked = req.scope.unwrap_or_default();
                     let now = flotilla_core::util::now_ms();
-                    // The demo's standing code: a fresh code of its own each time.
                     let standing = matches!(self.mode, Mode::Demo)
                         .then(|| crate::demo::standing(store, &req.code.0, now))
                         .flatten();
@@ -1430,7 +1421,6 @@ impl State {
             In::Serving(port) => {
                 self.serving = port;
                 if matches!(self.mode, Mode::Engine) {
-                    // The checks under way began without it.
                     self.rerun_doctor();
                 }
             }
@@ -1527,7 +1517,6 @@ impl State {
                     }
                 }
             }
-            // Before its hello: not a client yet.
             (_, None) => {}
         }
     }
@@ -1553,13 +1542,10 @@ impl State {
             return;
         }
         let sid = hello.session.clone();
-        // A session is its client's alone: no other may resume it (or take it over).
         if self.sessions.get(&sid).is_some_and(|s| s.client != client) {
             self.kick(conn, "That session belongs to another client");
             return;
         }
-        // This connection's earlier session, if it said hello as another: that one's away now,
-        // as if its connection had closed, so it's let go in time and its views aren't kept open.
         if let Some(earlier) = self
             .conns
             .get(&conn)
@@ -1572,7 +1558,6 @@ impl State {
             s.subs.clear();
             s.gone_at = Some(Instant::now());
         }
-        // A session already here on another connection: that one's superseded.
         if let Some(old) = self
             .sessions
             .get(&sid)
@@ -1582,7 +1567,6 @@ impl State {
         {
             owner.session = None;
         }
-        // Resumed if everything it hasn't got is still kept; otherwise it starts afresh.
         let (mut session, resumed) = match self
             .sessions
             .remove(&sid)
@@ -1607,7 +1591,6 @@ impl State {
                 )
             })
             .collect();
-        // What it holds may be behind: read each again (a client that's current gets nothing).
         self.dirty.extend(subs.keys().cloned());
         let watching: Vec<String> = subs
             .keys()
@@ -1640,8 +1623,6 @@ impl State {
             client,
             adopted,
         }));
-        // After its views (and what it missed, kept in `replay`): the open threads' streaming
-        // text, then that it's caught up.
         for t in watching {
             if let Some(partials) = self.live.get(&t).filter(|p| !p.is_empty()) {
                 self.queue.push((
@@ -1664,7 +1645,6 @@ impl State {
             return;
         };
         if let Some(client) = c.peer.client() {
-            // Seen until now; and it's no longer connected.
             if let Some(store) = &self.store {
                 let _ = store.touch_client(client, flotilla_core::util::now_ms());
             }
@@ -1685,18 +1665,15 @@ impl State {
         let Some(s) = self.sessions.get_mut(session) else {
             return;
         };
-        // Not an agent's to see: nothing is sent.
         if s.scope == Scope::Assistant && !view.assistant_may() {
             return;
         }
         s.subs.insert(view.clone(), Has::Nothing);
-        // An agent reading a thread doesn't have it on screen (`open_threads`).
         if s.scope == Scope::Assistant {
             self.dirty.insert(view);
             return;
         }
         if let ViewKey::Thread(id) = &view {
-            // Opened again: read as things arrive, even if it was marked unread before.
             self.keep_unread.remove(id);
             self.dirty.insert(ViewKey::Sidebar);
             if let Some(partials) = self.live.get(id).filter(|p| !p.is_empty()) {
@@ -1709,7 +1686,6 @@ impl State {
                 ));
             }
         }
-        // Opened: check the VMs, unless that was done in the last five minutes.
         if view == ViewKey::AgentUsage {
             self.send_engine(Cmd::ReadAgentUsage { force: false });
         }
@@ -1727,7 +1703,6 @@ impl State {
     }
 
     fn request(&mut self, who: Who, req: Request) {
-        // Writes need the store; while the database is rebuilt there's none.
         let Some(store) = self.store.as_ref() else {
             self.answer(&who, Err("The database is being rebuilt".into()));
             return;
@@ -1754,10 +1729,7 @@ impl State {
                 local,
             } => self.answer_ask(who, thread, ask, answers, local),
             Request::DiscardUnsent { thread, id: prompt } => {
-                // An answer it carried waits again.
                 let _ = flotilla_core::asks::drop_answer_of(store, &thread, &prompt);
-                // A turn boat failed before running anything (an agent's expired sign-in) goes
-                // with it: Try again sends it anew.
                 let r = store
                     .discard_failed_turn(&thread, &prompt)
                     .and_then(|_| store.delete_sent_prompt(&thread, &prompt))
@@ -1766,15 +1738,9 @@ impl State {
                 self.answer(&who, wrote(r));
             }
             Request::Archive(thread) => {
-                // It moves under Archived at once; the engine runs `.agents/archive` (waking a
-                // stopped VM for it if the repo has one) and stops the VM. One still starting
-                // too: its start, seeing the mark, sends nothing, and the archive takes its turn
-                // after the VM is made. (Read after the mark: a thread written meanwhile sees it.)
                 let r = store.set_archived(&thread, true);
                 let state = store.thread(&thread).ok().flatten().map(|t| t.state);
                 self.changes.merge(Changes::thread(&thread).with_sidebar());
-                // The threads it handed work to go with it, and theirs: under Archived at once,
-                // their turns stopped and their VMs put away as its is.
                 let tree = match &r {
                     Ok(()) => flotilla_core::orchestrate::archive_hand_offs(store, &thread)
                         .unwrap_or_default(),
@@ -1798,7 +1764,6 @@ impl State {
                 }
                 match r {
                     Err(e) => self.answer(&who, Err(e.plain())),
-                    // Offline, it's archived all the same; no VM is stopped.
                     Ok(())
                         if self.offline()
                             || matches!(
@@ -1812,8 +1777,6 @@ impl State {
                 }
             }
             Request::Unarchive(thread) => {
-                // What was archived with it comes back with it (their VMs stay stopped until
-                // the next send, as its does).
                 let r = store
                     .set_archived(&thread, false)
                     .and_then(|()| flotilla_core::orchestrate::unarchive_hand_offs(store, &thread));
@@ -1824,13 +1787,10 @@ impl State {
                 self.answer(&who, wrote(r.map(|_| ())));
             }
             Request::Forget(thread) => {
-                // Its parent's card goes too, and its schedules.
                 if let Some(parent) = flotilla_core::orchestrate::parents(store).remove(&thread) {
                     self.changes.add_thread(&parent);
                 }
                 self.changes.schedules = true;
-                // Its VM is left as it is, so its links stay, due now, for the worker to end
-                // through boat (refused while one is being changed, rather than wait here).
                 let r = flotilla_core::public::forgetting(
                     store,
                     &thread,
@@ -1854,13 +1814,11 @@ impl State {
                 self.answer(&who, wrote(r));
             }
             Request::MarkUnread(thread) => {
-                // Wherever it's on screen, it stays unread until it's opened again.
                 self.keep_unread.insert(thread.clone());
                 let r = store.mark_unread(&thread);
                 self.changes.sidebar = true;
                 self.answer(&who, wrote(r));
             }
-            // Its name comes from a model, which a demo has none of.
             Request::SuggestName(_) if matches!(self.mode, Mode::Demo) => {
                 self.answer(&who, Err(crate::demo::refused("suggested names")))
             }
@@ -1872,7 +1830,6 @@ impl State {
                     .flatten()
                     .unwrap_or_else(|| flotilla_core::summarize::DEFAULT_MODEL.to_string());
                 let token = self.ask(&who, None);
-                // The CLI takes a couple of seconds: off this thread, on its own connection.
                 let _ = std::thread::Builder::new()
                     .name("flotilla-name".into())
                     .spawn(move || {
@@ -1973,7 +1930,6 @@ impl State {
                         "{d} isn't one of the idle days offered"
                     ))),
                 };
-                // A model chosen is tested at once.
                 if let (Ok(()), Setting::SummaryModel(m)) = (&r, &setting)
                     && !m.trim().is_empty()
                 {
@@ -2053,7 +2009,6 @@ impl State {
                     self.no_engine(&who);
                 }
             }
-            // Every connection is this machine's or a paired client's, so any may make one.
             Request::PairCode { ttl_secs } => {
                 let made_by = self
                     .sessions
@@ -2089,8 +2044,6 @@ impl State {
                 };
                 self.answer(&who, result);
             }
-            // A read of every thread: a client is checked again here, as a page of history
-            // is, so one revoked since it connected (and not yet closed) reads nothing.
             Request::PutSchedule(_) if matches!(self.mode, Mode::Demo) => {
                 self.answer(&who, Err(crate::demo::refused("schedules")))
             }
@@ -2126,7 +2079,6 @@ impl State {
             Request::RevokeClient(client) => match store.revoke_client(&client) {
                 Ok(true) => {
                     self.client_marks.retain(|(d, _)| *d != client);
-                    // Answered first: the client revoked may be the one asking.
                     self.answer(&who, Ok(Reply::Done));
                     self.revoked(&client);
                 }
@@ -2144,7 +2096,6 @@ impl State {
                 };
                 self.answer(&who, r);
             }
-            // A phone's address for notifications: only a paired client's, one per client.
             Request::RegisterPush(token) => {
                 let r =
                     match self.client_of(&who) {
@@ -2158,8 +2109,6 @@ impl State {
                         )
                         .map(|id| {
                             self.registered(&client, Some(&id));
-                            // How this server sends: the phone registers with a relay only if
-                            // it's this server's.
                             Reply::Push(flotilla_proto::PushMode {
                                 relay: self.push_relay(),
                             })
@@ -2179,7 +2128,6 @@ impl State {
                 };
                 self.answer(&who, r);
             }
-            // Secrets stay where the engine runs: only this machine sets them.
             Request::SetBoatKey(_) if self.client_of(&who).is_some() => {
                 self.answer(
                     &who,
@@ -2192,7 +2140,6 @@ impl State {
                     self.answer(&who, Ok(Reply::Done));
                 }
                 Ok(()) => {
-                    // The new key may be another account's.
                     self.usage = None;
                     if let Some(store) = &self.store {
                         let _ = store.kv_delete(USAGE_KEY);
@@ -2203,7 +2150,6 @@ impl State {
                         Some(e) => Err(e.clone()),
                     };
                     self.answer(&who, result);
-                    // Checks under way began with the old key.
                     self.rerun_doctor();
                 }
                 Err(e) => self.answer(&who, Err(e.to_string())),
@@ -2227,7 +2173,6 @@ impl State {
                         self.claude_token = token.is_some();
                         self.dirty.insert(ViewKey::Settings);
                         self.answer(&who, Ok(Reply::Done));
-                        // Whether agents can run with it now (agents read it each turn).
                         if matches!(self.mode, Mode::Engine) {
                             self.rerun_doctor();
                         }
@@ -2240,7 +2185,6 @@ impl State {
                     self.no_engine(&who);
                     return;
                 }
-                // Close this connection first: the engine renames the file.
                 self.store = None;
                 self.rebuilding = true;
                 self.sidebar = None;
@@ -2251,11 +2195,7 @@ impl State {
                 self.send_engine(Cmd::CancelSetup(project.clone()));
                 self.act(&who, Action::RemoveProject(project), None);
             }
-            // The engine's actions: answered when they end.
             Request::Retry(t) => {
-                // Yours: it brings the thread back from the archive and ends your stop now, as
-                // your message does, so an archive or a stop after it stays (the start, seeing
-                // it, sends nothing).
                 if self.engine.is_some() {
                     let _ = store.set_archived(&t, false);
                     let _ = store.kv_delete(&flotilla_core::lifecycle::stopped_by_user_key(&t));
@@ -2294,7 +2234,6 @@ impl State {
             Request::SetupFixPrompt { project, run } => {
                 self.act(&who, Action::SetupFixPrompt { project, run }, None)
             }
-            // The engine's commands: accepted now; what they find comes as notes and views.
             Request::ReadMentions(t) => self.command(&who, Cmd::ReadMentions(t)),
             Request::RunSetup { project, fresh } => {
                 self.command(&who, Cmd::RunSetup { project, fresh })
@@ -2304,7 +2243,6 @@ impl State {
             Request::CheckGitHub => self.command(&who, Cmd::CheckGitHub),
             Request::SyncNow => self.command(&who, Cmd::SyncNow),
             Request::TestSummaries => self.command(&who, Cmd::TestSummaries),
-            // Accepted now; what they find comes to this client as progress.
             Request::ListRepos => self.pieced(&who, |req| Cmd::ListRepos { req }),
             Request::Suggest(repo) => self.pieced(&who, |req| Cmd::Suggest { repo, req }),
             Request::ListBranches(project) => {
@@ -2344,7 +2282,6 @@ impl State {
             self.answer(&who, Err("thread.new needs the new thread's id".into()));
             return;
         };
-        // Asked before (a client unsure it went): answered as then, engine or not.
         if self.seen(&who, &thread, self.engine.is_some()) {
             return;
         }
@@ -2355,8 +2292,6 @@ impl State {
             self.answer(&who, Ok(Reply::Already));
             return;
         }
-        // Nothing to run it: refused before it's written or its id kept, so it never shows as
-        // starting, and asked again it's refused again.
         if self.engine.is_none() {
             return self.no_engine(&who);
         }
@@ -2403,7 +2338,6 @@ impl State {
             self.answer(&who, Err("thread.send needs a local- id".into()));
             return;
         }
-        // Asked before (a client unsure it went): answered as then, engine or not.
         if self.seen(&who, &local, self.engine.is_some()) {
             return;
         }
@@ -2418,7 +2352,6 @@ impl State {
             self.answer(&who, Ok(Reply::Already));
             return;
         }
-        // Nothing to send it: refused before it shows as sending or its id is kept.
         if self.engine.is_none() {
             return self.no_engine(&who);
         }
@@ -2480,8 +2413,6 @@ impl State {
         if self.engine.is_none() {
             return self.no_engine(&who);
         }
-        // The answer and the message that takes it are kept together; then it's sent as any
-        // message is (its placeholder is already there).
         let working = store
             .thread_summaries()
             .ok()
@@ -2550,7 +2481,6 @@ impl State {
         };
         let now = flotilla_core::util::now_ms();
         let existing = store.schedule(&spec.id).ok().flatten();
-        // Sent again after a drop: what's kept is it.
         if existing.as_ref().is_some_and(|e| e.spec() == spec) {
             return self.answer(&who, Ok(Reply::Done));
         }
@@ -2588,7 +2518,6 @@ impl State {
         let next_ms = match (&existing, retimed, paused) {
             (_, _, true) => None,
             (Some(e), false, false) => e.next_ms,
-            // A one-off goes at its time, even one a moment ago (`check` gives a minute's grace).
             _ => match &spec.when {
                 flotilla_proto::When::Once { at_ms } => Some(*at_ms),
                 when => flotilla_model::schedule::next_after(when, &spec.zone, now)
@@ -2616,7 +2545,6 @@ impl State {
             runs: existing.as_ref().map_or(0, |e| e.runs),
             from,
             created_ms: existing.as_ref().map_or(now, |e| e.created_ms),
-            // Moved on from what the engine last read, so its next write can't undo this.
             updated_ms: now.max(existing.as_ref().map_or(0, |e| e.updated_ms + 1)),
         };
         let Some(store) = self.store.as_ref() else {
@@ -2756,8 +2684,6 @@ impl State {
             }
             Event::Asked(id) => self.note(Note::Asked(id)),
             Event::TurnFinished(id) => {
-                // The agent may have pushed or opened a pull request: look now, not on the
-                // schedule.
                 let in_project = self
                     .store
                     .as_ref()
@@ -2766,7 +2692,6 @@ impl State {
                 if in_project {
                     self.send_engine(Cmd::CheckPr(id.clone()));
                 }
-                // A scheduled prompt may be waiting for it.
                 self.send_engine(Cmd::LookSchedules);
                 self.note(Note::TurnFinished(id));
             }
@@ -2777,7 +2702,6 @@ impl State {
                 login,
                 req,
             } => {
-                // Kept under the account the list was fetched as, which gh may have switched to.
                 if done
                     && let (Ok(repos), Some(store), Some(login)) =
                         (&result, &self.store, login.as_deref())
@@ -2807,7 +2731,6 @@ impl State {
                 error,
                 recovered,
             } => {
-                // A script failed, so a code change can fix it: say which run.
                 let fixable = (!ok)
                     .then(|| {
                         let store = self.store.as_ref()?;
@@ -2897,15 +2820,12 @@ impl State {
     /// An action ended: answer its request, or tell every client if the engine started it.
     fn done(&mut self, action: Action, result: Result<Outcome, String>, req: Option<u64>) {
         match (&action, &result) {
-            // Set a new project up straight away, so its first thread starts ready.
             (Action::AddProject { .. }, Ok(Outcome::Created(project))) => {
                 self.send_engine(Cmd::CheckProject(project.clone()));
             }
-            // GitHub changed: look at the PRs now (a merge sets the project up at once).
             (Action::MergePr(_) | Action::MarkReady(_) | Action::LinkPr { .. }, Ok(_)) => {
                 self.send_engine(Cmd::CheckPrs);
             }
-            // An answer that didn't go: its question waits again.
             (
                 Action::Send {
                     thread,
@@ -2924,8 +2844,6 @@ impl State {
             _ => {}
         }
         let result = result.map(reply);
-        // A start refused because it was archived or stopped as it started: you put it away, so
-        // no alert.
         let put_away = result.as_ref().is_err_and(|e| {
             e == flotilla_core::lifecycle::SCHEDULED_ARCHIVED
                 || e == flotilla_core::lifecycle::START_STOPPED
@@ -2933,7 +2851,6 @@ impl State {
         let of = started(&action);
         match req {
             Some(token) => {
-                // A start that failed is news wherever whoever started it is now.
                 let failed = (result.is_err()
                     && !put_away
                     && matches!(
@@ -2951,9 +2868,6 @@ impl State {
                     if let Some(id) = &ask.client_made {
                         self.inflight.remove(id);
                     }
-                    // The app that asked hears it as a start that went as far as it could: the
-                    // thread is written and says why itself ("Archived before it started.",
-                    // with Try again), so there's no error for it to show.
                     let answer = match of {
                         Some(thread) if put_away => Ok(Reply::Created(thread)),
                         _ => result,
@@ -2965,8 +2879,6 @@ impl State {
                 }
             }
             None => {
-                // A scheduled thread's start that failed is its schedule's to say, once for
-                // failures alike (`ScheduleFailed`): not a start-failed alert for each.
                 let scheduled = matches!(action, Action::StartLater { .. });
                 if let Some(request) = request_of(action) {
                     let note = Note::Done { request, result };
@@ -3006,7 +2918,6 @@ impl State {
                             }
                         }
                     }
-                    // Only whole: what was kept before can't lead here.
                     None => {
                         k.ring.clear();
                         k.ring_bytes = 0;
@@ -3039,7 +2950,6 @@ impl State {
         let changes = std::mem::take(&mut self.changes);
         let dirty = std::mem::take(&mut self.dirty);
         let mut fresh = std::mem::take(&mut self.ready);
-        // While the database is rebuilt there's nothing to read; `Rebuilt` sends it all.
         if !self.rebuilding {
             fresh.extend(self.compute(&changes, &dirty));
         }
@@ -3051,7 +2961,6 @@ impl State {
         let mut dropped = Vec::new();
         for (sid, s) in &mut self.sessions {
             let Some(conn) = s.conn else {
-                // Away: what's for it (not live text) is kept, numbered, for when it's back.
                 for (to, msg) in &queue {
                     if (matches!(to, To::All) && s.scope == Scope::Full)
                         || matches!(to, To::Session(x, life) if x == sid && *life == s.life)
@@ -3074,11 +2983,8 @@ impl State {
             out.append(&mut s.replay);
             for (to, msg) in &queue {
                 let mine = match to {
-                    // Notes are for the apps: an agent isn't told of schedules, setup runs or
-                    // anything else outside its scope.
                     To::All => s.scope == Scope::Full,
                     To::Session(x, life) => x == sid && *life == s.life,
-                    // On screen: an agent reading it isn't sent the streaming text.
                     To::Watching(t) => {
                         s.scope == Scope::Full && s.subs.contains_key(&ViewKey::Thread(t.clone()))
                     }
@@ -3130,8 +3036,6 @@ impl State {
         let subs = self.subscribed();
         let mut out = Vec::new();
         let threads = self.viewed_threads();
-        // Who handed whom work before this batch too: a child that moves still shows (or
-        // stops showing) on the card of the one it left.
         let before = self
             .sidebar
             .as_ref()
@@ -3143,7 +3047,6 @@ impl State {
             || dirty.contains(&ViewKey::Sidebar)
             || self.sidebar.is_none();
         if sidebar_due {
-            // Threads on screen are read as things arrive (unless marked unread).
             for id in self
                 .open
                 .iter()
@@ -3205,7 +3108,6 @@ impl State {
                 Err(e) => eprintln!("[host] couldn't read thread {id}: {e}"),
             }
         }
-        // A prompt's provisioning may have changed the skills' error.
         let skills_moved = (changes.all || !changes.threads.is_empty())
             && flotilla_core::skills::error(store) != self.skills_error;
         for key in &subs {
@@ -3395,7 +3297,6 @@ fn request_of(action: Action) -> Option<Request> {
             files: vec![],
             local,
         },
-        // Flotilla's own, tried again until it goes: no one asked for it.
         Action::Tell { .. } => return None,
         Action::Interrupt(t) => Request::Interrupt(t),
         Action::Stop(t) => Request::Stop(t),
@@ -3462,7 +3363,6 @@ mod tests {
         let started = Instant::now();
         let host = std::thread::spawn(move || state.run(rx));
         std::thread::sleep(Duration::from_millis(300));
-        // Still finishing: no other engine can take the database.
         assert!(matches!(
             Lock::take(&db, &Holder::new("server")),
             Err(Busy::Held(_))
@@ -3603,7 +3503,6 @@ mod tests {
             self.state.take(In::Connect(
                 conn,
                 Outbox::new(move |m| {
-                    // Every message must survive the wire.
                     sink.lock().unwrap().push(through_json(&m).unwrap());
                     true
                 }),
@@ -3860,7 +3759,6 @@ mod tests {
         assert!(out.iter().any(
             |m| matches!(m, ServerMsg::Snap { view } if matches!(view.as_ref(), View::Settings(_)))
         ));
-        // Opened: it's read, and its page and its skills and files come.
         f.sub(ViewKey::Thread(s("t1")));
         f.sub(ViewKey::Mentions(s("t1")));
         let out = f.flush();
@@ -3874,7 +3772,6 @@ mod tests {
             ["Hello"]
         );
         assert!(out.iter().any(|m| matches!(m, ServerMsg::Snap { view } if matches!(view.as_ref(), View::Mentions { .. }))));
-        // Nothing changed: nothing is sent again.
         f.engine(Event::Changed(Changes::thread("t1").with_sidebar()));
         assert!(f.flush().is_empty());
         assert!(f.flush_raw(0).is_empty());
@@ -3920,10 +3817,8 @@ mod tests {
         f.sub(t1.clone());
         let out = f.flush();
         let d = detail(&out, "t1").unwrap().clone();
-        // 201 messages: the big turn has its tool call too.
         assert_eq!((d.older, d.messages.len(), d.pages.len()), (100, 101, 5));
         assert!(d.messages.len() as i64 >= WINDOW && d.messages.iter().all(|m| m.seq >= d.older));
-        // The big result goes out cut, still JSON, and says so.
         let big = d
             .messages
             .iter()
@@ -3947,7 +3842,6 @@ mod tests {
             ))
             .data()
         };
-        // It grows past a page: the view moves on, by deltas, and is what the database says.
         long_thread(f.store(), "t1", 125, None, Some(97));
         f.engine(Event::Changed(Changes::thread("t1")));
         let raw = f.flush_raw(0);
@@ -3961,7 +3855,6 @@ mod tests {
             panic!()
         };
         assert_eq!((d.older, d.messages.len()), (150, 101));
-        // A message outside the view changes: only its page's mark moves.
         long_thread(f.store(), "t1", 125, Some((3, "changed")), Some(97));
         f.engine(Event::Changed(Changes::thread("t1")));
         let raw = f.flush_raw(0);
@@ -3978,7 +3871,6 @@ mod tests {
             "{ops:?}"
         );
         assert_eq!(f.clients[0].replica.data(&t1), Some(&straight(&f)));
-        // Pages as a phone asks for them: the changed one, with the view's mark.
         let read = |f: &mut Fixture, peer: Peer, thread: &str, page: i64| {
             let (tx, rx) = mpsc::channel();
             f.state.take(In::History(
@@ -4002,7 +3894,6 @@ mod tests {
             read(&mut f, Peer::Local, "t1", 4).unwrap().messages[0].seq,
             200
         );
-        // None past the end, nor of a thread that isn't; nothing for a client that's gone.
         assert_eq!(
             read(&mut f, Peer::Local, "t1", 5).unwrap().messages.len(),
             1
@@ -4023,7 +3914,6 @@ mod tests {
             read(&mut f, Peer::Client(s("dev_gone")), "t1", 0),
             Err(ReadError::Unpaired)
         );
-        // The cut string whole, by its mark; once changed, it's gone.
         let View::Thread(d) = f.clients[0].replica.view(&t1).unwrap().clone() else {
             panic!()
         };
@@ -4050,7 +3940,6 @@ mod tests {
         let whole = full(&mut f, Peer::Local, big.seq, &big.cut[0].mark).unwrap();
         assert_eq!(whole.len() as u64, big.cut[0].bytes);
         assert!(whole.contains("é✓ log line"));
-        // Found by its mark if the message moved a little; not looked for further away.
         assert_eq!(
             full(&mut f, Peer::Local, big.seq - 7, &big.cut[0].mark).unwrap(),
             whole
@@ -4085,7 +3974,6 @@ mod tests {
         let out = f.flush();
         assert_eq!(answer(&out, 1), Some(&Ok(Reply::Done)));
         assert_eq!(activity(&out, "t1"), Some(Activity::Unread));
-        // More arrives for it while it's open: still unread.
         f.store()
             .insert_sent_prompt("t1", "boat-2", "prompt", "More")
             .unwrap();
@@ -4096,11 +3984,9 @@ mod tests {
             f.state.sidebar.as_ref().unwrap().threads[0].activity,
             Activity::Unread
         );
-        // Opened again: read.
         f.unsub(ViewKey::Thread(s("t1")));
         f.sub(ViewKey::Thread(s("t1")));
         assert_eq!(activity(&f.flush(), "t1"), Some(Activity::Idle));
-        // Marked unread, then read from the menu.
         f.ask(2, Request::MarkUnread(s("t1")));
         assert_eq!(activity(&f.flush(), "t1"), Some(Activity::Unread));
         f.ask(3, Request::MarkViewed(s("t1")));
@@ -4129,14 +4015,10 @@ mod tests {
             ["Thread t2"]
         );
         let t1 = ViewKey::Thread(s("t1"));
-        // Its child is named (a new title on its card): its view is read again.
         assert!(f.recomputed(Changes::thread("t2")).contains(&t1));
-        // Its project is named.
         let project = f.recomputed(Changes::project("p1"));
         assert!(project.contains(&t1) && project.contains(&ViewKey::Project(s("p1"))));
-        // Another thread: not.
         assert!(!f.recomputed(Changes::thread("t3")).contains(&t1));
-        // The child's own view reads again when its parent is named (its title shows there).
         f.unsub(t1.clone());
         f.sub(ViewKey::Thread(s("t2")));
         f.flush();
@@ -4144,7 +4026,6 @@ mod tests {
             f.recomputed(Changes::thread("t1"))
                 .contains(&ViewKey::Thread(s("t2")))
         );
-        // A renamed child shows on the parent's card.
         f.unsub(ViewKey::Thread(s("t2")));
         f.sub(t1.clone());
         f.flush();
@@ -4179,8 +4060,6 @@ mod tests {
             .find(|m| m.text.as_deref() == Some("Also add tests"))
             .unwrap();
         assert_eq!(shown.status.as_deref(), Some("sending"));
-        // It's with the engine: answered when it's done. Sent again meanwhile, the answer goes
-        // to the one that asked last.
         assert_eq!(answer(&out, 1), None);
         let token = f.last_act();
         f.ask(2, send.clone());
@@ -4198,11 +4077,9 @@ mod tests {
         let out = f.flush();
         assert_eq!(answer(&out, 1), None);
         assert!(matches!(answer(&out, 2), Some(Ok(Reply::Sent(_)))));
-        // Once done, the same message again is a no-op.
         f.ask(3, send);
         assert_eq!(answer(&f.flush(), 3), Some(&Ok(Reply::Already)));
         assert_eq!(f.store().sent_prompts("t1").unwrap().len(), 1);
-        // Without a `local-` id it's refused.
         f.ask(
             4,
             Request::Send {
@@ -4229,7 +4106,6 @@ mod tests {
             ),
         ];
         f.store().apply_events("t1", &events, true).unwrap();
-        // Its turn is over, as a poll settles it.
         for mut t in f.store().unsettled_turns("t1").unwrap() {
             (t.done, t.settled) = (true, true);
             f.store().update_turn(&t).unwrap();
@@ -4272,7 +4148,6 @@ mod tests {
         let mut f = fixture("answer");
         f.store().insert_thread(&thread("t1", None)).unwrap();
         f.store().mark_viewed("t1").unwrap();
-        // Asked after it was last seen: it needs you, as a finished turn does.
         asked_question(&f, flotilla_core::util::now_ms() + 60_000);
         f.sub(ViewKey::Sidebar);
         f.sub(ViewKey::Thread(s("t1")));
@@ -4288,7 +4163,6 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(ask(&out).status.as_deref(), Some("waiting"));
-        // A question left unanswered, or two picks for a single-choice one: refused, nothing sent.
         let answer_req = |answers: Vec<Vec<String>>, local: &str| Request::Answer {
             thread: s("t1"),
             ask: s("call_1"),
@@ -4306,7 +4180,6 @@ mod tests {
         let out = f.flush();
         assert!(matches!(answer(&out, 1), Some(Err(_))) && matches!(answer(&out, 2), Some(Err(_))));
         assert!(f.store().sent_prompts("t1").unwrap().is_empty());
-        // Answered: it goes as the question and the answer, and shows answered at once.
         f.ask(3, answer_req(vec![vec![s(" beta.txt ")]], "local-a3"));
         let out = f.flush();
         let a = ask(&out);
@@ -4334,13 +4207,11 @@ mod tests {
                 Some(s("local-a3"))
             ))
         );
-        // Answered already: a second answer is refused.
         f.ask(
             4,
             answer_req(vec![vec![s("alpha.txt (recommended)")]], "local-a4"),
         );
         assert!(matches!(answer(&f.flush(), 4), Some(Err(e)) if e.contains("answered already")));
-        // The message didn't go (the engine drops its placeholder): the question waits again.
         let token = f.last_act();
         f.store().delete_sent_prompt("t1", "local-a3").unwrap();
         f.engine(Event::Done {
@@ -4433,7 +4304,6 @@ mod tests {
             (ask(&out).tool_id, ask(&out).status.as_deref()),
             (Some(ask_id.clone()), Some("waiting"))
         );
-        // Answered from its card.
         f.ask(
             1,
             Request::Answer {
@@ -4466,7 +4336,6 @@ mod tests {
                 Some(s("local-a1"))
             ))
         );
-        // Sending, then taken: its turn, the message marked as the answer's.
         let answer = |out: &[ServerMsg]| {
             detail(out, "t1")
                 .unwrap()
@@ -4507,7 +4376,6 @@ mod tests {
             ),
             (Some("pr-2"), Some("running"), Some(ask_id.as_str()))
         );
-        // The thread's row says what you chose (shown while its turn runs), not the question.
         let row = sidebar(&out)
             .unwrap()
             .threads
@@ -4524,8 +4392,6 @@ mod tests {
         f.store().insert_thread(&thread("t1", None)).unwrap();
         f.store().mark_viewed("t1").unwrap();
         asked_question(&f, flotilla_core::util::now_ms() + 60_000);
-        // Its turn goes on: still working (what follows a running turn reads it so); unread
-        // once it's over.
         f.store().insert_turn("t1", "p2", "running").unwrap();
         f.sub(ViewKey::Sidebar);
         assert_eq!(activity(&f.flush(), "t1"), Some(Activity::Working));
@@ -4598,7 +4464,6 @@ mod tests {
         f.ask(2, Request::NewThread(Box::new(req.clone())));
         assert_eq!(answer(&f.flush(), 2), Some(&Ok(Reply::Already)));
         assert_eq!(f.store().threads().unwrap().len(), 1);
-        // The client must make the id.
         f.ask(
             3,
             Request::NewThread(Box::new(NewThread { id: None, ..req })),
@@ -4660,12 +4525,10 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, Cmd::LookSchedules))
         );
-        // Sent again (a drop): nothing changes.
         f.ask(2, Request::PutSchedule(Box::new(spec.clone())));
         let out = f.flush();
         assert_eq!(answer(&out, 2), Some(&Ok(Reply::Done)));
         assert!(schedules_of(&out).is_none());
-        // Checked: a day apart, a thread that's there, a zone that's real, a model there is.
         let fresh = flotilla_proto::Fresh {
             environment: s("base"),
             project_id: None,
@@ -4720,7 +4583,6 @@ mod tests {
             assert!(matches!(answer(&f.flush(), id), Some(Err(_))), "{id}");
         }
         assert_eq!(f.store().schedules().unwrap().len(), 1);
-        // Only the prompt changes: the next time stays.
         f.ask(
             7,
             Request::PutSchedule(Box::new(ScheduleSpec {
@@ -4734,7 +4596,6 @@ mod tests {
             ("Check CI and the docs", kept.next_ms)
         );
         assert!(edited.updated_ms > kept.updated_ms);
-        // Paused: no next time; resumed: one again.
         f.ask(
             8,
             Request::PauseSchedule {
@@ -4753,7 +4614,6 @@ mod tests {
         );
         let resumed = schedules_of(&f.flush()).unwrap().schedules[0].clone();
         assert!(!resumed.paused && resumed.next_ms.is_some());
-        // A one-off whose time has passed won't resume.
         let once = ScheduleSpec {
             id: s("s3"),
             when: When::Once {
@@ -4786,8 +4646,6 @@ mod tests {
             },
         );
         assert!(matches!(answer(&f.flush(), 11), Some(Err(_))));
-        // Every 4 hours into a thread: refused with why. One kept from before that was the
-        // rule (paused for it) won't resume, nor keep a new prompt, until it's retimed.
         let often = ScheduleSpec {
             id: s("s4"),
             when: When::Cron {
@@ -4853,7 +4711,6 @@ mod tests {
         );
         f.ask(19, Request::DeleteSchedule(s("s4")));
         f.flush();
-        // Run now goes to the engine.
         f.ask(12, Request::RunSchedule(s("s1")));
         assert_eq!(answer(&f.flush(), 12), Some(&Ok(Reply::Done)));
         assert!(
@@ -4865,7 +4722,6 @@ mod tests {
         );
         f.ask(13, Request::DeleteSchedule(s("s3")));
         assert_eq!(schedules_of(&f.flush()).unwrap().schedules.len(), 1);
-        // Forgetting the thread takes its schedule.
         f.ask(14, Request::Forget(s("t1")));
         assert_eq!(schedules_of(&f.flush()).unwrap().schedules.len(), 0);
     }
@@ -4919,7 +4775,6 @@ mod tests {
                 .len(),
             2
         );
-        // Not a demo: it's no code.
         f.state.mode = Mode::Offline;
         assert!(!pair(&mut f.state));
     }
@@ -4965,10 +4820,8 @@ mod tests {
         }
         assert!(f.store().thread(&id).unwrap().is_none());
         assert!(f.store().sent_prompts("t1").unwrap().is_empty());
-        // Asked again (a client unsure it went), it's refused again, not taken as done.
         f.ask(n + 1, send);
         assert_eq!(answer(&f.flush(), n + 1), Some(&Err(s(OFFLINE))));
-        // The host's own writes go on.
         f.ask(n + 2, Request::Archive(s("t1")));
         f.ask(n + 3, Request::MarkUnread(s("t1")));
         let out = f.flush();
@@ -4991,9 +4844,7 @@ mod tests {
         };
         f.ask(1, send.clone());
         f.flush();
-        // boat took it: the placeholder has boat's id now, so only the receipt remembers.
         f.store().delete_sent_prompt("t1", "local-once").unwrap();
-        // The server restarts; the client, not knowing whether it went, sends it again.
         let db = f.dir.join("db");
         f.state = restart(&db, Some(f.cmds.clone()));
         f.clients.clear();
@@ -5001,8 +4852,6 @@ mod tests {
         f.ask(2, send.clone());
         assert_eq!(answer(&f.flush(), 2), Some(&Ok(Reply::Already)));
         assert!(f.store().sent_prompts("t1").unwrap().is_empty());
-        // Back with no engine (offline, or a key that stopped working): what was taken before
-        // is still `Already`, not refused (the client would put the prompt back as unsent).
         let id = s("7f3e0000-0000-4000-8000-0000000000aa");
         f.ask(3, Request::NewThread(Box::new(new_thread(&id))));
         f.flush();
@@ -5069,7 +4918,6 @@ mod tests {
             flotilla_core::lifecycle::branch_prefix(f.store()),
             "my-work/"
         );
-        // Answers come after the views they changed.
         let last_view = out
             .iter()
             .rposition(|m| matches!(m, ServerMsg::Snap { .. }))
@@ -5079,7 +4927,6 @@ mod tests {
             .position(|m| matches!(m, ServerMsg::Res { .. }))
             .unwrap();
         assert!(last_view < first_answer);
-        // Archiving an expired thread needs no VM stopped: it's answered at once.
         f.ask(5, Request::Archive(s("t2")));
         let out = f.flush();
         assert_eq!(answer(&out, 5), Some(&Ok(Reply::Done)));
@@ -5087,7 +4934,6 @@ mod tests {
         f.ask(6, Request::Unarchive(s("t2")));
         f.flush();
         assert!(!f.store().is_archived("t2").unwrap());
-        // A message boat never got, let go of.
         f.store()
             .insert_sent_prompt("t1", "unsent-1", "prompt", "Lost")
             .unwrap();
@@ -5108,7 +4954,6 @@ mod tests {
             },
         );
         assert!(detail(&f.flush(), "t1").unwrap().sent.is_empty());
-        // Forgetting the expired child takes its card off the parent.
         f.ask(8, Request::Forget(s("t2")));
         let out = f.flush();
         assert!(detail(&out, "t1").unwrap().children.is_empty());
@@ -5125,7 +4970,6 @@ mod tests {
     fn trying_a_sign_in_failure_again_lets_go_of_the_failed_one() {
         let mut f = fixture("signin");
         f.store().insert_thread(&thread("t1", None)).unwrap();
-        // Sent here; boat failed it at once and said why in another conversation.
         f.store()
             .insert_sent_prompt("t1", "p1", "prompt", "hello?")
             .unwrap();
@@ -5159,7 +5003,6 @@ mod tests {
         );
         let out = f.flush();
         assert_eq!(answer(&out, 1), Some(&Ok(Reply::Done)));
-        // Nothing of it is left: the message, why it failed, or its turn.
         assert!(kinds(&out).is_empty());
         assert!(detail(&out, "t1").unwrap().sent.is_empty());
         assert!(f.store().turns("t1").unwrap().is_empty());
@@ -5191,7 +5034,6 @@ mod tests {
         let out = f.flush();
         assert!(matches!(out.first(), Some(ServerMsg::Snap { .. })));
         assert_eq!(answer(&out, 9), Some(&Ok(Reply::Done)));
-        // A wake message the engine sent itself that failed: told as a note, as a request.
         f.engine(Event::Done {
             action: Action::Send {
                 thread: s("t1"),
@@ -5210,7 +5052,6 @@ mod tests {
                 result: Err(_)
             })]
         ));
-        // A delegate's start is told as `thread.new` with the child's id.
         let req = Box::new(NewThread {
             provider: s("codex"),
             model: s("gpt"),
@@ -5261,15 +5102,12 @@ mod tests {
         f.sub_on(b, ViewKey::Sidebar);
         f.sub_on(b, ViewKey::Thread(s("t1")));
         f.flush_all();
-        // A writes; both see the change, only A the answer.
         f.ask(1, Request::MarkUnread(s("t1")));
         let [a_out, b_out] = <[_; 2]>::try_from(f.flush_all()).unwrap();
         assert_eq!(answer(&a_out, 1), Some(&Ok(Reply::Done)));
         assert_eq!(answer(&b_out, 1), None);
-        // Marked unread on A while open on B: it stays unread there too.
         assert_eq!(activity(&a_out, "t1"), Some(Activity::Unread));
         assert_eq!(activity(&b_out, "t1"), Some(Activity::Unread));
-        // A note goes to both, with its alert; live text only to B, which has the thread open.
         f.engine(Event::TurnFinished(s("t1")));
         f.engine(Event::Live {
             thread: s("t1"),
@@ -5291,7 +5129,6 @@ mod tests {
                 ServerMsg::Live { .. }
             ]
         ));
-        // A list of repos asked for by B comes only to B.
         f.ask_on(b, 2, Request::ListRepos);
         f.flush_all();
         let token = f.cmds.lock().unwrap().iter().rev().find_map(|c| match c {
@@ -5327,9 +5164,7 @@ mod tests {
         assert_eq!(f.opened(), Some(vec![s("t1"), s("t2")]));
         f.sub_on(b, ViewKey::Thread(s("t1")));
         f.unsub(ViewKey::Thread(s("t1")));
-        // Still open on B.
         assert_eq!(f.opened(), Some(vec![s("t1"), s("t2")]));
-        // B goes: nothing is open.
         let conn = f.clients[b].conn;
         f.state.take(In::Gone(conn));
         assert_eq!(f.opened(), Some(vec![]));
@@ -5429,7 +5264,6 @@ mod tests {
             req: Some(token),
         });
         f.flush();
-        // Five minutes on.
         let ago = Instant::now()
             .checked_sub(Duration::from_secs(5 * 60))
             .unwrap();
@@ -5465,7 +5299,6 @@ mod tests {
         f.flush();
         let epoch = f.state.epoch.clone();
         let session = f.clients[0].session.clone();
-        // It asks, then drops before the answer.
         f.ask(
             1,
             Request::Rename {
@@ -5477,7 +5310,6 @@ mod tests {
         let token = f.last_act();
         let conn = f.clients[0].conn;
         f.state.take(In::Gone(conn));
-        // Meanwhile: the answer, a note, and changes to the views it held.
         f.store().set_thread_title("t1", "Renamed").unwrap();
         f.store()
             .insert_sent_prompt("t1", "boat-1", "prompt", "Hello")
@@ -5491,10 +5323,7 @@ mod tests {
         });
         f.engine(Event::TurnFinished(s("t1")));
         f.flush();
-        // Nothing open while it's away; the views it held were kept.
         assert_eq!(f.opened(), Some(vec![]));
-        // It reconnects, holding what it had: only the deltas it missed come, then the answer
-        // and the note, then that it's caught up.
         let mut old = std::mem::replace(&mut f.clients[0].replica, Replica::new());
         let held = old.held();
         let c = f.connect_as(&session, Some(epoch.clone()), held, None);
@@ -5541,7 +5370,6 @@ mod tests {
         };
         assert_eq!(d.messages.len(), 1);
         assert_eq!(f.opened(), Some(vec![s("t1")]));
-        // From another server run: everything comes whole.
         let held = f.clients[c].replica.held();
         let c2 = f.connect_as("another", Some(s("an-old-epoch")), held, None);
         let raw = f.flush_raw(c2);
@@ -5553,7 +5381,6 @@ mod tests {
             2
         );
         assert!(!raw.iter().any(|d| matches!(d, Down::Delta { .. })));
-        // A gap the ring no longer covers: whole too.
         let held = vec![Held {
             view: ViewKey::Thread(s("t1")),
             rev: Some(1),
@@ -5575,7 +5402,6 @@ mod tests {
         f.store().insert_thread(&thread("t1", None)).unwrap();
         let session = f.clients[0].session.clone();
         f.flush_raw(0);
-        // Answered and handed to the socket, which drops before the client reads it.
         f.ask(1, Request::MarkUnread(s("t1")));
         let raw = f.flush_raw(0);
         assert!(
@@ -5593,14 +5419,12 @@ mod tests {
         f.state.take(In::Gone(conn));
         f.engine(Event::TurnFinished(s("t1")));
         f.flush_raw(0);
-        // Back, having got nothing: the answer, the note and its alert come again, in order.
         let c = f.connect_as(&session, None, vec![], None);
         let raw = f.flush_raw(c);
         assert!(
             matches!(&raw[..], [Down::Welcome(w), Down::Res { id: 1, n: Some(1), .. }, Down::Note { n: Some(2), .. }, Down::Note { note: Note::Alert { .. }, n: Some(3) }, Down::Synced] if w.resumed && w.seen == Some(1)),
             "{raw:?}"
         );
-        // Back again having got them: nothing more.
         let conn = f.clients[c].conn;
         f.state.take(In::Gone(conn));
         let c = f.connect_as(&session, None, vec![], Some(3));
@@ -5609,7 +5433,6 @@ mod tests {
             matches!(&raw[..], [Down::Welcome(w), Down::Synced] if w.resumed),
             "{raw:?}"
         );
-        // Claiming more than was ever sent can't be resumed: a fresh session.
         let conn = f.clients[c].conn;
         f.state.take(In::Gone(conn));
         let c = f.connect_as(&session, None, vec![], Some(9));
@@ -5701,7 +5524,6 @@ mod tests {
             req: Some(token),
         });
         let out = f.flush_all();
-        // Nor an error for the app that asked to show: the thread says why.
         assert!(
             matches!(answer(&out[0], 3), Some(Ok(Reply::Created(t))) if *t == id),
             "{:?}",
@@ -5722,8 +5544,6 @@ mod tests {
             req: None,
         });
         assert!(f.flush_all().iter().all(|o| alerts(o).is_empty()));
-        // Try again brings it back as it's asked, so an archive after it stays (its start,
-        // seeing that, sends nothing).
         f.ask(5, Request::Retry(id.clone()));
         assert!(!f.store().is_archived(&id).unwrap());
         assert!(
@@ -5788,7 +5608,6 @@ mod tests {
         let b = f.connect();
         let session = f.clients[0].session.clone();
         f.flush_all();
-        // A finished turn: one alert, the same id on every client, after the note.
         f.engine(Event::TurnFinished(s("t1")));
         let [a_out, b_out] = <[_; 2]>::try_from(f.flush_all()).unwrap();
         let (a, b_alerts) = (alerts(&a_out), alerts(&b_out));
@@ -5803,12 +5622,9 @@ mod tests {
             )
         );
         assert!(a[0].0.starts_with(&f.state.epoch));
-        // A delegated thread's turn: its parent hears, not you; a note that isn't news, nothing.
         f.engine(Event::TurnFinished(s("child")));
         f.engine(Event::Summaries(Ok(s("now"))));
         assert!(f.flush_all().iter().all(|out| alerts(out).is_empty()));
-        // Your own start: written at once, then its VM fails. You're answered; every client is
-        // alerted.
         let id = s("7f3e0000-0000-4000-8000-0000000000aa");
         f.ask(3, Request::NewThread(Box::new(new_thread(&id))));
         f.flush_all();
@@ -5838,7 +5654,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(flotilla_proto::AlertKind::StartFailed, Some(id.clone()))]
         );
-        // A retry that failed too.
         f.ask(1, Request::Retry(s("t1")));
         f.flush_all();
         let token = f.last_act();
@@ -5859,7 +5674,6 @@ mod tests {
             )
         );
         assert_ne!(failed[0].0, a[0].0);
-        // A delegate whose VM didn't start: its parent waits on it, so you're told.
         let req = Box::new(NewThread {
             parent: Some(s("t1")),
             ..new_thread("child")
@@ -5881,8 +5695,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(flotilla_proto::AlertKind::StartFailed, Some(s("child")))]
         );
-        // A reconnect that got everything is sent no alert again; one that missed the last
-        // gets only that one, with the id it had (so a client that did show it won't again).
         let conn = f.clients[0].conn;
         f.state.take(In::Gone(conn));
         let got = f.state.sessions.get(&session).map(|s| s.last).unwrap();
@@ -5943,14 +5755,12 @@ mod tests {
         let sent = f.last_act();
         let conn = f.clients[0].conn;
         f.state.take(In::Gone(conn));
-        // Away long enough to miss more than is kept: it can't resume.
         for _ in 0..=AWAY_MAX {
             f.engine(Event::TurnFinished(s("t1")));
         }
         f.flush();
         let c = f.connect_as(&session, None, vec![], None);
         assert!(matches!(&f.flush_raw(c)[..], [Down::Welcome(w), Down::Synced] if !w.resumed));
-        // The client has failed the rename itself and sends the message again (its id is its own).
         f.ask_on(c, 2, send);
         f.engine(Event::Done {
             action: Action::Rename(s("t1"), s("Renamed")),
@@ -6007,7 +5817,6 @@ mod tests {
         };
         f.state.take(In::From(7, Up::Hello(hello)));
         assert!(matches!(&got.lock().unwrap()[..], [Down::Error { .. }]));
-        // And what it sends after is ignored.
         f.state.take(In::From(
             7,
             Up::Req {
@@ -6039,7 +5848,6 @@ mod tests {
                 relay: None,
             })
         };
-        // This machine isn't a phone; a token that isn't one is refused.
         f.ask(1, token(&"ab".repeat(32)));
         assert!(
             matches!(&f.flush()[..], [ServerMsg::Res { id: 1, result: Err(e) }] if e.contains("paired clients"))
@@ -6070,13 +5878,11 @@ mod tests {
             "{raw:?}"
         );
         assert_eq!(flotilla_core::push::targets(f.store()).len(), 1);
-        // What the sending thread checks a queued notification against follows.
         let first = flotilla_core::push::targets(f.store()).remove(0);
         let live = |t: &flotilla_core::push::Target, f: &Fixture| {
             f.state.push.as_ref().unwrap().registrations.current(t)
         };
         assert!(live(&first, &f));
-        // A turn that finished goes to it, with this server's id; a note that isn't pushed doesn't.
         f.engine(Event::TurnFinished(s("t1")));
         f.engine(Event::Summaries(Ok(s("now"))));
         f.flush();
@@ -6099,10 +5905,8 @@ mod tests {
                 jobs[0].payload
             );
         }
-        // APNs says the token is gone: forgotten.
         f.state.take(In::PushGone(phone.clone(), "ab".repeat(32)));
         assert!(flotilla_core::push::targets(f.store()).is_empty());
-        // Unregistering, and revoking the client, leave nothing to send to.
         f.ask_on(c, 4, token(&"cd".repeat(32)));
         f.flush_raw(c);
         f.ask_on(c, 5, Request::UnregisterPush);
@@ -6134,7 +5938,6 @@ mod tests {
         let (relay, sent) = push::testing::fake_relay(Vec::<u16>::new());
         let mut f = fixture("relay");
         f.store().insert_thread(&thread("t1", None)).unwrap();
-        // Off (`flotilla setup --no-push-relay`) with no key: no sender at all.
         f.store().kv_set(push::RELAY_KEY, "off").unwrap();
         f.state.push_as(push::mode_given(None, Some(f.store())));
         assert!(f.state.push.is_none());
@@ -6166,7 +5969,6 @@ mod tests {
             ),
         );
         f.ask_on(o, 2, register(&"cd".repeat(32), None));
-        // Off: the phone hears this server uses no relay.
         let answered = |raw: Vec<Down>, id: u64| {
             raw.into_iter().find_map(|d| match d {
                 Down::Res {
@@ -6186,8 +5988,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(sent.lock().unwrap().is_empty(), "off sends nothing");
 
-        // Through the relay: the phone that registered with it gets the turn, sealed for it,
-        // and a phone registering hears which relay.
         f.state.push_as(Ok(Some(Mode::Relay(relay.clone()))));
         assert!(f.state.push.is_some());
         f.ask_on(o, 3, register(&"cd".repeat(32), None));
@@ -6207,7 +6007,6 @@ mod tests {
         let sent = sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0]["handle"], "giLjuhbbFalUBROEtNqwBg");
-        // The key above: bytes 0 to 31.
         let raw: [u8; 32] = std::array::from_fn(|i| i as u8);
         let opened = push::open(&raw, sent[0]["ciphertext"].as_str().unwrap()).unwrap();
         assert!(
@@ -6312,7 +6111,6 @@ mod tests {
                 parent: Some(s("t1")),
                 ..new_thread("11111111-0000-4000-8000-000000000000")
             })),
-            // Never a public link, for any time, nor one extended or ended.
             Request::MakePublic {
                 thread: s("t1"),
                 port: 3000,
@@ -6361,7 +6159,6 @@ mod tests {
             None
         );
         assert!(flotilla_core::public::records(f.store(), None).is_empty());
-        // Inside its scope: on to the engine, as anyone's.
         for (i, req) in [
             Request::Interrupt(s("t1")),
             Request::Archive(s("t1")),
@@ -6401,7 +6198,6 @@ mod tests {
             .filter(|c| matches!(c, Cmd::Act { .. }))
             .count();
         assert_eq!(acts, 4, "{:?}", f.cmds.lock().unwrap());
-        // This machine, not narrowed, may do anything.
         f.ask_on(0, 200, Request::Set(Setting::IdleMinutes(5)));
         assert_eq!(answer(&f.flush(), 200), Some(&Ok(Reply::Done)));
         f.ask_on(
@@ -6425,7 +6221,6 @@ mod tests {
             "{:?}",
             f.cmds.lock().unwrap()
         );
-        // It may sign itself out: its connection closes at once.
         f.ask_on(assistant, 300, Request::RevokeClient(me.clone()));
         let out = f.flush_raw(assistant);
         assert!(
@@ -6498,7 +6293,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Hello"]
         );
-        // Still unread, for you; nothing opened for the engine to poll.
         assert_eq!(activity(&out, "t1"), Some(Activity::Unread));
         assert_eq!(f.opened().unwrap_or_default(), Vec::<String>::new());
         f.engine(Event::Changed(Changes::thread("t1").with_sidebar()));
@@ -6512,13 +6306,10 @@ mod tests {
                 .map(|t| t.activity),
             Some(Activity::Unread)
         );
-        // Opened on screen by you, it's read.
         f.sub_on(0, ViewKey::Thread(s("t1")));
         f.sub_on(0, ViewKey::Sidebar);
         assert_eq!(activity(&f.flush(), "t1"), Some(Activity::Idle));
         assert_eq!(f.opened(), Some(vec![s("t1")]));
-        // Notes (a schedule's failure, a setup run, alerts) go to you, not to the assistant, nor are
-        // they kept for it while it's away.
         f.state.note(Note::ScheduleFailed {
             schedule: s("s1"),
             prompt: s("secret plan"),
@@ -6538,7 +6329,6 @@ mod tests {
             "{:?}",
             out[assistant]
         );
-        // Its streaming text goes to you, not to the assistant reading it too.
         let partial = RawEvent::from_value(
             serde_json::json!({"id": "e", "type": "response", "data": {"content": "typing", "is_streaming": true}}),
         );
@@ -6576,7 +6366,6 @@ mod tests {
         use flotilla_proto::history::{PAGE, page_of};
         let mut f = fixture("search");
         f.store().insert_thread(&thread("t1", None)).unwrap();
-        // 160 turns: 320 messages, the view holds 200.., the hit is on page 0.
         long_thread(
             f.store(),
             "t1",
@@ -6603,7 +6392,6 @@ mod tests {
             &hit.snippet[hit.marks[0][0] as usize..hit.marks[1][1] as usize],
             "zebra crossing"
         );
-        // The page a client fetches to show it holds it, at the seq the hit says.
         let seq = hit.seq.unwrap();
         let (tx, rx) = mpsc::channel();
         f.state.take(In::History(
@@ -6621,8 +6409,6 @@ mod tests {
         assert!(
             seq < flotilla_proto::history::window_start(320) && page.messages.len() as i64 == PAGE
         );
-        // A paired client searches too; once it's removed (from the CLI, before the host has
-        // closed it) it finds nothing.
         let (phone, _) = paired(&f, "iPhone");
         let c = f.connect_peer("phone", Peer::Client(phone.clone()), None, vec![], None);
         f.flush_raw(c);
@@ -6669,7 +6455,6 @@ mod tests {
         f.flush();
         let conn = f.clients[ca].conn;
         f.state.take(In::Gone(conn));
-        // Another client, and this machine, can't take the session over.
         for peer in [Peer::Client(b.clone()), Peer::Local] {
             let c = f.connect_peer("shared", peer, None, vec![], None);
             let raw = f.flush_raw(c);
@@ -6678,11 +6463,9 @@ mod tests {
                 "{raw:?}"
             );
             assert!(!f.state.conns.contains_key(&f.clients[c].conn));
-            // And what it sends after is ignored.
             f.ask_on(c, 2, Request::SyncNow);
             assert!(f.flush_raw(c).is_empty());
         }
-        // The client itself resumes it.
         let c = f.connect_peer("shared", Peer::Client(a.clone()), None, vec![], Some(1));
         let raw = f.flush_raw(c);
         assert!(
@@ -6721,7 +6504,6 @@ mod tests {
             f.flush_raw(c);
         }
         f.ask(1, Request::RevokeClient(a.clone()));
-        // Closed at once, before anything else is sent.
         for c in [ca, ca2] {
             assert!(
                 matches!(&f.clients[c].got.lock().unwrap()[..], [Down::Error { msg }] if msg == REVOKED)
@@ -6825,7 +6607,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(a.clone(), s("Work phone"))]
         );
-        // A blank name, or a client that isn't paired: refused, saying why.
         f.ask(
             2,
             Request::RenameClient {
@@ -6857,14 +6638,12 @@ mod tests {
         f.state.client_marks = f.store().client_marks().unwrap();
         let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
         f.flush_raw(ca);
-        // As `flotilla clients revoke` does, from another process.
         Store::open(&f.state.db).unwrap().revoke_client(&a).unwrap();
         assert!(f.state.watch_clients());
         assert!(
             matches!(&f.clients[ca].got.lock().unwrap()[..], [Down::Error { msg }] if msg == REVOKED)
         );
         assert!(f.state.conns.is_empty() || !f.state.conns.contains_key(&f.clients[ca].conn));
-        // A connection whose token was checked just before the revoke isn't let in.
         let c = f.connect_peer("a2", Peer::Client(a), None, vec![], None);
         assert!(matches!(&f.flush_raw(c)[..], [Down::Error { msg }] if msg == REVOKED));
         assert!(!f.state.watch_clients());
@@ -6892,7 +6671,6 @@ mod tests {
             matches!(&got[0], Ok(d) if d.id == a && d.last_ip.as_deref() == Some("100.64.0.9"))
         );
         assert_eq!(got[1], Err(AuthError::Unknown));
-        // Codes: made only once the server says where it is, and they pair.
         f.ask(1, Request::PairCode { ttl_secs: None });
         assert!(f.flush().iter().any(|m| matches!(m, ServerMsg::Res { id: 1, result: Err(e) } if e.contains("flotilla serve"))));
         f.store()
@@ -6948,7 +6726,6 @@ mod tests {
         let ca = f.connect_peer("a1", Peer::Client(a.clone()), None, vec![], None);
         f.flush_raw(ca);
         Store::open(&f.state.db).unwrap().revoke_client(&a).unwrap();
-        // The client keeps sending; the watcher is due.
         let (tx, rx) = mpsc::channel();
         let conn = f.clients[ca].conn;
         for id in 1..=10 {
@@ -6966,7 +6743,6 @@ mod tests {
         assert!(
             matches!(&f.clients[ca].got.lock().unwrap()[..], [Down::Error { msg }] if msg == REVOKED)
         );
-        // It looked before taking the rest.
         assert_eq!(rx.try_iter().count(), 9);
     }
 
@@ -7001,7 +6777,6 @@ mod tests {
     fn only_this_machine_sets_the_claude_token() {
         use flotilla_core::secrets::{Backing, Name, SecretStore};
         let mut f = fixture("claude-token");
-        // Kept in a scratch folder, never the real one; nothing from the environment.
         let kept = f.dir.join("secrets");
         let mut store = SecretStore::default().with_env(&[]);
         store.backing = Backing::Dir(kept);
@@ -7050,7 +6825,6 @@ mod tests {
                 .unwrap()
                 .contains("sk-ant-oat01-mine")
         );
-        // Not a token: refused, and the one kept stays.
         f.ask(
             4,
             Request::SetClaudeToken(Some(flotilla_proto::Secret(s("has \"quotes\"")))),
@@ -7093,7 +6867,6 @@ mod tests {
             files,
             local: format!("local-{local}"),
         };
-        // A path on the server, a made-up blob, one that's gone: refused, nothing sent.
         f.ask_on(ca, 1, send("1", vec![file("/etc/passwd", "")]));
         f.ask_on(ca, 2, send("2", vec![file("/x", "b_../../etc/passwd")]));
         f.ask_on(
@@ -7133,7 +6906,6 @@ mod tests {
         );
         assert!(f.store().thread("t9").unwrap().is_none());
 
-        // Uploaded: sent, as from A whatever it claimed.
         f.ask_on(ca, 5, send("5", vec![file("/Users/a/notes.txt", &blob.id)]));
         f.flush_all();
         let sent = f.cmds.lock().unwrap().iter().rev().find_map(|c| match c {
@@ -7158,7 +6930,6 @@ mod tests {
         );
         let kept = f.store().sent_prompts("t1").unwrap();
         assert_eq!(kept[0].attachments[0].from.as_deref(), Some(a.as_str()));
-        // From this machine: none.
         new.attachments = vec![file("/tmp/notes.txt", &blob.id)];
         f.ask(6, Request::NewThread(Box::new(new)));
         f.flush_all();
@@ -7260,7 +7031,6 @@ mod tests {
             ),
             (Some(a.as_str()), "My MacBook", 15)
         );
-        // From this machine: its own name.
         f.ask(
             5,
             Request::PutSkill {
@@ -7393,7 +7163,6 @@ mod tests {
                 .iter()
                 .any(|c| c.check == flotilla_proto::CheckOf::Tailscale)
         );
-        // Serving: a run begun before it is dropped; the next looks at Tailscale too.
         f.state
             .store
             .as_ref()
@@ -7502,7 +7271,6 @@ mod tests {
         });
         state.run_doctor();
         asked.recv_timeout(Duration::from_secs(10)).unwrap();
-        // The host goes while the checks ask boat: its lock is free at once.
         drop(state);
         drop(
             Lock::take(&db, &flotilla_core::lock::Holder::new("server"))
@@ -7515,7 +7283,6 @@ mod tests {
             _ => panic!("not the checks"),
         };
         assert!(!dir.exists(), "the checks made the database's folder again");
-        // The network's checks ran; the database's didn't.
         assert!(
             doctor
                 .checks
@@ -7594,7 +7361,6 @@ mod tests {
             sent.map(|u| (u.hours.len(), u.hours[0].requests)),
             Some((1, 1))
         );
-        // A read after a turn changes it without answering anyone.
         f.ask(2, Request::ReadAgentUsage);
         f.engine(Event::AgentUsage { checked: None });
         assert!(answer_of(&f.flush(), 2).is_none());
@@ -7626,7 +7392,6 @@ mod tests {
         let got = f.flush();
         assert_eq!(answer_of(&got, 1), Some(Ok(Reply::Done)));
         assert_eq!(sidebar(&got).and_then(|s| s.usage.clone()), Some(u.clone()));
-        // A failed read says why, and the last numbers stay.
         f.ask(2, Request::ReadUsage);
         f.engine(Event::Usage(Err(s("boat is down"))));
         let got = f.flush();

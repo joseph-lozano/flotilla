@@ -56,7 +56,6 @@ def holler(voice):
     model = load(os.environ.get("HOLLER_MODEL", "sentiuminc/holler-0.6b"))
 
     def speak(text):
-        # Holler sometimes returns nothing or stops early: retry until the length fits the words.
         words = len(text.split())
         best = None
         for _ in range(4):
@@ -122,7 +121,6 @@ def openrouter(voice, direction=""):
                     if a.get("transcript"):
                         said.append(a["transcript"])
         samples = np.frombuffer(bytes(pcm), dtype="<i2").astype(np.float32) / 32768.0
-        # A gentle trim: a quiet first consonant (the F of Flotilla) is speech, not silence.
         return trim(samples, RATE, floor=0.002, pad=0.25), "".join(said)
 
     def speak(text):
@@ -131,7 +129,6 @@ def openrouter(voice, direction=""):
             samples, said = once(text)
             if words(said) == words(text) and len(samples):
                 return samples, RATE
-            # A take that only adds words is worse than none; keep the shortest miss as a last resort.
             best = samples if best is None or len(samples) < len(best) else best
         print(f"warning: the model didn't read it exactly: {text[:60]!r}")
         return best, RATE
@@ -202,7 +199,6 @@ def loudness(path, target=-16.0, peak=-1.5):
                     "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_f32le", tmp], check=True)
     after, _ = sf.read(tmp, dtype="float32")
     os.replace(tmp, path)
-    # How hard the limiter worked: the gain it took off, per 10 ms, beyond the constant gain.
     n = int(0.01 * RATE)
     k = min(len(before), len(after)) // n * n
     want = np.abs(before[:k] * 10 ** (gain / 20)).reshape(-1, n).max(axis=1)
@@ -228,7 +224,6 @@ def clicks(audio, win=0.002):
     e = np.sqrt((hf[: len(hf) // n * n].reshape(-1, n) ** 2).mean(axis=1)) + 1e-9
     found = []
     for i in range(15, len(e) - 15):
-        # Louder than both sides: a word starting after a pause is quiet before, but not after.
         around = max(np.median(e[i - 15 : i - 2]), np.median(e[i + 3 : i + 16]))
         if e[i] > 0.004 and e[i] > 8 * around and (e[i - 5 : i + 6] > 3 * around).sum() <= 3:
             found.append(round(i * win, 3))
@@ -305,7 +300,6 @@ def cut(lines_path, out):
             rows.append((caption, text))
     raw, norm = os.path.join(out, "take-raw.wav"), os.path.join(out, "take.wav")
     samples, rate = sf.read(raw, dtype="float32")
-    # The stream often starts on the first word: give it some quiet to start in.
     samples = np.concatenate([np.zeros(int(0.2 * rate), np.float32), samples, np.zeros(int(0.3 * rate), np.float32)])
     sf.write(norm, samples, rate)
     mode = loudness(norm)
@@ -316,7 +310,6 @@ def cut(lines_path, out):
     norm_word = lambda w: re.sub(r"[^a-z0-9]", "", w.lower())
     script_words = [(i, norm_word(w)) for i, (_, text) in enumerate(rows) for w in text.split() if norm_word(w)]
     heard_words = [norm_word(w["word"]) for w in heard]
-    # Map each script word to the word Whisper heard for it, where they match.
     at = {}
     for a, b, n in difflib.SequenceMatcher(None, [w for _, w in script_words], heard_words, autojunk=False).get_matching_blocks():
         for k in range(n):
@@ -332,7 +325,6 @@ def cut(lines_path, out):
     audio, _ = sf.read(norm, dtype="float32")
     db = frame_db(audio)
     quiet = db < -50
-    # Cut between lines in the middle of the longest quiet run near the gap.
     bounds, pauses = [0.0], []
     for i in range(1, len(rows)):
         end_prev, start_next = heard[lasts[i - 1]]["end"], heard[firsts[i]]["start"]
@@ -349,11 +341,6 @@ def cut(lines_path, out):
         pauses.append(best[0] / 100)
         bounds.append(best[1])
     bounds.append(len(audio) / RATE)
-    # The first line starts, and the last ends, in the quiet around them too: whatever the stream
-    # holds before the first word or after the last (a pop, a breath, a stray "thank you") goes.
-    # The take starts with 0.2 s of quiet added, so the first clip starts at 0. The last one ends
-    # 0.25 s into the first quiet stretch of 0.2 s or more after the last word Whisper heard (a
-    # gap inside a word, like the one in "dot com", is shorter).
     f, run = int(heard[lasts[len(rows) - 1]]["end"] * 100), 0
     while f < len(quiet) and run < 20:
         run = run + 1 if quiet[f] else 0
@@ -398,14 +385,12 @@ def check(lines_path, *outs):
     with open(lines_path) as f:
         for line in (l for l in f if l.strip() and not l.startswith("#")):
             rows.append(line.rstrip("\n").split("\t", 1))
-    # Letters and digits only: "hand-off" is "handoff", and Whisper writes numbers as digits.
     norm = lambda t: re.sub(r"[^a-z0-9]", "", t.lower().replace("twenty", "20"))
     for out in outs:
         report = json.load(open(os.path.join(out, "report.json")))
         missed, plain = [], os.path.join(out, "plain-lines")
         os.makedirs(plain, exist_ok=True)
         wavs = [os.path.join(out, f"{n:02}.wav") for n in range(len(rows))]
-        # One clip a run: given several, mlx_whisper writes only the first.
         for wav in wavs:
             subprocess.run(["uvx", "--quiet", "--from", "mlx-whisper", "mlx_whisper", wav, "--model", "mlx-community/whisper-large-v3-turbo",
                             "--output-format", "json", "--output-dir", plain, "--verbose", "False"], check=True, capture_output=True)
@@ -432,7 +417,6 @@ def mix(captions_path, narration_path, out):
         for line in f:
             caption, wav, _ = line.rstrip("\n").split("\t")
             clips[caption] = wav
-    # captions.tsv: `<start><TAB><text>`, ending with the recording's length and no text.
     starts = []
     with open(captions_path) as f:
         for line in f:
@@ -441,17 +425,15 @@ def mix(captions_path, narration_path, out):
     end = starts[-1][0]
     rate = RATE
     track = np.zeros(int(end * rate) + 1, dtype=np.float32)
-    free_from = 0  # where the line before ends, plus a breath
+    free_from = 0
     for i, (t, text) in enumerate(starts[:-1]):
         if text not in clips:
             continue
         samples, r = sf.read(clips[text], dtype="float32")
         assert r == rate, f"{clips[text]} is {r} Hz"
-        # Never over the line before: if it ran long, this one waits for it.
         at = max(int(t * rate), free_from)
         room = int(starts[i + 1][0] * rate) - at
         if len(samples) > room > 0:
-            # First start a little early, up to 2 s, into quiet the line before left.
             lead = min(len(samples) - room, int(2.0 * rate), max(0, at - free_from))
             at -= lead
             room += lead

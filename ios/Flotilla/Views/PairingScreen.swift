@@ -37,8 +37,6 @@ struct PairingScreen: View {
                         .padding(.top, 14)
                         .padding(.bottom, 6)
                         .accessibilityAddTraits(.isHeader)
-                    // Where the code comes from (the command on one line), and the docs' pairing
-                    // section in the in-app Safari view.
                     Text("Get a code from `flotilla\u{00A0}pair` on your server, or from Settings → Clients on your Mac. [How to pair](https://useflotilla.com/docs/main/iphone.html#pair)")
                         .font(.footnote)
                         .foregroundStyle(Palette.dim)
@@ -65,7 +63,6 @@ struct PairingScreen: View {
                     .padding(.bottom, 14)
                     VStack(spacing: 10) {
                         box("Server") {
-                            // Verbatim: as a key, an address reads as a link, in the link's blue.
                             TextField(text: $server, prompt: Text(verbatim: "https://box.tail1234.ts.net")) { Text("Server") }
                                 .font(Typeface.mono(.subheadline))
                                 .keyboardType(.URL)
@@ -87,7 +84,6 @@ struct PairingScreen: View {
                                 .onSubmit { field = .name }
                                 .accessibilityIdentifier("pairCode")
                         }
-                        // iOS tells apps only "iPhone": the server lists this phone by this.
                         box("Client name") {
                             TextField("iPhone", text: $name)
                                 .font(.subheadline)
@@ -127,7 +123,6 @@ struct PairingScreen: View {
                 .padding(.horizontal, 22)
             }
             .scrollDismissesKeyboard(.interactively)
-            // Typing: Connect stays in sight above the keyboard, under the fields.
             .onChange(of: field) { _, now in
                 guard now != nil, !textSize.isAccessibilitySize else { return }
                 Task {
@@ -196,7 +191,6 @@ struct PairingScreen: View {
         problem = nil
         scanned = true
         field = nil
-        // A light tap that the camera found it; pairing itself gets the success.
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
@@ -250,7 +244,6 @@ private nonisolated struct Corners: Shape {
     func path(in r: CGRect) -> Path {
         let l: CGFloat = 34, c: CGFloat = 10
         var p = Path()
-        // Top left, top right, bottom right, bottom left: each a short arm, a curve, an arm.
         p.move(to: CGPoint(x: r.minX, y: r.minY + l))
         p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
         p.addQuadCurve(to: CGPoint(x: r.minX + c, y: r.minY), control: CGPoint(x: r.minX, y: r.minY))

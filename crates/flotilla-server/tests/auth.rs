@@ -145,7 +145,6 @@ fn a_code_pairs_once_and_one_that_doesnt_says_why() {
     assert!(!format!("{p:?}").contains(&p.token.0));
     let again = flotilla_client::pair(&s.url, &code, "Another", "macos").unwrap_err();
     assert!(again.contains("already used"), "{again}");
-    // Expired: made ten minutes ago, for five.
     let old = s
         .store()
         .mint_code(CODE_TTL, "cli", flotilla_core::util::now_ms() - 600_000)
@@ -167,13 +166,11 @@ fn a_code_pairs_once_and_one_that_doesnt_says_why() {
     assert!(e.contains("isn't right"), "{e}");
     let e = flotilla_client::pair(&s.url, "not a code", "x", "macos").unwrap_err();
     assert!(e.contains("isn't right"), "{e}");
-    // Only the first paired.
     let clients = s.store().clients(flotilla_core::util::now_ms()).unwrap();
     assert_eq!(
         clients.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
         ["My MacBook"]
     );
-    // Its token connects.
     let (_c, rx) = s.client(s.tcp(), Some(p.token));
     assert_eq!(connection(&rx, 10), Some(Connection::Online));
 }
@@ -207,7 +204,6 @@ fn wrong_codes_from_one_address_dont_lock_out_another() {
             "{status} {body}"
         );
     }
-    // Now even the right code from there isn't looked at, and so isn't spent.
     let (status, body) = pair_from(&s, "203.0.113.9", &right);
     assert!(
         status.contains("429") && body.contains("Too many"),
@@ -220,7 +216,6 @@ fn wrong_codes_from_one_address_dont_lock_out_another() {
             .unwrap()
             .is_empty()
     );
-    // From anywhere else it pairs.
     let (status, body) = pair_from(&s, "198.51.100.1", &right);
     assert!(status.contains("200"), "{status} {body}");
     assert_eq!(
@@ -271,7 +266,6 @@ fn a_wrong_or_revoked_token_is_refused_for_good() {
         assert!(
             matches!(connection(&rx, 10), Some(Connection::Refused { reason }) if reason.contains("isn't paired"))
         );
-        // And it stops trying.
         assert_eq!(connection(&rx, 2), None);
     }
 }
@@ -285,19 +279,16 @@ fn revoking_a_client_closes_its_socket_at_once() {
     let (_cb, rx_b) = s.client(s.tcp(), Some(token_b.clone()));
     assert_eq!(connection(&rx_a, 10), Some(Connection::Online));
     assert_eq!(connection(&rx_b, 10), Some(Connection::Online));
-    // As `flotilla clients revoke` does it: straight into the database. The server notices.
     let at = std::time::Instant::now();
     assert!(s.store().revoke_client(&a).unwrap());
     assert!(
         matches!(connection(&rx_a, 3), Some(Connection::Refused { reason }) if reason == REVOKED)
     );
     assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
-    // Its reconnect is refused, and that's the end of it.
     assert!(
         matches!(connection(&rx_a, 10), Some(Connection::Refused { reason }) if reason.contains("isn't paired"))
     );
     assert_eq!(connection(&rx_a, 2), None);
-    // From another client (this machine's, over the socket): closed before the answer.
     let (local, rx_l) = s.client(Target::Unix(s.socket.clone()), None);
     assert_eq!(connection(&rx_l, 10), Some(Connection::Online));
     local.send(ClientMsg::Req {
@@ -315,7 +306,6 @@ fn revoking_a_client_closes_its_socket_at_once() {
         }
     });
     assert_eq!(answered, Some(Ok(flotilla_proto::Reply::Done)));
-    // Neither token works any more.
     for t in [token_a, token_b] {
         assert!(
             flotilla_client::upload(&s.tcp(), Some(&t), b"x")
@@ -392,7 +382,6 @@ fn this_machines_user_needs_no_token_on_the_socket() {
     let s = start("socket");
     let (_c, rx) = s.client(Target::Unix(s.socket.clone()), None);
     assert_eq!(connection(&rx, 10), Some(Connection::Online));
-    // Pairing over the socket works too (it's a code, either way).
     flotilla_client::pair(
         &format!("unix:{}", s.socket.display()),
         &s.code(),
@@ -456,7 +445,6 @@ fn after_an_unknown_request_the_connection_goes_on() {
         ws.send(send(serde_json::to_string(&hello).unwrap()))
             .await
             .unwrap();
-        // The welcome and what comes with it, up to `synced`.
         loop {
             match tokio::time::timeout(Duration::from_secs(10), ws.next())
                 .await
@@ -592,8 +580,6 @@ fn an_assistant_is_held_to_its_scope_by_the_server() {
         matches!(answers.get(&50), Some(Ok(flotilla_proto::Reply::Hits(_)))),
         "{answers:?}"
     );
-    // Its two views can come late on a busy machine: wait for them, then a moment more for any
-    // view it shouldn't get (a leak shows as an extra view, never as a late one).
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !(views.contains("catalog") && views.contains("sidebar"))
         && std::time::Instant::now() < deadline
@@ -612,7 +598,6 @@ fn an_assistant_is_held_to_its_scope_by_the_server() {
         std::collections::BTreeSet::from(["catalog", "sidebar"])
     );
     assert!(s.store().client_paired(&phone).unwrap());
-    // No uploads; reading history goes on as for any client.
     let e = flotilla_client::upload(&s.tcp(), Some(&p.token), b"a file").unwrap_err();
     assert!(e.contains("Assistants can't send files"), "{e}");
     let e = flotilla_client::history(&s.tcp(), Some(&p.token), "no-such-thread", 50).unwrap_err();
@@ -620,7 +605,6 @@ fn an_assistant_is_held_to_its_scope_by_the_server() {
         !e.contains("Assistants") && !e.contains("isn't paired"),
         "{e}"
     );
-    // A raw socket's own hello holding the settings: not sent either.
     let first = s.rt.block_on(async {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let mut req = format!("{}/v1/ws", s.url.replace("http://", "ws://"))

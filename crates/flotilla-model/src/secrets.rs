@@ -150,7 +150,6 @@ pub mod keychain {
         let out = Command::new("/usr/bin/security")
             .args(["delete-generic-password", "-s", service, "-a", account])
             .output()?;
-        // 44: there was no such item, which is what's wanted.
         if out.status.success() || out.status.code() == Some(44) {
             return Ok(());
         }

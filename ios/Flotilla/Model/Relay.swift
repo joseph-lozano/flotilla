@@ -95,7 +95,6 @@ enum RelayLink {
             if var c = state.current {
                 if c.token == token, c.env == env, refreshed.contains(c.handle) { return Outcome(registration: c, settled: true) }
                 let answer = await client.refresh(c, token: token, env: env)
-                // Left meanwhile: the leave stands.
                 guard epoch == began else { return Outcome(registration: nil, settled: false) }
                 switch answer {
                 case .done:
@@ -114,7 +113,6 @@ enum RelayLink {
                     state.current = nil
                     changed = true
                 case .failed(let why):
-                    // The relay may be down: the server keeps what it has until it's back.
                     log.error("the push relay didn't refresh this phone: \(why, privacy: .public)")
                     if changed { RelayKeychain.save(state, group: group) }
                     return Outcome(registration: c, settled: false)
@@ -122,7 +120,6 @@ enum RelayLink {
             }
             let got = await client.register(token: token, topic: topic, env: env)
             guard epoch == began else {
-                // Left while it registered: the new handle goes too.
                 if case .success(let g) = got { add(RelayLeftover(relay: url, handle: g.handle, secret: g.secret)) }
                 return Outcome(registration: nil, settled: false)
             }
@@ -134,7 +131,6 @@ enum RelayLink {
             let made = RelayRegistration(relay: url, server: server, handle: g.handle, secret: g.secret, key: PushSeal.newKey(), token: token, env: env)
             state.current = made
             guard RelayKeychain.save(state, group: group) else {
-                // Nowhere the extension could find the key: the relay forgets the handle at once.
                 log.error("the Keychain wouldn't keep the push relay's key")
                 _ = await client.unregister(handle: made.handle, secret: made.secret)
                 return Outcome(registration: nil, settled: false)

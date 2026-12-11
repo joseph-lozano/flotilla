@@ -250,7 +250,6 @@ mod tests {
     #[test]
     fn the_timings_it_takes() {
         let ny = "America/New_York";
-        // Wednesday 4 November 2026, 12:00.
         let now = sched::local_ms(ny, 2026, 11, 4, 12 * 60).unwrap();
         let w = |args: &[&str]| when(&add(args), ny, now).unwrap();
         assert_eq!(
@@ -259,7 +258,6 @@ mod tests {
                 at_ms: now + 6 * 3_600_000 + 30 * 60_000
             }
         );
-        // Passed today: tomorrow.
         assert_eq!(
             w(&["add", "--thread", "t", "--at", "09:00", "p"]),
             When::Once {
@@ -308,7 +306,6 @@ mod tests {
             .is_err()
         );
         assert!(when(&add(&["add", "--thread", "t", "p"]), ny, now).is_err());
-        // One timing at a time; a thread or a new thread, not both.
         assert!(
             T::try_parse_from([
                 "schedule",
@@ -339,11 +336,9 @@ mod tests {
             ])
             .is_err()
         );
-        // No more every N hours.
         assert!(
             T::try_parse_from(["schedule", "add", "--thread", "t", "--every", "3", "p"]).is_err()
         );
-        // Checked as the server checks: more often than daily is refused, to a thread too.
         let new = add(&[
             "add",
             "--provider",

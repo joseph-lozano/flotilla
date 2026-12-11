@@ -1682,7 +1682,7 @@
       ]
     },
     "HookRun": {
-      "description": "The last run of a hook (`.agents/resume`, `.agents/archive`) in a thread's VM.",
+      "description": "The last run of a hook (`.agents/resume`, `.agents/archive`) in a thread's VM, or of a\nthread's setup that went on after its first prompt.",
       "properties": {
         "err_at": {
           "default": 0,
@@ -1694,6 +1694,13 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "finished_at": {
+          "description": "When it ended, once it has (a thread's setup).",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1719,8 +1726,15 @@
           "type": "string"
         },
         "state": {
-          "description": "`running` (while Flotilla waits for it), `done` (exited 0), `failed` (`exit_code`\nsays how) or `timed_out` (stopped when its time was up).",
+          "description": "`running` (while Flotilla waits for it, or follows it), `done` (exited 0), `failed`\n(`exit_code` says how) or `timed_out` (stopped when its time was up).",
           "type": "string"
+        },
+        "step": {
+          "description": "A thread's setup: the script it's at (`npm ci`, `.agents/setup`).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6466,6 +6480,18 @@
             }
           ],
           "description": "Its services (`.agents/services.yml`) as last seen."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HookRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its setup, once its first prompt went without waiting for the rest of it: still\nrunning, or how it ended."
         },
         "setup_failure": {
           "anyOf": [

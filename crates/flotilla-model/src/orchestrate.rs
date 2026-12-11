@@ -248,7 +248,6 @@ mod tests {
                 Some((ID.to_string(), "Write tests.\nReport.".to_string())),
                 "{op}"
             );
-            // Not one that's still running, failed, or isn't a hand-off.
             let mut pending = m.clone();
             pending.pending = true;
             let mut failed = m.clone();

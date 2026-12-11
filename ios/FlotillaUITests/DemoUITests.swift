@@ -25,7 +25,6 @@ final class DemoUITests: FlotillaUITestCase {
         app.buttons["pairConnect"].tap()
         waitForThreads(Self.withPR)
         allowNotifications(timeout: 10)
-        // Time to register with the relay and give the server what it got.
         sleep(5)
         shot("d02-threads")
     }
@@ -51,7 +50,6 @@ final class DemoUITests: FlotillaUITestCase {
         XCTAssertTrue(showing("this reply is scripted").waitForExistence(timeout: 30), "the reply")
         sleep(2)
         shot("d05-reply")
-        // Another, then Home: its notification comes from the server through the relay.
         app.navigationBars.buttons.firstMatch.tap()
         waitForList()
         app.buttons["newThread"].tap()
@@ -85,7 +83,6 @@ final class DemoUITests: FlotillaUITestCase {
         composer.typeText("Also cap the jitter at a second")
         app.buttons["send"].tap()
         XCTAssertTrue(showing("scripted too").waitForExistence(timeout: 30), "the follow-up's reply")
-        // Opened again, with the keyboard down: the reply in sight.
         app.navigationBars.buttons.firstMatch.tap()
         waitForList()
         row.tap()
@@ -125,7 +122,6 @@ final class DemoUITests: FlotillaUITestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertTrue(app.textFields["pairServer"].waitForExistence(timeout: 10), "back at pairing")
-        // Time to tell the relay.
         sleep(3)
     }
 }

@@ -55,7 +55,6 @@ impl Status {
             .as_str()
             .filter(|i| !i.is_empty())
             .map(str::to_string);
-        // Its capabilities: CapMap's keys, or Capabilities (older Tailscale).
         let mapped: Vec<&str> = me["CapMap"]
             .as_object()
             .map(|m| m.keys().map(String::as_str).collect())
@@ -454,7 +453,6 @@ mod tests {
                 funnel: None
             }
         );
-        // Funnel allowed, on the ports its policy says (CapMap, or Capabilities on older Tailscale).
         let funnel = r#"{"BackendState":"Running","CertDomains":["b.t.ts.net"],"Self":{"DNSName":"b.t.ts.net.","CapMap":{"https":null,"funnel":null,"https://tailscale.com/cap/funnel-ports?ports=443,8443,10000":null}}}"#;
         assert_eq!(
             Status::read(funnel).unwrap().funnel,
@@ -497,19 +495,15 @@ mod tests {
             port_use(&web(r#""/":{"Proxy":"http://127.0.0.1:9000"}"#), 7777).unwrap(),
             Use::Taken(_)
         ));
-        // Files, not a forward.
         assert_eq!(
             port_use(&web(r#""/":{"Path":"/srv/www"}"#), 7777).unwrap(),
             Use::Taken("/ → /srv/www".into())
         );
-        // Ours at /, and someone's at another path.
         assert!(matches!(port_use(&web(r#""/":{"Proxy":"http://127.0.0.1:7777"},"/api":{"Proxy":"http://127.0.0.1:8080"}"#), 7777).unwrap(), Use::Taken(_)));
         assert!(matches!(
             port_use(r#"{"TCP":{"443":{"TCPForward":"127.0.0.1:22"}}}"#, 7777).unwrap(),
             Use::Taken(_)
         ));
-        // Forwards on other ports (a machine may keep its own on 4000, 4026 and 8443) aren't 443's: beside
-        // a free 443 they leave it free, and beside someone else's they're not named with it.
         let others = r#""laptop.t.ts.net:4000":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4000"}}},"laptop.t.ts.net:4026":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4026"}}},"laptop.t.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}"#;
         assert_eq!(
             port_use(&format!(r#"{{"Web":{{{others}}}}}"#), 4000).unwrap(),
@@ -557,7 +551,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let others = r#""box.t.ts.net:4000":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4000"}}},"box.t.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}"#;
         let p = fake(&dir, &format!(r#"{{"Web":{{{others}}}}}"#));
-        // SAFETY: tests in this module run one at a time on this variable, and nothing else reads it.
         unsafe { std::env::set_var("FLOTILLA_TAILSCALE", &p) };
         let asked = || std::fs::read_to_string(dir.join("asked")).unwrap_or_default();
 
@@ -567,7 +560,6 @@ mod tests {
             "{}",
             asked()
         );
-        // Ours now: stopping removes it, and only it.
         std::fs::write(dir.join("serve.json"), format!(r#"{{"Web":{{{others},"box.t.ts.net:443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:7777"}}}}}}}}}}"#)).unwrap();
         off(7777).unwrap();
         assert!(
@@ -576,7 +568,6 @@ mod tests {
             asked()
         );
 
-        // Someone else's 443: not replaced, not removed.
         std::fs::remove_file(dir.join("asked")).unwrap();
         std::fs::write(dir.join("serve.json"), format!(r#"{{"Web":{{{others},"box.t.ts.net:443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:9000"}}}}}}}}}}"#)).unwrap();
         let e = serve(7777).unwrap_err();
@@ -609,10 +600,8 @@ mod tests {
                 taken: vec![]
             }
         );
-        // The main API's private 443 is no Funnel port's business.
         let private = format!(r#"{{"Web":{{{}}}}}"#, web(443, "http://127.0.0.1:7777"));
         assert_eq!(funnel_use(&private, 8787).unwrap().free, vec![8443, 10000]);
-        // Ours on 8443, through Funnel; on the tailnet only.
         let ours = format!(
             r#"{{"Web":{{{},{}}},"AllowFunnel":{{"box.t.ts.net:8443":true}}}}"#,
             web(443, "http://127.0.0.1:7777"),
@@ -624,14 +613,12 @@ mod tests {
             funnel_use(&tailnet, 8787).unwrap().ours,
             Some((8443, false))
         );
-        // 8443 someone else's: 10000.
         let theirs = format!(r#"{{"Web":{{{}}}}}"#, web(8443, "http://127.0.0.1:3773"));
         let f = funnel_use(&theirs, 8787).unwrap();
         assert_eq!(
             (f.port(&[443, 8443, 10000]), f.taken.len()),
             (Some(10000), 1)
         );
-        // Both someone else's: none, and why.
         let both = format!(
             r#"{{"Web":{{{},{}}}}}"#,
             web(8443, "http://127.0.0.1:3773"),
@@ -643,7 +630,6 @@ mod tests {
             f.why_none("box.t.ts.net", &[443, 8443, 10000]),
             "Tailscale already serves https://box.t.ts.net:8443 (/ → http://127.0.0.1:3773) and https://box.t.ts.net:10000 (/ → http://127.0.0.1:9000), so Flotilla leaves them alone"
         );
-        // A tailnet that allows only 443.
         assert_eq!(
             Funnel {
                 free: vec![8443, 10000],
@@ -669,7 +655,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let private = r#""box.t.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7777"}}}"#;
         let p = fake(&dir, &format!(r#"{{"Web":{{{private}}}}}"#));
-        // SAFETY: STAND_IN keeps this test alone on the variable, and nothing else reads it.
         unsafe { std::env::set_var("FLOTILLA_TAILSCALE", &p) };
         let asked = || std::fs::read_to_string(dir.join("asked")).unwrap_or_default();
 
@@ -681,7 +666,6 @@ mod tests {
             "{}",
             asked()
         );
-        // Published: asked again, it's left as it is; stopped, only 8443 goes.
         std::fs::write(dir.join("serve.json"), format!(r#"{{"Web":{{{private},"box.t.ts.net:8443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:8787"}}}}}}}},"AllowFunnel":{{"box.t.ts.net:8443":true}}}}"#)).unwrap();
         std::fs::remove_file(dir.join("asked")).unwrap();
         assert_eq!(funnel(8787).unwrap(), "https://box.t.ts.net:8443");
@@ -695,7 +679,6 @@ mod tests {
             ["funnel --https=8443 off"]
         );
 
-        // 8443 someone else's: 10000, and 8443 left alone.
         std::fs::remove_file(dir.join("asked")).unwrap();
         std::fs::write(dir.join("serve.json"), format!(r#"{{"Web":{{{private},"box.t.ts.net:8443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:3773"}}}}}}}}}}"#)).unwrap();
         assert_eq!(funnel(8787).unwrap(), "https://box.t.ts.net:10000");
@@ -708,7 +691,6 @@ mod tests {
             asked()
         );
 
-        // A tailnet that doesn't allow Funnel here: what to change, and nothing run.
         std::fs::remove_file(dir.join("asked")).unwrap();
         std::fs::write(dir.join("serve.json"), "{}").unwrap();
         std::fs::write(dir.join("status.json"), r#"{"BackendState":"Running","CertDomains":["box.t.ts.net"],"Self":{"DNSName":"box.t.ts.net.","ID":"nBox1","CapMap":{"https":null}}}"#).unwrap();

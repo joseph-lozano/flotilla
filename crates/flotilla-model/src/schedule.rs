@@ -88,7 +88,6 @@ pub fn check(spec: &ScheduleSpec, now_ms: i64, was: Option<&ScheduleSpec>) -> Re
     }
     match &spec.when {
         When::Once { at_ms } => {
-            // A minute's grace for a clock a little behind the server's.
             if *at_ms <= now_ms - MINUTE {
                 return Err("That time has passed.".into());
             }
@@ -421,7 +420,6 @@ impl Cron {
         let hours = field(hour, 0, 23, &[], "hour")?;
         let days = field(dom, 1, 31, &[], "day of the month")?;
         let months = field(month, 1, 12, &MONTHS, "month")?;
-        // 7 is Sunday too.
         let weekdays = field(dow, 0, 7, &WEEKDAYS, "day of the week")?;
         let weekdays = if weekdays.has(7) {
             Bits(weekdays.0 | 1)
@@ -492,11 +490,9 @@ impl Cron {
         let start = Timestamp::from_millisecond(after_ms)
             .map_err(|e| e.to_string())?
             .to_zoned(tz.clone());
-        // From the day before: a time shifted past a gap at midnight lands on the next day.
         let mut date = start.date().yesterday().map_err(|e| e.to_string())?;
         for _ in 0..SEARCH_DAYS {
             if let Some(found) = self.earliest_on(tz, date, after_ms)? {
-                // The next day's may still come first (a skipped time late in this one).
                 let next = date.tomorrow().map_err(|e| e.to_string())?;
                 let then = self.earliest_on(tz, next, after_ms)?;
                 return Ok(Some(then.map_or(found, |t| t.min(found))));
@@ -532,7 +528,6 @@ fn field(text: &str, lo: u32, hi: u32, names: &[&str], what: &str) -> Result<Bit
             "*" | "?" => (lo, hi),
             r => match r.split_once('-') {
                 Some((a, b)) => (value(a)?, value(b)?),
-                // `a/5`: from a to the end.
                 None if part.contains('/') => (value(r)?, hi),
                 None => {
                     let n = value(r)?;
@@ -615,18 +610,15 @@ mod tests {
     #[test]
     fn daily_weekday_and_weekly_times_come_round_in_their_zone() {
         let ny = "America/New_York";
-        // Monday 3 November 2025, 08:00 in New York.
         let mon8 = at(ny, 2025, 11, 3, 8, 0);
         assert_eq!(
             next(&When::Daily { at: 9 * 60 }, ny, mon8),
             "2025-11-03 09:00 -05:00"
         );
-        // At 09:00 exactly, the next is tomorrow's.
         assert_eq!(
             next(&When::Daily { at: 9 * 60 }, ny, at(ny, 2025, 11, 3, 9, 0)),
             "2025-11-04 09:00 -05:00"
         );
-        // Friday evening: Monday.
         assert_eq!(
             next(
                 &When::Weekdays { at: 9 * 60 + 30 },
@@ -635,7 +627,6 @@ mod tests {
             ),
             "2025-11-10 09:30 -05:00"
         );
-        // Mondays, Wednesdays and Sundays at 20:00, from Monday 21:00: Wednesday.
         let weekly = When::Weekly {
             days: vec![1, 3, 7],
             at: 20 * 60,
@@ -648,19 +639,16 @@ mod tests {
             next(&weekly, ny, at(ny, 2025, 11, 6, 0, 0)),
             "2025-11-09 20:00 -05:00"
         );
-        // The same moment is a different day and time in Tokyo.
         assert_eq!(
             next(&When::Daily { at: 9 * 60 }, "Asia/Tokyo", mon8),
             "2025-11-04 09:00 +09:00"
         );
-        // A zone that doesn't exist.
         assert!(next_after(&When::Daily { at: 0 }, "Mars/Olympus", mon8).is_err());
     }
 
     #[test]
     fn a_time_the_clocks_skip_runs_after_the_jump_and_one_they_repeat_runs_once() {
         let ny = "America/New_York";
-        // Spring forward: Sunday 8 March 2026, 02:00 → 03:00. 02:30 doesn't happen that day.
         let sat = at(ny, 2026, 3, 7, 12, 0);
         let half_two = When::Daily { at: 2 * 60 + 30 };
         assert_eq!(next(&half_two, ny, sat), "2026-03-08 03:30 -04:00");
@@ -668,7 +656,6 @@ mod tests {
             next(&half_two, ny, at(ny, 2026, 3, 8, 4, 0)),
             "2026-03-09 02:30 -04:00"
         );
-        // 09:00 stays 09:00 on either side of the change.
         assert_eq!(
             next(&When::Daily { at: 9 * 60 }, ny, sat),
             "2026-03-08 09:00 -04:00"
@@ -677,15 +664,12 @@ mod tests {
             next(&When::Daily { at: 9 * 60 }, ny, at(ny, 2026, 3, 6, 12, 0)),
             "2026-03-07 09:00 -05:00"
         );
-        // Fall back: Sunday 1 November 2026, 02:00 → 01:00. 01:30 happens twice; it runs once,
-        // the first time (EDT), and next on Monday.
         let one_thirty = When::Daily { at: 90 };
         let first = next_after(&one_thirty, ny, at(ny, 2026, 10, 31, 12, 0))
             .unwrap()
             .unwrap();
         assert_eq!(show(first, ny), "2026-11-01 01:30 -04:00");
         assert_eq!(next(&one_thirty, ny, first), "2026-11-02 01:30 -05:00");
-        // Every 15 minutes in the 1 o'clock hour: the hour runs once, not twice.
         let quarter = cron("*/15 1 * * *");
         let mut t = at(ny, 2026, 11, 1, 0, 59);
         let mut seen = vec![];
@@ -703,7 +687,6 @@ mod tests {
                 "2026-11-02 01:00 -05:00"
             ]
         );
-        // London's change (last Sunday of March, 01:00 → 02:00) skips 01:00 to 01:59.
         assert_eq!(
             next(
                 &When::Daily { at: 60 + 15 },
@@ -716,8 +699,6 @@ mod tests {
 
     #[test]
     fn a_skipped_time_late_in_the_day_still_comes_in_order() {
-        // Clocks that skipped from midnight to 01:00 (Santiago, 2024-09-08): a 00:30 that
-        // day runs at 01:30, after that day's 01:00.
         let zone_name = "America/Santiago";
         let both = cron("30 0 * * *");
         let one = cron("0 1 * * *");
@@ -734,15 +715,12 @@ mod tests {
             every: 3,
             from_ms: from,
         };
-        // Before the first: the first.
         assert_eq!(next_after(&every, ny, from - 1).unwrap(), Some(from));
-        // Across the spring-forward night, 3 real hours each: 01:00, then 05:00 (EDT).
         assert_eq!(next(&every, ny, from), "2026-03-08 01:00 -05:00");
         assert_eq!(
             next(&every, ny, at(ny, 2026, 3, 8, 1, 0)),
             "2026-03-08 05:00 -04:00"
         );
-        // Late (the server was off): the next slot on its rhythm, not three hours from now.
         assert_eq!(
             next_after(&every, ny, from + 7 * HOUR + 1).unwrap(),
             Some(from + 9 * HOUR)
@@ -760,7 +738,6 @@ mod tests {
     #[test]
     fn cron_reads_ranges_lists_steps_names_and_either_day() {
         let utc = "UTC";
-        // 2026-11-02 is a Monday.
         let mon = at(utc, 2026, 11, 2, 0, 0);
         assert_eq!(
             next(&cron("*/20 9-10 * * MON-FRI"), utc, mon),
@@ -782,12 +759,10 @@ mod tests {
             next(&cron("0 12 * jan,jul *"), utc, mon),
             "2027-01-01 12:00 +00:00"
         );
-        // `a/5`: from a to the end.
         assert_eq!(
             next(&cron("50/5 * * * *"), utc, at(utc, 2026, 11, 2, 0, 56)),
             "2026-11-02 01:50 +00:00"
         );
-        // Sunday is 0 and 7.
         assert_eq!(
             next(&cron("0 8 * * 7"), utc, mon),
             "2026-11-08 08:00 +00:00"
@@ -796,7 +771,6 @@ mod tests {
             next(&cron("0 8 * * sun"), utc, mon),
             "2026-11-08 08:00 +00:00"
         );
-        // Both day fields: either (the 15th, or any Friday).
         assert_eq!(
             next(&cron("0 9 15 * 5"), utc, mon),
             "2026-11-06 09:00 +00:00"
@@ -805,23 +779,17 @@ mod tests {
             next(&cron("0 9 15 * 5"), utc, at(utc, 2026, 11, 13, 10, 0)),
             "2026-11-15 09:00 +00:00"
         );
-        // One day field: only it.
         assert_eq!(
             next(&cron("0 9 15 * *"), utc, mon),
             "2026-11-15 09:00 +00:00"
         );
-        // 29 February: the next leap year.
         assert_eq!(
             next(&cron("0 0 29 2 *"), utc, mon),
             "2028-02-29 00:00 +00:00"
         );
-        // Never: 31 February.
         assert_eq!(next_after(&cron("0 0 31 2 *"), utc, mon).unwrap(), None);
-        // Macros.
         assert_eq!(next(&cron("@weekly"), utc, mon), "2026-11-08 00:00 +00:00");
         assert_eq!(next(&cron("@hourly"), utc, mon), "2026-11-02 01:00 +00:00");
-        // What doesn't read.
-        // A step past the field's end: only its first value.
         assert_eq!(
             next(&cron("1/4294967295 * * * *"), utc, mon),
             "2026-11-02 00:01 +00:00"
@@ -846,7 +814,6 @@ mod tests {
     #[test]
     fn late_runs_follow_t3() {
         let due = 1_800_000_000_000;
-        // Fixed times: up to 10 minutes late still go; later, skipped.
         for when in [
             When::Daily { at: 0 },
             When::Weekdays { at: 0 },
@@ -859,7 +826,6 @@ mod tests {
             assert!(still_due(&when, due, due + LATE_MS));
             assert!(!still_due(&when, due, due + LATE_MS + 1));
         }
-        // A one-off and every N hours go however late (once).
         assert!(still_due(
             &When::Once { at_ms: due },
             due,
@@ -939,8 +905,6 @@ mod tests {
         );
         assert!(check(&spec(cron("0 0 31 2 *"), fresh()), now, None).is_err());
         assert!(check(&spec(cron("nonsense"), fresh()), now, None).is_err());
-        // A one-off past its time (waiting on its thread) may have its prompt changed, not be
-        // set to a time that's passed.
         let late = spec(When::Once { at_ms: now - HOUR }, thread());
         assert!(
             check(
@@ -991,8 +955,6 @@ mod tests {
             ] {
                 assert_eq!(ok(when.clone()), Ok(()), "{when:?}");
             }
-            // Every few hours, twice a day, two times an hour apart on one day, hourly, every
-            // 30 minutes, every 3 hours.
             for when in [
                 cron("0 */4 * * 1-5"),
                 cron("0 9,21 * * *"),
@@ -1012,7 +974,6 @@ mod tests {
                 assert_eq!(refused(when.clone()), TOO_OFTEN, "{when:?}");
             }
         }
-        // Kept as it was (a prompt edit), it's still too often.
         let every3 = spec(
             When::Hours {
                 every: 3,
@@ -1033,7 +994,6 @@ mod tests {
             TOO_OFTEN
         );
         assert_eq!(often_enough(&cron("0 */4 * * 1-5")).unwrap_err(), TOO_OFTEN);
-        // A cron that doesn't read says why, not that it's too often.
         assert!(
             often_enough(&cron("* 24 * * *"))
                 .unwrap_err()
@@ -1047,7 +1007,6 @@ mod tests {
     #[test]
     fn the_day_apart_is_on_the_clock_across_a_change_of_the_clocks() {
         let ny = "America/New_York";
-        // The day before spring forward (8 March 2026), and before fall back (1 November).
         for now in [at(ny, 2026, 3, 7, 12, 0), at(ny, 2026, 10, 31, 12, 0)] {
             for at_min in [9 * 60, 2 * 60 + 30, 90] {
                 let s = ScheduleSpec {
@@ -1057,15 +1016,12 @@ mod tests {
                 assert_eq!(check(&s, now, None), Ok(()), "{at_min}");
             }
         }
-        // 02:30 on the day they skip it runs at 03:30, then 02:30 the next day: 23 hours on.
         let half_two = When::Daily { at: 2 * 60 + 30 };
         let first = next_after(&half_two, ny, at(ny, 2026, 3, 7, 12, 0))
             .unwrap()
             .unwrap();
         let second = next_after(&half_two, ny, first).unwrap().unwrap();
         assert_eq!(second - first, 23 * HOUR);
-        // Lord Howe's clocks go forward half an hour (02:00 → 02:30) on 4 October 2026, and
-        // Santiago's skip from midnight to 01:00: daily times there are fine.
         let lord_howe = |when| ScheduleSpec {
             zone: "Australia/Lord_Howe".into(),
             ..spec(when, fresh())
@@ -1093,7 +1049,6 @@ mod tests {
     fn rows_say_when_and_how_it_went() {
         use flotilla_proto::{Run, RunOutcome, Schedule};
         let ny = "America/New_York";
-        // Wednesday 4 November 2026, 12:00 in New York.
         let now = at(ny, 2026, 11, 4, 12, 0);
         assert_eq!(
             when_words(at(ny, 2026, 11, 4, 18, 30), now, ny),
@@ -1141,7 +1096,6 @@ mod tests {
             last_words(&s, now, ny).as_deref(),
             Some("Last sent today 09:00")
         );
-        // Set in another zone: it says which, and the next time is in this one's.
         assert_eq!(
             summary(&s, now, "Europe/London"),
             "Daily at 09:00 (America/New_York) · next tomorrow 14:00"
@@ -1187,7 +1141,6 @@ mod tests {
             .as_deref(),
             Some("Didn't run today 09:00: the thread is archived.")
         );
-        // A one-off: its time, then that it went.
         let once = Schedule {
             when: When::Once {
                 at_ms: at(ny, 2026, 11, 5, 9, 0),
@@ -1221,7 +1174,6 @@ mod tests {
     #[test]
     fn quick_times_are_an_hour_on_tomorrow_and_monday() {
         let ny = "America/New_York";
-        // Wednesday 4 November 2026, 12:00:30.
         let now = at(ny, 2026, 11, 4, 12, 0) + 30_000;
         let picks: Vec<(String, String)> = quick_times(now, ny)
             .into_iter()
@@ -1244,7 +1196,6 @@ mod tests {
                 ),
             ]
         );
-        // On a Sunday, tomorrow is Monday: offered once.
         assert_eq!(quick_times(at(ny, 2026, 11, 8, 12, 0), ny).len(), 2);
         assert_eq!(
             local_parts(at(ny, 2026, 11, 4, 18, 5), ny),

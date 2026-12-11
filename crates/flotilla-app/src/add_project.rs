@@ -164,9 +164,6 @@ impl AddProjectView {
 
     /// Last time's list, shown while a fresh one loads.
     pub fn set_cached(&mut self, repos: Vec<RepoInfo>, cx: &mut Context<Self>) {
-        // No list last time: the server says so with an empty one. Taken as a list, a first
-        // fetch that failed would read as a failed refresh of it ("No repos on this GitHub
-        // account", "Couldn't refresh") with no Try again.
         if repos.is_empty() {
             return;
         }
@@ -190,11 +187,8 @@ impl AddProjectView {
         }
         let showing = matches!(self.repos, Some(Ok(_)));
         match repos {
-            // A first load shows pages as they come; a cached list waits for the whole one.
             Ok(_) if !done && self.cached => return,
             Ok(list) => {
-                // The pick survives a fresh list: the same repo's new record (its pushed time
-                // has moved on), or gone once a whole list doesn't have it.
                 match rebind(self.selected.as_ref(), &list, done) {
                     Some(Some(r)) => self.selected = Some(r),
                     Some(None) if !self.adding => {
@@ -248,7 +242,6 @@ impl AddProjectView {
                     .map(|s| self.row(&s.command, s.fresh_only, window, cx))
                     .collect();
             }
-            // Not worth blocking on: the user can type scripts.
             Err(e) => {
                 self.suggested = Suggested::Failed;
                 self.error = Some(format!("Couldn't read the repo to suggest scripts: {e}"));
@@ -330,7 +323,6 @@ impl AddProjectView {
             repo("retry-lab"),
             repo("webhooks"),
         ];
-        // As if gh were signed in, which it isn't offline.
         self.gh = GhStatus::SignedIn {
             login: "octocat".into(),
             version: "2.60.0".into(),
@@ -410,14 +402,12 @@ impl Render for AddProjectView {
         let now = chrono::Utc::now().timestamp_millis();
 
         let query = !self.search.read(cx).value().trim().is_empty();
-        // Nothing yet, or an empty list that's last time's: the fresh one is on its way.
         let loading = match &self.repos {
             None => true,
             Some(Ok(list)) => list.is_empty() && self.refreshing,
             Some(Err(_)) => false,
         };
         let list: AnyElement = match &self.repos {
-            // The repos are gh's account's: it says what to do first.
             _ if !self.gh.signed_in() => match self.gh {
                 GhStatus::Unknown => note("Checking the GitHub CLI…".into()).into_any_element(),
                 _ => v_flex()
@@ -430,7 +420,6 @@ impl Render for AddProjectView {
                                 .outline()
                                 .label("Check again")
                                 .loading(self.checking)
-                                // gpui-component spins only a button's icon.
                                 .when(self.checking, |b| b.icon(IconName::Loader))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.checking = true;
@@ -481,7 +470,6 @@ impl Render for AddProjectView {
                             .and_then(flotilla_model::util::iso_to_ms)
                             .map(|t| format!(" · pushed {}", crate::fmt::ago_phrase(t, now)))
                             .unwrap_or_default();
-                        // The list doesn't say a repo's default branch (a cached one may).
                         let branch = if r.default_branch.is_empty() {
                             String::new()
                         } else {
@@ -598,7 +586,6 @@ impl Render for AddProjectView {
                     match self.suggested {
                         Suggested::Some => "Suggested from the repo.",
                         Suggested::None => "None found in the repo.",
-                        // The error below says why.
                         Suggested::Failed => "None suggested.",
                     }
                     .into()
@@ -625,8 +612,6 @@ impl Render for AddProjectView {
         v_flex()
             .gap_3()
             .w_full()
-            // The dialog's body clips at its top and bottom edges: room for the 3-point focus
-            // rings of the search field there and the buttons here.
             .py(px(3.))
             .when(self.gh.signed_in(), |el| {
                 el.child(
@@ -729,7 +714,6 @@ fn rebind(selected: Option<&RepoInfo>, list: &[RepoInfo], done: bool) -> Option<
     match list.iter().find(|r| same_repo(r, picked)) {
         Some(r) => Some(Some(r.clone())),
         None if done => Some(None),
-        // A list still loading may not have reached it yet.
         None => None,
     }
 }
@@ -752,7 +736,6 @@ mod tests {
     #[test]
     fn a_pick_survives_a_fresh_list() {
         let picked = repo("web", "2026-10-30T10:00:00Z");
-        // The refresh moved its pushed time on: the pick takes the new record.
         let fresh = [
             repo("api", "2026-10-30T11:00:00Z"),
             repo("web", "2026-10-30T12:00:00Z"),
@@ -761,9 +744,7 @@ mod tests {
             rebind(Some(&picked), &fresh, true),
             Some(Some(fresh[1].clone()))
         );
-        // Not in a page that's still loading: leave it.
         assert_eq!(rebind(Some(&picked), &fresh[..1], false), None);
-        // Not in the whole list: it's gone.
         assert_eq!(rebind(Some(&picked), &fresh[..1], true), Some(None));
         assert_eq!(rebind(None, &fresh, true), None);
     }

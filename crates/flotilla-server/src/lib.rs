@@ -247,7 +247,6 @@ impl axum::serve::Listener for Inside {
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         match self.0.recv().await {
             Some(io) => (io, ()),
-            // No doorway left: nothing more will come (the server stops on its own signal).
             None => std::future::pending().await,
         }
     }
@@ -315,7 +314,6 @@ impl From<String> for Refusal {
 impl Refusal {
     fn busy(e: Busy) -> Refusal {
         let reason = e.to_string();
-        // Only a server's socket: another app, or a CLI command at work, is no server to use.
         let socket = match e {
             Busy::Held(Some(h)) if h.kind == "server" => {
                 h.address.filter(|a| a.starts_with("unix:"))
@@ -345,14 +343,12 @@ impl Server {
             Role::App => "app",
         };
         let lock = Lock::take(&config.db, &Holder::new(kind)).map_err(Refusal::busy)?;
-        // Taken under the lock, so an import marking it can't land in between.
         if let Some(moved) = flotilla_core::owner::moved(&config.db) {
             return Err(Refusal {
                 reason: moved.reason(),
                 instead: Some(Instead::Moved(moved)),
             });
         }
-        // A demo starts from its own threads again, under the lock.
         if matches!(config.mode, Mode::Demo) {
             flotilla_engine::demo::reset(&config.db).map_err(Refusal::from)?;
         }
@@ -373,7 +369,6 @@ impl Server {
                         socket = Some(path.clone());
                         bound.push(Bound::Unix(l, path.clone()));
                     }
-                    // The app runs without it: only the CLI goes that way.
                     Err(e) if config.role == Role::App => {
                         eprintln!("[server] no socket for the CLI: {e}")
                     }
@@ -403,7 +398,6 @@ impl Server {
                 }
             }
         }
-        // Where to find it, for the CLI: the socket, which needs no token.
         let address = match (&socket, &tcp) {
             (Some(p), _) => Some(format!("unix:{}", p.display())),
             (None, Some(a)) if config.role == Role::Server => Some(format!("ws://{a}")),
@@ -553,7 +547,6 @@ impl Server {
                     inside,
                     db,
                 } => {
-                    // The pipe takes a client's token, as TCP does: never trusted.
                     let clients = router(App {
                         trusted: false,
                         ..app.clone()
@@ -575,8 +568,6 @@ impl Server {
                         url,
                         db,
                     );
-                    // Sign-ins not finished in time are looked for now and every so often. Waits
-                    // under way end as the server stops, so their answers don't hold it up.
                     let (closing, mut stopped) = (l.clone(), rx.clone());
                     tokio::spawn(async move {
                         let mut every = tokio::time::interval(mcp::AUTH_CODE_SWEEP);
@@ -598,7 +589,6 @@ impl Server {
                 }
             }
         }
-        // Clients let in while running: their own stop, so closing them leaves the rest.
         let mut extra: Option<Extra> = None;
         let shutdown = std::pin::pin!(shutdown);
         let mut shutdown = shutdown;
@@ -607,7 +597,6 @@ impl Server {
             tokio::select! {
                 _ = &mut shutdown => break,
                 c = control.recv(), if listening => {
-                    // No one controls it now: serve as it is until the end.
                     let Some(c) = c else {
                         listening = false;
                         continue;
@@ -637,8 +626,6 @@ impl Server {
                         }
                         Control::Recheck => {}
                     }
-                    // What the checks look at is what listens now, however the change went (an
-                    // open that fails has closed the old door first), and they look again.
                     app.host.serving(extra.as_ref().map(|e| e.port).or(tcp.map(|a| a.port())));
                 }
             }
@@ -658,7 +645,6 @@ impl Server {
         for path in sockets {
             let _ = std::fs::remove_file(path);
         }
-        // Upgraded connections outlive the server's own shutdown: they close on `stop`.
         for _ in 0..300 {
             if Arc::strong_count(&app.open) == 1 {
                 break;
@@ -686,7 +672,6 @@ impl Extra {
     fn serve(l: tokio::net::TcpListener, app: &App) -> Extra {
         let port = l.local_addr().map(|a| a.port()).unwrap_or_default();
         let (stop, rx) = tokio::sync::watch::channel(false);
-        // Its connections close on its own stop (and the server's: `run_with` says both).
         let router = router(App {
             trusted: false,
             stop: rx.clone(),
@@ -746,7 +731,6 @@ fn bind_socket(path: &Path) -> Result<tokio::net::UnixListener, String> {
 
 /// This process's user.
 fn euid() -> u32 {
-    // SAFETY: geteuid can't fail and touches nothing.
     unsafe { libc::geteuid() }
 }
 
@@ -775,7 +759,6 @@ impl axum::serve::Listener for Owner {
                         eprintln!("[server] refused a socket connection: no peer credentials ({e})")
                     }
                 },
-                // Out of file descriptors and the like: wait, rather than spin.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             }
         }
@@ -809,7 +792,6 @@ pub fn serve(
             })
             .await
     })?;
-    // The connections' tasks go with the runtime, and the host with them.
     drop(rt);
     Ok(())
 }
@@ -831,8 +813,6 @@ impl Local {
     /// if another Flotilla holds the database, or it moved to another: the refusal says what
     /// to use instead when there's something.
     pub fn start(db: PathBuf, socket: Option<PathBuf>, mode: Mode) -> Result<Local, Refusal> {
-        // A link given out by a run that's gone (or by `flotilla serve`) doesn't lead here:
-        // clients are let in afresh.
         let (ready, started) =
             std::sync::mpsc::channel::<Result<(Doorway, Option<PathBuf>), Refusal>>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -886,7 +866,6 @@ impl Local {
                         eprintln!("[server] {e}");
                     }
                 });
-                // The connections' tasks go with the runtime, and the host (and its lock) with them.
                 drop(rt);
             })
             .map_err(|e| e.to_string())?;
@@ -984,7 +963,6 @@ impl Access {
             return Err(stopped());
         }
         let store = flotilla_core::store::Store::open(&self.db).map_err(|e| e.to_string())?;
-        // The checks look at Tailscale only when it's asked for.
         store
             .kv_set(
                 flotilla_core::tailscale::KEY,
@@ -995,11 +973,9 @@ impl Access {
         self.control
             .send(Control::Open(SocketAddr::from(([127, 0, 0, 1], port)), tx))
             .map_err(|_| stopped())?;
-        // A server that's gone answers nothing, and what it gave out goes with it (`shut`).
         let bound = rx.blocking_recv().map_err(|_| stopped())?;
         match bound.and_then(|at| self.settle(&mut doors, Some((at, tailscale)))) {
             Ok(Some(opened)) => Ok(opened),
-            // Not listening, or its links can't be written: shut, as closing leaves it.
             other => {
                 self.close_locked(&mut doors);
                 Err(other.err().unwrap_or_else(stopped))
@@ -1053,7 +1029,6 @@ impl Access {
             eprintln!("[server] {e}");
         }
         let opened = open.map(|(at, tailscale)| {
-            // An old forward still there would read as someone else's: why it's there instead.
             match tailscale
                 .then(|| unforwarded.and_then(|()| flotilla_core::tailscale::serve(at.port())))
             {
@@ -1079,7 +1054,6 @@ impl Access {
                 let _ = store.kv_delete(flotilla_engine::host::SERVER_URL_KEY);
             }
         }
-        // The checks look at Tailscale only while clients are let in: again, now it forwards.
         if opened.is_some() {
             let _ = self.control.send(Control::Recheck);
         }
@@ -1310,7 +1284,6 @@ async fn blob(
             drain_small(&headers, req.into_body()).await;
             return refused(status, msg);
         }
-        // An agent sends no files.
         Ok(Peer::Assistant(_)) => {
             drain_small(&headers, req.into_body()).await;
             return refused(StatusCode::FORBIDDEN, "Assistants can't send files".into());
@@ -1597,8 +1570,6 @@ async fn connection(app: App, socket: WebSocket, peer: Peer) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Out>(OUTBOX);
     let outgoing = Arc::new(Outgoing::default());
     let (to_client, queued) = (tx.clone(), outgoing.clone());
-    // A client that falls this far behind is let go: the host stops sending to it, and the
-    // socket closes so the client reconnects and catches up.
     let behind = Arc::new(tokio::sync::Notify::new());
     let lag = behind.clone();
     let conn = app.host.connect_as(
@@ -1648,8 +1619,6 @@ async fn connection(app: App, socket: WebSocket, peer: Peer) {
                     conn.send(up);
                 }
             }
-            // From a newer client: a request this server doesn't know is refused, so the
-            // client isn't left waiting; anything else is skipped.
             Err(e) => {
                 let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
                 if v["t"] == "req"
@@ -1698,7 +1667,6 @@ mod tests {
             })
             .await
             .unwrap();
-            // As clients are let in on This Mac (`Control::Open`).
             let clients = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let mut fds: Vec<(i32, bool)> = server
                 .bound
@@ -1712,7 +1680,6 @@ mod tests {
             fds.push((clients.as_raw_fd(), true));
             assert_eq!(fds.len(), 4);
             for (fd, tcp) in fds {
-                // SAFETY: reads flags of a descriptor this test holds open.
                 let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
                 assert!(
                     flags >= 0 && flags & libc::FD_CLOEXEC != 0,
@@ -1721,7 +1688,6 @@ mod tests {
                 if tcp {
                     let mut on: libc::c_int = 0;
                     let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-                    // SAFETY: `on` and `len` are a c_int and its size, as SO_REUSEADDR reads.
                     let r = unsafe {
                         libc::getsockopt(
                             fd,
@@ -1792,7 +1758,6 @@ mod tests {
                     .mcp()
                     .is_some_and(|a| a.ip().is_loopback() && a.port() != 0)
             );
-            // Remote MCP is no way in for the CLI: its address stays the socket.
             assert!(server.address().is_some_and(|a| a.starts_with("unix:")));
         });
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1832,7 +1797,6 @@ mod tests {
         for _ in 0..PAIR_TRIES {
             assert!(tries.take("203.0.113.9", now).is_ok());
         }
-        // That address waits, said once in the log; another doesn't.
         assert_eq!(
             tries
                 .take("203.0.113.9", now)
@@ -1842,13 +1806,11 @@ mod tests {
         );
         assert_eq!(tries.take("203.0.113.9", now), Err(None));
         assert!(tries.take("198.51.100.1", now).is_ok());
-        // A minute on, it's let try again.
         assert!(
             tries
                 .take("203.0.113.9", now + PAIR_WINDOW + Duration::from_secs(1))
                 .is_ok()
         );
-        // Many addresses together reach the backstop, said once too.
         let mut tries = Tries::default();
         for i in 0..PAIR_TRIES_ALL {
             assert!(
@@ -1896,7 +1858,6 @@ mod tests {
             ip_of(&ext("127.0.0.1:5000"), &h).as_deref(),
             Some("203.0.113.7")
         );
-        // What the client said before it isn't who it is.
         h.insert(
             "x-forwarded-for",
             header::HeaderValue::from_static("198.51.100.1, 10.0.0.1,203.0.113.7"),
@@ -1905,7 +1866,6 @@ mod tests {
             ip_of(&ext("127.0.0.1:5000"), &h).as_deref(),
             Some("203.0.113.7")
         );
-        // Nor is a line of its own before the proxy's.
         h.insert(
             "x-forwarded-for",
             header::HeaderValue::from_static("198.51.100.1"),
@@ -1918,7 +1878,6 @@ mod tests {
             ip_of(&ext("127.0.0.1:5000"), &h).as_deref(),
             Some("203.0.113.7")
         );
-        // Only a proxy on this machine is taken at its word.
         assert_eq!(
             ip_of(&ext("192.0.2.4:5000"), &h).as_deref(),
             Some("192.0.2.4")
@@ -1944,13 +1903,11 @@ mod tests {
         let synced = q.add(&Down::Synced).unwrap();
         let other = q.add(&live("t2", "x")).unwrap();
         let b = q.add(&live("t1", "ab")).unwrap();
-        // The first is replaced; what came between stays where it was.
         assert_eq!(q.take(a), None);
         assert_eq!(said(q.take(synced)).unwrap()["t"], "synced");
         assert!(said(q.take(other)).unwrap().to_string().contains("\"x\""));
         assert!(said(q.take(b)).unwrap().to_string().contains("\"ab\""));
         assert_eq!(q.bytes.load(Ordering::SeqCst), 0);
-        // Many copies of a growing text hold one.
         let mut outs: Vec<Out> = (0..1000)
             .map(|i| q.add(&live("t1", &"z".repeat(i * 100))).unwrap())
             .collect();
@@ -1962,7 +1919,6 @@ mod tests {
         let last = outs.pop().unwrap();
         assert!(outs.into_iter().all(|o| q.take(o).is_none()));
         assert!(q.take(last).is_some());
-        // Bytes: a message bigger than the limit goes alone, but nothing more is queued after it.
         let big = Down::Error {
             msg: "e".repeat(OUTBOX_BYTES + 1),
         };

@@ -142,13 +142,10 @@ public struct SessionCore: Sendable {
         var lost: [ReqID] = []
         var again: [Up] = []
         if w.resumed {
-            // Answers to what it took come with what it kept; what it never got goes again.
             for id in inflight.keys.sorted() where w.seen.map({ id > $0 }) ?? true {
                 again.append(.req(id: id, inflight.removeValue(forKey: id)!))
             }
         } else {
-            // A new session: its numbering starts again, and answers to what was in flight
-            // won't come. What has a client-made id is safe to send again; the rest fails.
             got = nil
             for id in inflight.keys.sorted() {
                 let r = inflight.removeValue(forKey: id)!
@@ -172,7 +169,6 @@ public struct SessionCore: Sendable {
         case .down:
             return .nothing
         case .hello:
-            // The welcome first: whether the server still had this session.
             switch down {
             case .welcome(let w):
                 let (send, lost) = welcomed(w)
@@ -185,8 +181,6 @@ public struct SessionCore: Sendable {
         case .live:
             break
         }
-        // Answers, progress and notes are numbered: one got already (sent again after a
-        // drop) is skipped.
         if let n = down.n {
             if let got, n <= got { return .skipped }
             got = n
@@ -245,7 +239,6 @@ public struct SessionCore: Sendable {
             }
         }
         waiting = back + waiting
-        // What the app sent while the welcome was awaited folds as if sent while away.
         for msg in early { fold(msg) }
     }
 }
