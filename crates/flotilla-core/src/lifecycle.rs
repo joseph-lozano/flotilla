@@ -200,6 +200,17 @@ fn unique_branch(base: &str, prefix: &str, taken: &[String]) -> String {
 
 pub use flotilla_proto::{NewThread, OnBranch, Sent, StartStages};
 
+/// The title a new thread starts with, before any summary: its own, else the start of its
+/// prompt; no longer than a VM's name may be.
+pub fn new_title(req: &NewThread) -> String {
+    truncate_chars(
+        &req.title
+            .clone()
+            .unwrap_or_else(|| default_title(&req.prompt)),
+        title_max(),
+    )
+}
+
 /// The local half of starting a thread: check the settings against `catalog` and the
 /// environment (or project) against those already known, then write the thread (still
 /// `creating`, no VM yet) and its first prompt as a placeholder. No network, so the app can
@@ -254,12 +265,7 @@ pub fn begin_thread(
         Some(Err(_)) => return Err(Error::Invalid("a thread id must be a UUID".into())),
         None => uuid::Uuid::new_v4().to_string(),
     };
-    let title = truncate_chars(
-        &req.title
-            .clone()
-            .unwrap_or_else(|| default_title(&req.prompt)),
-        title_max(),
-    );
+    let title = new_title(req);
     let now = now_iso();
     let thread = Thread {
         id: id.clone(),

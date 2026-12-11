@@ -4,6 +4,7 @@
 //! unique start of one is taken.
 
 use crate::Mcp;
+use flotilla_model::new_thread;
 use flotilla_model::util::{now_ms, one_line};
 use flotilla_proto::history::page_of;
 use flotilla_proto::{
@@ -882,7 +883,7 @@ fn list_models(mcp: &Mcp, args: &Value) -> Answer {
     let mut providers: Vec<&flotilla_proto::Provider> = catalog
         .providers
         .iter()
-        .filter(|p| only.is_none_or(|o| provider_is(p, o)))
+        .filter(|p| only.is_none_or(|o| new_thread::agent_is(p, o)))
         .collect();
     providers.sort_by_key(|p| p.order);
     if providers.is_empty() {
@@ -955,101 +956,25 @@ fn list_models(mcp: &Mcp, args: &Value) -> Answer {
     Ok(out.join("\n"))
 }
 
-fn provider_is(p: &flotilla_proto::Provider, name: &str) -> bool {
-    p.key.eq_ignore_ascii_case(name)
-        || p.cli_name
-            .as_deref()
-            .is_some_and(|c| c.eq_ignore_ascii_case(name))
-        || p.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
-}
-
-/// The harness and model `model` (and `provider`, if given) name in the catalog.
-fn pick<'a>(
-    catalog: &'a Catalog,
-    provider: Option<&str>,
-    model: &str,
-) -> Result<(&'a flotilla_proto::Provider, &'a flotilla_proto::Model), Failed> {
-    let is = |m: &flotilla_proto::Model| {
-        m.id.eq_ignore_ascii_case(model)
-            || m.sdk_id
-                .as_deref()
-                .is_some_and(|s| s.eq_ignore_ascii_case(model))
-    };
-    let mut found: Vec<(&flotilla_proto::Provider, &flotilla_proto::Model)> = catalog
-        .providers
-        .iter()
-        .filter(|p| provider.is_none_or(|n| provider_is(p, n)))
-        .flat_map(|p| p.models.iter().filter(|m| is(m)).map(move |m| (p, m)))
-        .collect();
-    found.sort_by_key(|(p, _)| p.order);
-    found.first().copied().ok_or_else(|| {
-        format!(
-            "No model {model:?}{}: list_models gives their ids",
-            provider.map(|p| format!(" for {p}")).unwrap_or_default()
-        )
-        .into()
-    })
-}
-
-fn pick_project<'a>(sidebar: &'a Sidebar, q: &str) -> Result<&'a Project, Failed> {
-    let q = q
-        .trim()
-        .trim_start_matches("https://github.com/")
-        .trim_end_matches('/');
-    let found: Vec<&Project> = sidebar
-        .projects
-        .iter()
-        .filter(|p| p.id == q || p.full_name().eq_ignore_ascii_case(q))
-        .collect();
-    let found = if found.is_empty() {
-        sidebar
-            .projects
-            .iter()
-            .filter(|p| p.repo.eq_ignore_ascii_case(q))
-            .collect()
-    } else {
-        found
-    };
-    match found[..] {
-        [one] => Ok(one),
-        [] => Err(format!("No project {q:?}: list_projects gives them").into()),
-        _ => Err(format!(
-            "{q:?} could be {}: give owner/repo",
-            found
-                .iter()
-                .map(|p| p.full_name())
-                .collect::<Vec<_>>()
-                .join(" or ")
-        )
-        .into()),
-    }
-}
-
 fn start_thread(mcp: &Mcp, args: &Value) -> Answer {
     let prompt = need(args, "prompt")?;
     let catalog = catalog(mcp)?;
-    let (provider, model) = pick(&catalog, text(args, "provider")?, need(args, "model")?)?;
-    let effort = match (text(args, "effort")?, &model.effort) {
-        (None, _) => None,
-        (Some(e), Some(o)) if o.supported.iter().any(|s| s.eq_ignore_ascii_case(e)) => {
-            Some(e.to_lowercase())
-        }
-        (Some(e), Some(o)) => {
-            return Err(format!(
-                "{} takes effort {}, not {e:?}",
-                model.id,
-                o.supported.join(", ")
+    let model_named = need(args, "model")?;
+    let provider_named = text(args, "provider")?;
+    let (provider, model) = new_thread::pick_model(&catalog, provider_named, model_named)
+        .ok_or_else(|| {
+            format!(
+                "No model {model_named:?}{}: list_models gives their ids",
+                provider_named
+                    .map(|p| format!(" for {p}"))
+                    .unwrap_or_default()
             )
-            .into());
-        }
-        (Some(_), None) => {
-            return Err(format!("{} has no effort setting: leave effort out", model.id).into());
-        }
-    };
+        })?;
+    let effort = new_thread::pick_effort(model, text(args, "effort")?)?;
     let sidebar = mcp.link().sidebar()?;
     let (environment, project) = match text(args, "project")? {
         Some(q) => {
-            let p = pick_project(&sidebar, q)?;
+            let p = new_thread::pick_project(&sidebar.projects, q, "list_projects gives them")?;
             (p.environment_name.clone(), Some(p))
         }
         None => (

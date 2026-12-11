@@ -212,7 +212,7 @@ pub(super) fn answer(m: &Value, session: &Session, tools: &Tools) -> Option<Valu
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "flotilla", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": if session.hand_offs {
-                    "Tools for this Flotilla thread. vm_* tools run in the thread's VM, where the repo is. agent, delegate, message and cancel hand work to other agents; ask asks the user."
+                    "Tools for this Flotilla thread. vm_* tools run in the thread's VM, where the repo is. agent, delegate, message and cancel hand work to other agents; new_thread starts a thread of its own for the user; ask asks the user."
                 } else {
                     "Tools for this Flotilla thread. vm_* tools run in the thread's VM, where the repo is."
                 },
